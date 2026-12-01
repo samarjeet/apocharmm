@@ -3,17 +3,17 @@
 ## Purpose
 
 The CUDA-minimizer subsystem lowers the potential energy of a
-[CharmmContext](@ref CharmmContext) by moving its coordinates, as CHARMM's
-`MINI` command does. [CudaMinimizer](@ref CudaMinimizer) provides what the
-methods share: the context, the settings, the energy evaluation, the CHARMM
-energy tables, and the output stream.
-[CudaSteepestDescentMinimizer](@ref CudaSteepestDescentMinimizer) is CHARMM's
-steepest descent, `MINI SD`, and [CudaABNRMinimizer](@ref CudaABNRMinimizer)
-is CHARMM's adopted basis Newton-Raphson method, `MINI ABNR`.
+[CharmmContext](@ref CharmmContext) by moving its coordinates.
+[CudaMinimizer](@ref CudaMinimizer) provides what the methods share: the
+context, the settings, the energy evaluation, the energy tables, and the output
+stream. [CudaSteepestDescentMinimizer](@ref CudaSteepestDescentMinimizer)
+minimizes by steepest descent and [CudaABNRMinimizer](@ref CudaABNRMinimizer)
+by the adopted basis Newton-Raphson (ABNR) method, the counterparts of CHARMM's
+`MINI SD` and `MINI ABNR`.
 
-Each method ports CHARMM's routine with its step-size rules, convergence tests,
-defaults, and printed text, so a minimization can be compared line by line with
-CHARMM output.
+Both methods keep CHARMM's step-size rules, convergence tests, defaults, and
+printed text, so a minimization can be compared line by line with CHARMM
+output. Where a rule below looks arbitrary, that is its reason.
 
 ## Quick Start
 
@@ -38,13 +38,13 @@ print(reason)
 context.writeCoordinates("nacl_pair_minimized.crd")
 ```
 
-The minimization runs at most 100 cycles from CHARMM's initial step of 0.02
+The minimization runs at most 100 cycles from the default initial step of 0.02
 angstroms. It prints a `MINI` table every 10 cycles and a final `STPD` table to
 standard output. `minimize()` returns why it stopped, here
 `MinimizationExitReason.STEP_LIMIT`. The context then holds the coordinates of
 the lowest energy found, which `writeCoordinates()` saves as a CHARMM
 coordinate card. `apo.CudaABNRMinimizer()` is used the same way; a common
-CHARMM protocol runs a few steepest-descent cycles before ABNR.
+protocol runs a few steepest-descent cycles before ABNR.
 
 The corresponding native workflow is:
 
@@ -87,12 +87,15 @@ coordinate paths.
 
 ## Construction and Required State
 
-The constructors take no arguments and set CHARMM's defaults:
+The constructors take no arguments and set these defaults:
 
-- The step size is 0.02 angstroms, CHARMM's `STEP`.
-- A `MINI` table is written every 10 cycles, CHARMM's `NPRINT`.
-- The energy, gradient, and step tolerances are zero, CHARMM's `TOLENR`,
-  `TOLGRD`, and `TOLSTP`, so only the cycle count stops a minimization.
+- The step size is 0.02 angstroms.
+- A `MINI` table is written every 10 cycles.
+- The energy, gradient, and step tolerances are zero, so steepest descent
+  stops only at the cycle count.
+
+The settings correspond to CHARMM's `STEP`, `NPRINT`, `TOLENR`, `TOLGRD`, and
+`TOLSTP`, and the cycle count of `minimize()` to `NSTEP`.
 
 The setters check their values: the step size must be finite and positive, the
 print frequency non-negative, and the tolerances finite and non-negative. The
@@ -102,13 +105,13 @@ settings can change between minimizations.
 A minimization needs a context with an initialized, non-composite
 [ForceManager](@ref ForceManager) and at least one free atom.
 [minimize()](@ref CudaMinimizer::minimize) takes the maximum number of cycles,
-CHARMM's `NSTEP`, which must be positive.
+which must be positive.
 
 Each call reads the context's holonomic-constraint setting and fixed atoms
 anew, so both can change between calls. Unlike the integrators, the minimizers
 accept a partly fixed water and a SHAKE group with both fixed and free
 hydrogens (see [CharmmContext](@ref charmm_context)), because their SHAKE
-iterations weight each atom on its own, as CHARMM's do.
+iterations weight each atom on its own.
 
 ## Ownership and Lifetime
 
@@ -138,9 +141,9 @@ Step sizes and the step tolerance are in angstroms, the energy tolerance is in
 kilocalories per mole, and the gradient tolerance and the RMS gradient are in
 kilocalories per mole per angstrom. The minimizer moves the double-precision
 context coordinates and refreshes their single-precision copy before every
-evaluation. The RMS gradient, CHARMM's `GRMS`, is taken over the three
-components of every free atom after the force components along the constraints
-have been removed.
+evaluation. The RMS gradient, the `GRMS` column of the tables, is taken over
+the three components of every free atom after the force components along the
+constraints have been removed.
 
 ## Output
 
@@ -158,28 +161,39 @@ descent writes:
  STEEPD> Minimization exiting with number of steps limit (       100) exceeded.
 ```
 
-Every minimization ends with the final `STPD` table: the cycle count, the last
-evaluation, and the step size after its last update. A print frequency of
-zero, or one larger than the number of cycles, leaves only that table.
+Every steepest-descent minimization ends with the final `STPD` table: the cycle
+count, the last evaluation, and the step size after its last update. A print
+frequency of zero, or one larger than the number of cycles, leaves only that
+table.
 
-ABNR writes the same parts with CHARMM's `ABNER>` request and messages. Its
-settings block also lists the settings it keeps at CHARMM's defaults
-(`EIGRNG`, `MINDIM`, `PSTRCT`, `STPLIM`, `STRICT`, `TOLITR`, and `FMEM`). Its
-cycle-0 `MINI` table shows a step size of zero, and its final table is named
-`ABNR`. When the step size is below ten times the step tolerance, ABNR raises
-it and writes CHARMM's `ABNER2>` line about that, whatever the print
+ABNR writes the same parts with the `ABNER>` request and messages. Its settings
+block also lists the method's own parameters, which cannot be changed:
+
+- `EIGRNG` is 0.0005: eigenvalues up to this fraction of the largest are left
+  out.
+- `MINDIM` is 5, the most earlier points stored.
+- `PSTRCT` is 0. It is a tolerance on the largest relative change of a
+  coordinate, which zero turns off.
+- `STPLIM` is 1 angstrom, the longest combined step.
+- `STRICT` is 0.1 kcal/mol, the largest energy rise accepted.
+- `TOLITR` is 100: more evaluations than this without an accepted point end
+  the minimization.
+- `FMEM` is 0, so the step length and the RMS gradient are not averaged.
+
+Its cycle-0 `MINI` table shows a step size of zero, and its final table is
+named `ABNR`. When the step size is below ten times the step tolerance, ABNR
+raises it and writes an `ABNER2>` line about that, whatever the print
 frequency.
 
 The `Delta-E` column is the energy of the previous table that the minimizer
-wrote minus the current energy, CHARMM's `EDIF`. It is zero before the first
-table and, as in CHARMM, keeps its previous value when the energy has not
-changed. The final table therefore repeats the `Delta-E` of the last `MINI`
-table when the last cycle was printed.
+wrote minus the current energy. It is zero in the first table and keeps its
+previous value when the energy has not changed. The final table therefore
+repeats the `Delta-E` of the last `MINI` table when the last cycle was printed.
 
-The text goes to standard output, where CHARMM prints it, unless
-`setOutputFile()` names a file. The call creates or truncates the file, and
-every later minimization appends to it. An empty native path, a `NULL` C
-string, or Python `None` selects standard output again.
+The text goes to standard output unless `setOutputFile()` names a file. The
+call creates or truncates the file, and every later minimization appends to
+it. An empty native path, a `NULL` C string, or Python `None` selects standard
+output again.
 
 ## Errors
 
@@ -193,9 +207,9 @@ Failures use [ApoCharmmError](@ref ApoCharmmError):
 - `ApoCharmmErrorCode::NotInitialized` reports a missing context or a missing
   or uninitialized force manager.
 - `ApoCharmmErrorCode::NotImplemented` reports a composite force manager.
-- `ApoCharmmErrorCode::Runtime` reports SHAKE that does not converge in 500
-  iterations, CHARMM's `MXITER`, an ABNR second-derivative matrix that cannot
-  be diagonalized, an output file that cannot be opened, and a failed write.
+- `ApoCharmmErrorCode::Runtime` reports SHAKE that does not converge within
+  501 sweeps, an ABNR second-derivative matrix that cannot be diagonalized, an
+  output file that cannot be opened, and a failed write.
 - `ApoCharmmErrorCode::Cuda` reports checked CUDA failures.
 
 A minimization is not transactional. After a failure, the context can hold the
@@ -219,25 +233,23 @@ raised as [apocharmm.ApoCharmmError](@ref python_apocharmm_error_class).
 
 ## Important Behavior and Limitations
 
-Every energy evaluation follows CHARMM's `EGRAD1`:
+Every energy evaluation takes these steps:
 
 1. With holonomic constraints, the coordinates are put back on the constraints
-   with CHARMM's SHAKE iterations without mass weighting. Water takes part with
-   the same iterations, not SETTLE.
-2. The neighbor list is rebuilt without imaging, because CHARMM turns image
-   centering off while it minimizes.
+   with SHAKE iterations without mass weighting, since masses play no part in a
+   minimization. Water takes part in the same iterations; SETTLE is mass
+   weighted and serves only the integrators.
+2. The neighbor list is rebuilt without imaging, so that no atom jumps to a
+   periodic image between two points that the minimizer compares.
 3. The energy and forces are evaluated, and the forces on fixed atoms are
    zeroed.
 4. With holonomic constraints, the force components along the constraints are
-   removed, as CHARMM's `SHAKEF` does.
+   removed, so that the steps follow the constraints.
 
 Each `minimize()` call first images the coordinates and rebuilds the neighbor
-list once, like the list update of CHARMM's `MINI`, and rebuilds the list for
-the final coordinates at the end.
-
-CHARMM decides when to rebuild lists with its heuristic or `INBFRQ`.
-apoCHARMM rebuilds the list before every evaluation, so every evaluation uses
-a current list.
+list once, and rebuilds the list for the final coordinates at the end. Because
+the list is rebuilt before every evaluation, every evaluation uses a current
+list.
 
 A context that initializes its own force manager, as `CharmmContext(psf,
 parameters)` does, turns holonomic constraints on, so minimized water stays
@@ -245,7 +257,7 @@ rigid. Call `useHolonomicConstraints(false)` on the context before minimizing
 to minimize without constraints.
 
 Steepest descent leaves the context at the lowest energy it evaluated, while
-its final table shows the last evaluation, as CHARMM's does.
+its final table shows the last evaluation.
 
 ABNR accepts a trial point whose energy is at most 0.1 kcal/mol above the
 current one, so it leaves the context at its current point, or at the last
@@ -253,18 +265,17 @@ trial point when that is lower. Its convergence tests accept equality, so a
 zero tolerance stops on an exact tie. It can also stop with
 `ITERATION_LIMIT`, after more than 100 evaluations without an accepted point,
 and with `STEP_SIZE_UNDERFLOW`, when a steepest-descent step has zero length.
-`MINDIM`, `EIGRNG`, `STPLIM`, `STRICT`, `TOLITR`, `FMEM`, and `PSTRCT` keep
-CHARMM's defaults; with `PSTRCT` at zero, CHARMM's variable test never stops a
-minimization.
+Its own parameters keep the values listed under Output, and its tolerance tests
+use the latest step length and RMS gradient, without averaging.
 
 Interactions between two fixed atoms are still computed (see
 [CharmmContext](@ref charmm_context)), so energies differ from CHARMM's by a
 constant when atoms are fixed; the forces on free atoms are the same.
 
-There is no minimization trajectory, CHARMM's `IUNCRD`; use
-`CharmmContext::writeCoordinates()` to save coordinates. Lattice minimization
-(`LATT`), `NOCOORDS`, fluctuating charges, and CHARMM's time limit have no
-counterpart.
+CHARMM's minimization trajectory (`IUNCRD`), list-update frequency
+(`INBFRQ`), lattice minimization (`LATT`), `NOCOORDS`, fluctuating charges, and
+time limit have no counterpart; use `CharmmContext::writeCoordinates()` to save
+coordinates.
 
 The Python `minimize()` does not install the default `SIGINT` handler, so
 Ctrl-C takes effect only after the native call returns.
@@ -313,12 +324,13 @@ single-precision copy and the neighbor list afterward.
 The gradient norm uses a deterministic two-pass block reduction, so repeated
 minimizations of the same system give the same numbers.
 
-ABNR stores CHARMM's `PARM`, `GRAD`, `WRK1`, and `WRK2` arrays on the device,
-one record per atom for each of the seven points and five differences, and
+ABNR stores its points, gradients, and difference vectors on the device, one
+record per atom for each of the seven points and five differences, and
 computes its dot products with the same kind of reduction. The reduced matrix
-is at most 5 x 5 and is diagonalized on the host by a port of CHARMM's
-`EIGRS`. ABNER2's bare literal constants are single precision in CHARMM, and
-the port multiplies by the same single-precision values.
+is at most 5 x 5 and is diagonalized on the host by Householder reduction and
+implicit QL iterations. That solver keeps the operation order of CHARMM's
+`EIGRS`, and the step-size factors are the single-precision values that
+CHARMM's build multiplies by, so these steps follow CHARMM's arithmetic.
 
 The native tests are in `test/unittests/unittest-cudaMinimizer.cpp`, the C ABI
 tests in `test/unittests/unittest-capiCudaMinimizer.cpp`, and the Python tests

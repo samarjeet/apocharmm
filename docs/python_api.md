@@ -70,8 +70,8 @@ Their meanings and Python exception mapping are documented in the
 ## Simulation State and Force Configuration
 
 - [apocharmm.CharmmContext](@ref python_charmm_context) owns mutable molecular
-  state and coordinates force evaluation. `setFixedAtoms()` fixes atoms like
-  CHARMM's `CONS FIX`, and `writeCoordinates()` writes a CHARMM extended
+  state and coordinates force evaluation. `setFixedAtoms()` fixes atoms (CHARMM
+  `CONS FIX`), and `writeCoordinates()` writes a CHARMM extended
   coordinate card. See the [CharmmContext subsystem](@ref charmm_context).
 - [apocharmm.DistanceRestraintForce](@ref python_distance_restraint_force)
   configures CHARMM RESDistance/RESD terms made from one or more weighted
@@ -122,9 +122,9 @@ errors.
 - [apocharmm.CudaMinimizer](@ref python_cuda_minimizer) provides the shared
   context, settings, output, and minimization interface.
 - [apocharmm.CudaSteepestDescentMinimizer](@ref python_cuda_steepest_descent_minimizer)
-  minimizes by CHARMM's steepest descent (`MINI SD`).
+  minimizes by steepest descent (CHARMM `MINI SD`).
 - [apocharmm.CudaABNRMinimizer](@ref python_cuda_abnr_minimizer) minimizes by
-  CHARMM's adopted basis Newton-Raphson method (`MINI ABNR`).
+  the adopted basis Newton-Raphson method (CHARMM `MINI ABNR`).
 
 See the [CUDA Minimizers subsystem](@ref cuda_minimizers) for the energy
 evaluation, constraints, fixed atoms, output, and cross-language errors.

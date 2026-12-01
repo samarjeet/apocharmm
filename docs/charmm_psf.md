@@ -178,11 +178,11 @@ ATOM-record order:
 PSF parsing requires finite charge and mass values but performs no positivity or
 other physical-range validation.
 
-The fixed-atom flags come from the ninth field of an atom record, CHARMM's
-IMOVE, which CHARMM's `READ PSF` also restores: a positive value fixes the atom
-and zero leaves it free. A record without the field is free. CHARMM writes `-1`
-for a lone pair; apoCHARMM has no lone pairs and rejects the value.
-[CharmmContext](@ref charmm_context) starts from these flags.
+The fixed-atom flags come from the optional ninth field of an atom record
+(IMOVE): a positive value fixes the atom and zero leaves it free. A record
+without the field is free. A negative value is rejected: `-1` marks a lone
+pair, which apoCHARMM does not support. [CharmmContext](@ref charmm_context)
+starts from these flags.
 
 [Bond](@ref Bond) stores two zero-based atom indices. [Angle](@ref Angle) stores
 three zero-based indices with the central atom in `jatom`.

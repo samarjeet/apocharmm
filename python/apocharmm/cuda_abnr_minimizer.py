@@ -44,18 +44,19 @@ def _initialize_prototypes() -> None:
 
 class CudaABNRMinimizer(CudaMinimizer):
     """
-    @brief Minimizes the energy by CHARMM's adopted basis Newton-Raphson
-    method, `MINI ABNR`.
+    @brief Minimizes the energy by the adopted basis Newton-Raphson method.
 
-    Each cycle takes a Newton-Raphson step in the subspace of the last five
-    accepted points, with second derivatives estimated from the changes of the
-    gradient, plus a steepest-descent step along the residual gradient, or a
-    steepest-descent step alone when the subspace cannot be used. A trial point
-    is accepted when its energy is at most 0.1 kcal/mol above the current one.
+    Each cycle takes a Newton-Raphson step in the subspace spanned by up to
+    five stored earlier points, with second derivatives estimated from the
+    changes of the gradient, plus a steepest-descent step along the residual
+    gradient, or a steepest-descent step alone when the subspace cannot be
+    used. A trial point is accepted when its energy is at most 0.1 kcal/mol
+    above the current one; rejected points are stored too, ahead of the first
+    stored point of higher energy.
     The minimization stops on the gradient, step, or energy tolerance, which
     accept equality, after `num_steps` cycles, after more than 100 evaluations
     without an accepted point, or when a steepest-descent step has zero length.
-    The settings that apoCHARMM does not expose keep CHARMM's defaults.
+    The method's own parameters cannot be changed.
 
     The wrapper owns the concrete C handle and exposes its borrowed
     base-minimizer view as `minimizer_handle`.

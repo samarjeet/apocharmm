@@ -27,21 +27,20 @@ def main(argc: int, argv: list[str]) -> int:
     crd = apo.CharmmCrd("test/data/waterbox.crd")
 
     # Setup the CharmmContext. A context built from a PSF and parameters turns
-    # holonomic constraints on, so the waters stay rigid, as with CHARMM's
-    # SHAKE.
+    # holonomic constraints on, so the waters stay rigid.
     ctx = apo.CharmmContext(psf, prm)
     ctx.setBoxDimensions(box_dims)
     ctx.setCoordinates(crd)
 
-    # Fix the water nearest the box center, like CHARMM's CONS FIX. Fixed atoms
-    # never move during the minimization.
+    # Fix the water nearest the box center. Fixed atoms never move during the
+    # minimization.
     selector = apo.AtomSelector(psf)
     center_water = selector.select("segi WZ1 .and. resi 2338")
     ctx.setFixedAtoms(center_water)
 
-    # Steepest descent from CHARMM's default step of 0.02 A. CHARMM's STEEPD
-    # messages, a MINI energy table every print_frequency cycles, and the final
-    # STPD table go to standard output.
+    # Steepest descent from the default step of 0.02 A. The STEEPD> messages, a
+    # MINI energy table every print_frequency cycles, and the final STPD table
+    # go to standard output.
     sd = apo.CudaSteepestDescentMinimizer()
     sd.setCharmmContext(ctx)
     sd.setPrintFrequency(print_frequency)
@@ -50,7 +49,7 @@ def main(argc: int, argv: list[str]) -> int:
     print(f"Steepest descent stopped: {reason.name}")
 
     # ABNR continues from the steepest-descent result until the RMS gradient is
-    # below 0.1 kcal/mol/A or abnr_steps cycles have passed, with CHARMM's ABNER
+    # at most 0.1 kcal/mol/A or abnr_steps cycles have passed, with the ABNER>
     # messages and a final ABNR table.
     abnr = apo.CudaABNRMinimizer()
     abnr.setCharmmContext(ctx)

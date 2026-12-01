@@ -24,14 +24,13 @@ extern "C" {
 #endif
 
 /**
- * @brief Owns a native adopted basis Newton-Raphson minimizer, CHARMM's
- * `MINI ABNR`.
+ * @brief Owns a native adopted basis Newton-Raphson (ABNR) minimizer.
  *
  * Destroy the handle with @ref apo_cuda_abnr_minimizer_destroy. Its embedded
  * base view is borrowed and valid only while this concrete handle remains
  * alive. The settings and @ref apo_cuda_minimizer_minimize go through that
- * base view; the settings that apoCHARMM does not expose keep CHARMM's
- * defaults.
+ * base view; the method's own parameters cannot be changed (see
+ * `CudaABNRMinimizer`).
  *
  * Status calls clear the current thread's diagnostic at entry. On failure,
  * call @ref apo_last_error immediately on the same thread.
@@ -42,7 +41,7 @@ extern "C" {
 typedef struct apo_cuda_abnr_minimizer apo_cuda_abnr_minimizer;
 
 /**
- * @brief Creates an ABNR minimizer with CHARMM's defaults.
+ * @brief Creates an ABNR minimizer with the default settings.
  *
  * @param[out] out Non-`NULL` output slot set to `NULL` before construction.
  *

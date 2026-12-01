@@ -941,15 +941,13 @@ class CharmmContext(_ApoObject):
 
     def setFixedAtoms(self, selection: AtomSelection) -> None:
         """
-        @brief Fixes the selected atoms and frees all others, like CHARMM's
-        `CONS FIX`.
+        @brief Fixes the selected atoms and frees all others.
 
         Each call replaces the previous set; an empty selection frees every
         atom. A fixed atom keeps its position during minimization and dynamics.
-        Interactions between fixed atoms are still computed, so energies
-        include terms that CHARMM's nonbonded lists leave out; the forces on
-        free atoms are the same as in CHARMM. `CudaLangevinPistonIntegrator`
-        rejects fixed atoms.
+        Interactions among fixed atoms are still computed; they add a constant
+        to the energy and leave the forces on free atoms unchanged.
+        `CudaLangevinPistonIntegrator` rejects fixed atoms.
 
         @param[in] selection Live `AtomSelection` with the same atom count as
         this context. It is copied and not retained.
@@ -1641,10 +1639,9 @@ class CharmmContext(_ApoObject):
         @brief Writes the current coordinates as a CHARMM extended coordinate
         card.
 
-        The file has the layout of CHARMM's `WRITE COOR CARD` in its extended
-        form, with the atom names, residues, and segments of the PSF; every
-        weight is zero. `CharmmCrd` reads it back. An existing file is
-        overwritten.
+        The card has the extended (`EXT`) layout, with the atom names,
+        residues, and segments of the PSF; every weight is zero. `CharmmCrd`
+        reads it back. An existing file is overwritten.
 
         @param[in] path `str`, `bytes`, or `os.PathLike` path accepted by
         `os.fsencode()`. It must encode to a nonempty native path.

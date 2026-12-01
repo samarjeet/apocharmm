@@ -25,8 +25,19 @@
 
 namespace {
 
-// CHARMM's ABNER defaults for the settings that apoCHARMM does not expose
-// (source/minmiz/abner.F90).
+// Some choices in this file exist only to follow CHARMM's arithmetic: the
+// operation order of the eigensolver and of the sums in the residual and step
+// kernels, the rounded machine epsilon, and the single-precision step-size
+// factors.
+
+// The method's own parameters, which apoCHARMM does not expose: at most MINDIM
+// earlier points span the subspace; eigenvalues up to EIGRNG times the largest
+// one are left out; a combined step longer than STPLIM angstroms is scaled
+// down; a trial point up to STRICT kcal/mol above the current point is
+// accepted; more than TOLITR evaluations without an accepted point end the
+// minimization; FMEM, the memory of the step and gradient averages, is zero;
+// and PSTRCT, a tolerance on the largest relative change of a coordinate, is
+// zero, so it never ends a minimization and is only printed.
 constexpr int MINDIM = 5;
 constexpr double EIGRNG = 0.0005;
 constexpr double PSTRCT = 0.0;
@@ -35,7 +46,8 @@ constexpr double STRICT = 0.1;
 constexpr int TOLITR = 100;
 constexpr double FMEM = 0.0;
 
-// CHARMM's RSMALL and RPRECI (source/ltm/number_ltm.F90).
+// RSMALL is the smallest divisor magnitude (see SafeDivisor); RPRECI is the
+// machine epsilon rounded to six digits, which the QL iterations test against.
 constexpr double RSMALL = 1.0e-10;
 constexpr double RPRECI = 2.22045e-16;
 
@@ -46,8 +58,8 @@ constexpr int REDUCTION_ATOMS_PER_THREAD = 4;
 constexpr int NUM_SUBSPACE_SUMS = MINDIM + MINDIM * MINDIM;
 
 /**
- * @brief Returns Fortran's `SIGN(MAX(ABS(x),RSMALL),x)`, which ABNER2 divides
- * by.
+ * @brief Returns `x` with its magnitude raised to at least `RSMALL`, keeping
+ * its sign, for use as a divisor.
  */
 double SafeDivisor(const double x) {
   return std::copysign(std::max(std::abs(x), RSMALL), x);
@@ -83,27 +95,27 @@ std::string FormatFortranG(const double value, const std::size_t width,
 }
 
 /**
- * @brief Computes the eigenvalues and eigenvectors of a symmetric matric, as
- * CHARMM's `EIGRS` with `JOBN = 11` (source/util/matrix.F90).
+ * @brief Computes the eigenvalues and eigenvectors of a symmetric matrix.
  *
- * The matrix is reduced to tridiagonal form by Householder reflections
- * (`EHOUSS`) and diagonalized by implicit QL iterations (`EQRT2S`), and the
- * eigenvectors are transformed back (`EHOBKS`). The loops are CHARMM's in
- * CHARMM's order, without the `GOTO`s.
+ * The matrix is reduced to tridiagonal form by Householder reflections and
+ * diagonalized by implicit QL iterations, and the eigenvectors are
+ * transformed back. The loops follow CHARMM's `EIGRS` operation for
+ * operation, so the same matrix gives the same eigensystem, where a library
+ * solver would differ in the last digits.
  *
  * @param[out] values The `n` eigenvalues in ascending order.
  * @param[out] vectors The eigenvectors in column-major order. Column `i`
  * belongs to eigenvalue `i`.
  * @param[in] matrix Symmetric `n` x `n` matrix in column-major order.
  * @param[in] n Order of the matrix.
- * @return Zero, or `EQRT2S`'s `128 + l` when the QL iterations for eigenvalue
- * `l`, counted from one, do not converge in 30 iterations.
+ * @return Zero, or `128 + l` when the QL iterations for eigenvalue `l`,
+ * counted from one, do not converge in 30 iterations.
  */
 int SymmetricEigensystem(std::vector<double> &values,
                          std::vector<double> &vectors,
                          const std::vector<double> &matrix, const int n) {
-  // The arrays index from one, like CHARMM's. a holds the upper triangle packed
-  // by columns, as EIGRS stores it.
+  // The arrays index from one, so the loops keep their one-based bounds. a
+  // holds the upper triangle packed by columns.
   std::vector<double> a(n * (n + 1) / 2 + 1, 0.0);
   std::vector<double> d(n + 1, 0.0);
   std::vector<double> e(n + 1, 0.0);
@@ -118,7 +130,7 @@ int SymmetricEigensystem(std::vector<double> &values,
       a[k++] = matrix[(i - 1) + (j - 1) * n];
   }
 
-  // EHOUSS: Householder reduction to symmetric tridiagonal form.
+  // Householder reduction to symmetric tridiagonal form.
   int nn = (n * (n + 1)) / 2 - 1;
   int nbeg = nn + 1 - n;
   for (int ii = 1; ii <= n; ii++) {
@@ -195,7 +207,7 @@ int SymmetricEigensystem(std::vector<double> &values,
   for (int i = 1; i <= n; i++)
     Z(i, i) = 1.0;
 
-  // EQRT2S: implicit QL iterations on the tridiagonal matrix.
+  // Implicit QL iterations on the tridiagonal matrix.
   if (n > 1) {
     for (int i = 2; i <= n; i++)
       e[i - 1] = e[i];
@@ -289,7 +301,7 @@ int SymmetricEigensystem(std::vector<double> &values,
     }
   }
 
-  // EHOBKS: transform the eigenvectors back.
+  // Transform the eigenvectors back.
   for (int i = 2; i <= n; i++) {
     const int l = i - 1;
     const int ia = (i * l) / 2;
@@ -325,7 +337,7 @@ CudaABNRMinimizer::CudaABNRMinimizer(void)
       m_Step(), m_Move(MINDIM), m_PartialSums(), m_Sums(NUM_SUBSPACE_SUMS) {}
 
 //
-// out = a - b, CHARMM's SUBVEC.
+// out = a - b.
 //
 __global__ static void DifferenceKernel(double4 *__restrict__ out,
                                         const double4 *__restrict__ a,
@@ -345,8 +357,8 @@ __global__ static void DifferenceKernel(double4 *__restrict__ out,
 //
 // Each block sums, in a fixed order over a contiguous range of atoms, the
 // products of the reduced derivative and second-derivative matrix: sum i is
-// WRK2(:,i) . GRAD(:,LBEST), and sum MINDIM + i * MINDIM + j is
-// WRK1(:,i) . WRK2(:,j), for i and j below dimSub.
+// coordinateDifferences[i] . bestGradient, and sum MINDIM + i * MINDIM + j is
+// gradientDifferences[i] . coordinateDifferences[j], for i and j below dimSub.
 //
 template <int blockSize, int atomsPerThread>
 __global__ static void
@@ -439,8 +451,8 @@ FinalizeSumsKernel(double *__restrict__ sums,
 }
 
 //
-// VRSDL = GRAD(:,LBEST) - sum_j XRED(j) * WRK1(:,j), with the terms subtracted
-// in CHARMM's order.
+// residual = bestGradient - sum_j move[j] * gradientDifferences[j], with the
+// terms subtracted one at a time in order of j.
 //
 __global__ static void
 ResidualKernel(double4 *__restrict__ residual,
@@ -466,9 +478,9 @@ ResidualKernel(double4 *__restrict__ residual,
 }
 
 //
-// VWRK = scale * VRSDL + sum_j XRED(j) * WRK2(:,j), with the terms added in
-// CHARMM's order. With dimSub zero, this scales a vector. Step may then be the
-// same array as residual.
+// step = scale * residual + sum_j move[j] * coordinateDifferences[j], with the
+// terms added one at a time in order of j. With dimSub zero, this scales a
+// vector; step may then be the same array as residual.
 //
 __global__ static void
 StepKernel(double4 *step, const double4 *residual,
@@ -496,7 +508,7 @@ StepKernel(double4 *step, const double4 *residual,
 }
 
 //
-// PARM(:,LNEW) = PARM(:,LBEST) - VWRK, keeping the charges.
+// trial = best - step, keeping the charges.
 //
 __global__ static void TrialPointKernel(double4 *__restrict__ trial,
                                         const double4 *__restrict__ best,
@@ -540,7 +552,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
   const double tolgrd = this->getGradientTolerance();
   const double tolstp = this->getStepTolerance();
 
-  // ABNER writes the request and the settings when NPRINT is not zero.
+  // The request and the settings come first when the print frequency is not
+  // zero.
   if (printFrequency != 0) {
     output << "\n\n ABNER> An energy minimization has been requested.\n\n"
            << " EIGRNG = " << apo::format_fortran_fixed(EIGRNG, 12, 7)
@@ -558,8 +571,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
            << " FMEM   = " << apo::format_fortran_fixed(FMEM, 12, 7) << '\n';
   }
 
-  // ABNER2 starts here. The stored points form CHARMM's linked list: best is
-  // LBEST, trial is LNEW, and prev holds LPREV. ABNER clears FUNC.
+  // The stored points: best is the current point, trial receives the next
+  // one, and prev lists the earlier points. The energies start at zero.
   const int mindim = std::min(MINDIM, m_NumVariables);
   std::vector<double> func(mindim + 2, 0.0);
   std::vector<double> gnrm(mindim + 2, 0.0);
@@ -586,9 +599,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
       coords, m_Coordinates.getDeviceArray().data() + best * numAtoms,
       numRecords, *m_Stream);
 
-  // ABNER2's literal constants are default REAL, so CHARMM's gfortran build
-  // multiplies by their single-precision values. The float literals below
-  // reproduce them.
+  // The factors 10, 0.99, 1.2, 1.6, 1.5, 0.9, and 0.8 are single-precision
+  // literals (see the note at the top of the file).
   if (sdstp < 10.0f * tolstp) {
     output << " ABNER2> The SD step is being increased to 10.0 * TOLSTP. The "
               "old SD step = "
@@ -619,7 +631,7 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
       reset = false;
       sdFlag = true;
     } else {
-      // Rearrange the pointers.
+      // Rearrange the stored points.
       if (newStep) {
         if (dimSub < mindim)
           dimSub++;
@@ -632,7 +644,7 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
         nrplc = 0;
         sdFlag = false;
       } else {
-        // Position in prev count from one here, as in CHARMM.
+        // Positions in prev count from one here; mindim + 1 means none.
         int irplc = mindim + 1;
         for (int i = dimSub; i >= 1; i--) {
           if (func[trial] < func[prev[i - 1]])
@@ -732,7 +744,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
         std::vector<double> evec;
         const int ier = SymmetricEigensystem(eval, evec, secder, dimSub);
         if (ier != 0) {
-          // CHARMM's DIEWARN(0) stops the run at the default BOMLEV.
+          // A failed diagonalization ends the minimization with a runtime
+          // error.
           output << "\n ABNER2> Possible error in diagonalization. IER = "
                  << std::setw(5) << ier << "\n\n";
           output.flush();
@@ -786,8 +799,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
       }
     }
 
-    // Choose the step: steepest descent when required, and the CHARMM's checks
-    // of its length.
+    // Choose the step: steepest descent when required, then the checks of its
+    // length.
     bool underflow = false;
     for (;;) {
       if (sdFlag) {
@@ -879,8 +892,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
         m_Gradients.getDeviceArray().data() + trial * numAtoms);
     if (sdFlag) {
       if (newStep) {
-        // 1.6 ** NTRIES is a single-precision power by repeated squaring, as
-        // gfortran evaluates a REAL to an INTEGER power.
+        // 1.6 to the power ntries in single precision, by repeated squaring as
+        // gfortran computes a real to an integer power.
         float growth = (ntries % 2 != 0) ? 1.6f : 1.0f;
         float factor = 1.6f;
         for (int n = ntries / 2; n > 0; n /= 2) {
@@ -909,7 +922,7 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
     if (sdstp < STPMIN)
       sdstp = STPMIN;
 
-    // A later test overrides an earlier one, as in ABNER2.
+    // A later test overrides an earlier one.
     if (std::abs(func[trial] - func[best]) <= tolfun) {
       reason = MinimizationExitReason::ENERGY_TOLERANCE;
       converged = true;
@@ -929,7 +942,8 @@ CudaABNRMinimizer::minimizeImpl(std::ostream &output, const int numSteps,
       break;
   }
 
-  // ABNER leaves the current point, or the last trial point when it is lower.
+  // The context ends at the current point, or at the last trial point when
+  // its energy is lower.
   if (func[trial] < func[best])
     best = trial;
 

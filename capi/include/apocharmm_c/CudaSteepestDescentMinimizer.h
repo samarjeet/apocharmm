@@ -24,7 +24,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Owns a native steepest-descent minimizer, CHARMM's `MINI SD`.
+ * @brief Owns a native steepest-descent minimizer.
  *
  * Destroy the handle with @ref apo_cuda_steepest_descent_minimizer_destroy.
  * Its embedded base view is borrowed and valid only while this concrete handle
@@ -41,7 +41,7 @@ typedef struct apo_cuda_steepest_descent_minimizer
     apo_cuda_steepest_descent_minimizer;
 
 /**
- * @brief Creates a steepest-descent minimizer with CHARMM's defaults.
+ * @brief Creates a steepest-descent minimizer with the default settings.
  *
  * @param[out] out Non-`NULL` output slot set to `NULL` before construction.
  *

@@ -59,9 +59,9 @@ void CudaHolonomicConstraint::setup(const double timeStep,
 
   // A fixed atom does not move: a group whose atoms are all fixed is dropped,
   // and a fixed heavy atom, or a group's hydrogens when all of them are fixed,
-  // get zero inverse mass, as CHARMM gives a fixed atom no share of a
-  // constraint correction. The unweighted kernels take that share from the
-  // fixed-atom flags, so they handle any mix of fixed and free atoms.
+  // get zero inverse mass, so they take no share of a constraint correction.
+  // The unweighted kernels take that share from the fixed-atom flags, so they
+  // handle any mix of fixed and free atoms.
   const std::vector<int> &fixed = m_Context->getFixedAtomFlags().getHostArray();
 
   std::vector<int4> settleAtoms;
@@ -150,7 +150,8 @@ void CudaHolonomicConstraint::handleHolonomicConstraints(
  * Groups below `numSettles` are the waters, whose three constraints have
  * SETTLE's bond lengths. The others are the SHAKE groups, whose constraints
  * join the heavy atom to each hydrogen. The constraints of a group are in the
- * order of its PSF bonds, CHARMM's order.
+ * order of its PSF bonds, the order in which CHARMM sweeps them. Each sweep
+ * updates the coordinates in place, so the order affects the result.
  *
  * @return The number of constraints; `numAtoms` receives the number of atoms.
  */
@@ -196,10 +197,10 @@ __device__ static int LoadConstraintGroup(
 }
 
 //
-// CHARMM's SHAKEA2 without mass weighting (source/manip/shake.F90). A water or
-// a SHAKE group shares no atom with another group, so each thread sweeps the
-// constraints of one group until a sweep moves none of its atoms, which is
-// where CHARMM's sweeps over all constraints leave that group.
+// SHAKE without mass weighting, for minimization. A water or a SHAKE group
+// shares no atom with another group, so each thread sweeps the constraints of
+// one group until a sweep moves none of its atoms; sweeping all groups
+// together would leave each group in the same place.
 //
 __global__ static void UnweightedShakeKernel(
     int *__restrict__ iterationLimitExceeded, double4 *__restrict__ coords,
@@ -208,8 +209,9 @@ __global__ static void UnweightedShakeKernel(
     const int4 *__restrict__ settleAtoms, const int numSettles,
     const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
     const int numShakes, const double rOHsq, const double rHHsq) {
-  // CHARMM's default SHKTOL and MXITER (source/ltm/shake_ltm.F90). CHARMM's
-  // literals are single precision, so are these.
+  // A relative tolerance of 2e-10 on the squared bond length, and at most 501
+  // sweeps. The tolerance literals here and below are single precision, as
+  // CHARMM's are, so the iterations stop at the same sweep.
   constexpr double tol2 = 2.0 * static_cast<double>(1.0e-10f);
   constexpr int maxIterations = 500;
 
@@ -233,9 +235,10 @@ __global__ static void UnweightedShakeKernel(
       skip[k] = 0;
     }
 
-    // CHARMM's ISKP: 1 for an atom moved in this sweep, 0 for one moved in the
-    // previous sweep, and -1 otherwise. A constraint between two atoms at -1 is
-    // skipped, and the iteration ends after a sweep that moves no atom.
+    // skip: 1 for an atom moved in this sweep, 0 for one moved in the previous
+    // sweep, and -1 otherwise. A constraint between two atoms at -1 is still
+    // satisfied and is skipped, and the iteration ends after a sweep that
+    // moves no atom.
     bool ready = false;
     for (int iteration = 0; !ready; iteration++) {
       if (iteration > maxIterations) {
@@ -265,9 +268,9 @@ __global__ static void UnweightedShakeKernel(
         double zij = coordsRef[i].z - coordsRef[j].z;
         double rrpr = xij * xpij + yij * ypij + zij * zpij;
 
-        // A reference direction too far from the bond is replaced by the bond
-        // itself, scaled to the constraint length. CHARMM also prints a warning
-        // here.
+        // A reference direction nearly perpendicular to the bond, or pointing
+        // against it, is replaced by the bond itself, scaled to the constraint
+        // length.
         if (rrpr < toler * static_cast<double>(1.0e-6f)) {
           const double scale = sqrt(toler / (toler - diff));
           xij = xpij * scale;
@@ -305,8 +308,8 @@ __global__ static void UnweightedShakeKernel(
 }
 
 //
-// CHARMM's SHAKEF without mass weighting (source/manip/shake.F90), one group
-// per thread like UnweightedShakeKernel.
+// Removes the force components along the constraints, without mass
+// weighting, one group per thread like UnweightedShakeKernel.
 //
 __global__ static void RemoveForceAlongConstraintsKernel(
     int *__restrict__ iterationLimitExceeded, double *__restrict__ forces,
@@ -315,8 +318,9 @@ __global__ static void RemoveForceAlongConstraintsKernel(
     const int4 *__restrict__ settleAtoms, const int numSettles,
     const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
     const int numShakes, const double rOHsq, const double rHHsq) {
-  // SHAKEF raises CHARMM's default SHKTOL, 1e-10, to its floor of 1e-5, a
-  // single-precision literal in CHARMM.
+  // The force component along a bond must fall below 1e-5 times the larger of
+  // the relative force and 1 kcal/mol/A, within at most 501 sweeps. The literal
+  // is single precision, like those of UnweightedShakeKernel.
   constexpr double tolerance = static_cast<double>(1.0e-5f);
   constexpr int maxIterations = 500;
 
@@ -376,8 +380,7 @@ __global__ static void RemoveForceAlongConstraintsKernel(
 
         acor = -rrpr / (diff * (weights[a] + weights[b]));
 
-        // CHARMM also shifts the force on a fixed atom, which nothing reads
-        // afterward. Here it stays zero.
+        // A fixed atom has weight zero, so its force stays zero.
         forces[0 * forceStride + i] += weights[a] * (xij * acor);
         forces[1 * forceStride + i] += weights[a] * (yij * acor);
         forces[2 * forceStride + i] += weights[a] * (zij * acor);

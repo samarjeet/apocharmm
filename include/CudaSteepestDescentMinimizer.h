@@ -16,20 +16,20 @@
 #include <ostream>
 
 /**
- * @brief Minimizes the energy by CHARMM's steepest descent, `MINI SD`.
+ * @brief Minimizes the energy by steepest descent.
  *
- * The method is CHARMM's `STEEP2` (`source/minmiz/steepd.F90`). Each cycle
- * evaluates the energy and then moves every free atom against its gradient by
- * `S = STEP / max(GRMS, 1e-10)` times the gradient, so that the RMS
- * displacement of a step is the current step size `STEP`. After each
+ * Each cycle evaluates the energy and then moves every free atom against its
+ * gradient, scaled by the current step size over the RMS gradient, so that
+ * the RMS displacement of a step is the step size. The RMS gradient is
+ * floored at 1e-10, so a zero gradient does not divide by zero. After each
  * evaluation the step size is halved, and multiplied by 2.4 when the energy
- * went down from the previous cycle; the first step is therefore half the
+ * went down from the previous cycle, so it grows by a factor of 1.2 while the
+ * energy falls and halves otherwise. The first step is therefore half the
  * initial step size. The minimizer keeps the coordinates of the lowest energy
  * it has evaluated, and the context ends there.
  *
  * From cycle 1 on, the tests below stop the minimization. When several pass in
- * the same cycle, the reported reason is the last one in this list, as in
- * CHARMM:
+ * the same cycle, the reported reason is the last one in this list:
  *
  * 1. MinimizationExitReason::STEP_TOLERANCE when the step size is below the
  *    step tolerance.
@@ -41,14 +41,17 @@
  *    `numSteps` of `minimize()`.
  *
  * A call to `minimize(numSteps)` therefore evaluates the energy at most
- * `numSteps + 1` times. With holonomic constraints, each trial point supplies
- * its own constraint directions, as `STEEP2` passes it as the reference.
+ * `numSteps + 1` times. With holonomic constraints, each trial point is its
+ * own constraint reference.
  *
- * With a nonzero print frequency, the output starts with CHARMM's `STEEPD>`
- * request and settings and ends with its exit message. The final `STPD` table
- * shows the cycle count, the last evaluation, and the step size after its last
- * update, as CHARMM's does; the last evaluation is not always the one of the
- * lowest energy.
+ * With a nonzero print frequency, the output starts with the `STEEPD>`
+ * request and settings, and an exit message comes before the final table.
+ * The final `STPD` table, written in every case, shows the cycle count, the
+ * last evaluation, and the step size after its last update; the last
+ * evaluation is not always the one of the lowest energy.
+ *
+ * The step factors, the order of the tests, the output text, and the final
+ * table reproduce CHARMM's steepest descent.
  *
  * @see cuda_minimizers
  */

@@ -40,8 +40,7 @@ public:
    * partly fixed water or a SHAKE group with both fixed and free hydrogens is
    * rejected: SETTLE needs three moving atoms, and the SHAKE kernels give every
    * hydrogen of a group one mass. Without mass weighting, as in minimization,
-   * both are kept, because those iterations weight each atom on its own, as
-   * CHARMM's do.
+   * both are kept, because those iterations weight each atom on its own.
    *
    * @param[in] timeStep Time step of the velocity correction, in AKMA time.
    * @param[in] massWeighted Whether the lists serve the mass-weighted dynamics
@@ -67,20 +66,19 @@ public:
                                   const bool adjustVelocities = true);
 
   /**
-   * @brief Constrains the context coordinates as CHARMM's minimizers do.
+   * @brief Constrains the context coordinates for minimization.
    *
-   * CHARMM's minimizers call `HOLONOMA` without mass weighting, which runs
-   * `SHAKEA2` (`source/manip/shake.F90`): each sweep visits the constraints in
-   * order and moves the two atoms of a violated one equally along its
-   * reference direction, until a sweep moves no atom. A fixed atom does not
-   * move. Waters take part in the same iteration, with SETTLE's bond lengths.
-   * No velocity changes.
+   * Masses play no part in a minimization, so the two atoms of a violated
+   * constraint move by equal amounts along its reference direction. Each sweep
+   * visits the constraints in order, until a sweep moves no atom. A fixed atom
+   * does not move. Waters take part in the same iteration, with SETTLE's bond
+   * lengths. No velocity changes.
    *
    * @param[in] coordsRef Device coordinates that supply the constraint
    * directions.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if a group
-   * needs more than 500 sweeps, CHARMM's default `MXITER`.
+   * does not converge within 501 sweeps.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch,
    * a copy, or the synchronization fails.
    */
@@ -89,11 +87,11 @@ public:
   /**
    * @brief Removes the force components along the holonomic constraints.
    *
-   * This is CHARMM's `SHAKEF` without mass weighting, which its minimizers
-   * run after every energy evaluation: each sweep removes the component of
-   * the relative force of a constraint's two atoms along their bond, until
-   * every relative force is perpendicular to its bond to within `1e-5`,
-   * SHAKEF's floor on the SHAKE tolerance. The bonds are those of the current
+   * The minimizers call this after every energy evaluation, so that their
+   * steps keep the constraints. Without mass weighting, each sweep removes the
+   * component of the relative force of a constraint's two atoms along their
+   * bond, until each such component is below `1e-5` times the larger of the
+   * relative force and 1 kcal/mol/A. The bonds are those of the current
    * context coordinates. The forces on fixed atoms stay zero.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if a group

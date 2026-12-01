@@ -615,8 +615,8 @@ void CharmmPSF::readCharmmPSF(const std::filesystem::path &filePath) {
     const double chrg = apo::parse_double(tokens[6], "charge", valueContext);
     const double mass = apo::parse_double(tokens[7], "mass", valueContext);
 
-    // CHARMM's IMOVE field: positive fixes the atom, zero leaves it free, and
-    // -1 marks a lone pair, which apoCHARMM does not currently support.
+    // IMOVE: positive fixes the atom, zero leaves it free, and -1 marks a lone
+    // pair, which apoCHARMM does not currently support.
     int imove = 0;
     if (tokens.size() >= 9) {
       imove = apo::parse_int(tokens[8], "IMOVE flag", valueContext);

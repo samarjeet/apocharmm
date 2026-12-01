@@ -16,36 +16,52 @@
 #include <ostream>
 
 /**
- * @brief Minimizes the energy by CHARMM's adopted basis Newton-Raphson
- * method, `MINI ABNR`.
+ * @brief Minimizes the energy by the adopted basis Newton-Raphson method.
  *
- * The method is CHARMM's `ABNER2` (`source/minmiz/abner.F90`) without its
- * `GOTO`s. It keeps the last five accepted points, CHARMM's `MINDIM`, and
- * estimates the second derivatives of the energy in the subspace that their
- * coordinate differences span from the changes of the gradient. That matrix
- * is diagonalized as CHARMM's `EIGRS` does it: Householder reduction to
+ * Besides the current point, the method stores up to five earlier points and
+ * estimates the second derivatives of the energy in the subspace spanned by
+ * their coordinate differences to the current point, from the changes of the
+ * gradient. That matrix is diagonalized by Householder reduction to
  * tridiagonal form, implicit QL iterations, and back transformation. The
- * Newton-Raphson step in the subspace leaves out eigenvalues below 0.0005
- * times the largest one (`EIGRNG`), and a steepest-descent step of the current
- * step size along the residual gradient adds a new direction. A
- * Newton-Raphson step longer than one angstrom (`STPLIM`) is scaled to 0.99
- * angstroms. Without a usable subspace, or when its largest eigenvalue is not
- * positive, the step is a steepest-descent step.
+ * Newton-Raphson move in the subspace leaves out eigenvalues of at most
+ * 0.0005 times the largest one. A steepest-descent part of the current step
+ * size along the residual gradient, the gradient that the subspace move
+ * leaves, adds a new direction. A combined step longer than one angstrom,
+ * measured over all coordinates, is scaled to 0.99 angstroms. Without a
+ * usable subspace, when its largest eigenvalue is not positive, or when the
+ * combined step has zero length, the step is a plain steepest-descent step of
+ * the step size.
  *
  * A trial point is accepted when its energy is at most 0.1 kcal/mol above
- * that of the current point (`STRICT`), and it becomes the current point.
- * Otherwise it is stored ahead of the first stored point of higher energy,
- * dropping the last one; CHARMM's rules can then halve the subspace or fall
- * back to a steepest-descent step. The step size changes with CHARMM's
- * factors after every evaluation, and it starts at ten times the step
- * tolerance when it is smaller than that, with CHARMM's `ABNER2>` message.
+ * that of the current point. It then becomes the current point, and the old
+ * current point goes to the front of the earlier points. A rejected trial
+ * point goes ahead of the first earlier point of higher energy, or to the
+ * end. Once five earlier points are stored, each new one pushes out the last,
+ * and a rejected point no lower than all five is discarded instead.
+ *
+ * The step after an acceptance, and after a rejection while fewer than five
+ * points are stored, is a Newton-Raphson step, subject to the fallbacks above.
+ * With five points stored, the step after a rejection is of the same kind as
+ * the rejected one, except that it is a steepest-descent step after the second
+ * or a later rejection in a row and after a discarded point. A point discarded
+ * after a Newton-Raphson step that directly followed an acceptance also halves
+ * the subspace.
+ *
+ * After an accepted steepest-descent step, the step size is multiplied by
+ * 1.2, and by a further 1.6 for each steepest-descent step rejected since the
+ * last accepted steepest-descent step; after a rejected one, it is halved.
+ * After an accepted Newton-Raphson step, it is multiplied by 1.5 when the new
+ * gradient still has a positive component along the residual gradient, which
+ * means that the energy would still fall along the steepest-descent part of
+ * the step, and by 0.9 otherwise; after a rejected one, it is multiplied by
+ * 0.8 when it exceeds half the step length. A step size below ten times the
+ * step tolerance is raised to that at the start, with a message.
  *
  * After every trial evaluation, the tests below stop the minimization. When
- * several pass, the reported reason is the last one in this list, as in
- * CHARMM:
+ * several pass, the reported reason is the last one in this list:
  *
  * 1. MinimizationExitReason::ITERATION_LIMIT when more than 100 evaluations
- *    (`TOLITR`) have passed since the last accepted point.
+ *    have passed since the last accepted point.
  * 2. MinimizationExitReason::ENERGY_TOLERANCE when the energy differs from
  *    that of the current point by at most the energy tolerance.
  * 3. MinimizationExitReason::STEP_TOLERANCE when the step length is at most
@@ -53,24 +69,29 @@
  * 4. MinimizationExitReason::GRADIENT_TOLERANCE when the RMS gradient is at
  *    most the gradient tolerance.
  *
- * Unlike steepest descent, the tests accept equality, so a zero tolerance
- * stops on an exact tie. Otherwise the minimization stops with
- * MinimizationExitReason::STEP_LIMIT after `numSteps` trial evaluations, or
- * with MinimizationExitReason::STEP_SIZE_UNDERFLOW when a steepest-descent
- * step has zero length. The context ends at the current point, or at the last
- * trial point when its energy is lower.
+ * Unlike steepest descent, the tests accept equality, so a zero energy or
+ * gradient tolerance stops on an exact tie; a zero step tolerance never stops
+ * ABNR, because a step of zero length is never evaluated. Otherwise the
+ * minimization stops with MinimizationExitReason::STEP_LIMIT after `numSteps`
+ * trial evaluations, or with MinimizationExitReason::STEP_SIZE_UNDERFLOW when
+ * a steepest-descent step has zero length. The context ends at the current
+ * point, or at the last trial point when its energy is lower.
  *
- * The settings that apoCHARMM does not expose keep CHARMM's defaults:
- * `MINDIM` 5 (at most the number of variables), `EIGRNG` 0.0005, `STPLIM`
- * 1.0, `STRICT` 0.1, `TOLITR` 100, `FMEM` 0, and `PSTRCT` 0, with which
- * CHARMM's variable test never stops a minimization. With holonomic
- * constraints, the current point supplies the constraint directions of each
- * trial point, as `ABNER2` passes it as the reference.
+ * The five points, the 0.0005 eigenvalue cut, the one-angstrom limit, the
+ * 0.1 kcal/mol margin, and the 100-evaluation limit are the method's own
+ * parameters, which apoCHARMM does not expose; no more earlier points are
+ * stored than there are variables. The tolerance tests use the latest step
+ * length and RMS gradient, without averaging. With holonomic constraints, the
+ * current point supplies the constraint directions of each trial point.
  *
- * With a nonzero print frequency, the output starts with CHARMM's `ABNER>`
- * request and settings and ends with its exit message. The `MINI` table of
- * cycle 0 shows a step size of zero, as CHARMM's does. The final `ABNR` table
- * shows the last evaluation and the step size after its last update.
+ * With a nonzero print frequency, the output starts with the `ABNER>` request
+ * and settings, and an exit message comes before the final table. The `MINI`
+ * table of cycle 0 shows a step size of zero. The final `ABNR` table, written
+ * in every case, shows the last evaluation and the step size after its last
+ * update.
+ *
+ * The parameter values, the step-size factors, the order of the tests, and the
+ * output text reproduce CHARMM's ABNR.
  *
  * @see cuda_minimizers
  */
@@ -95,8 +116,8 @@ protected:
 
 private:
   /**
-   * @brief Returns the sum of the products of the coordinates of two per-atom
-   * vectors, CHARMM's `DOTVEC`, by a deterministic reduction.
+   * @brief Returns the dot product of two per-atom vectors (DOTVEC), by a
+   * deterministic reduction.
    */
   double sumOfProducts(const double4 *a, const double4 *b);
 

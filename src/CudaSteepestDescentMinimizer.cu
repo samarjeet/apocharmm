@@ -58,7 +58,8 @@ MinimizationExitReason CudaSteepestDescentMinimizer::minimizeImpl(
   const double gradientTolerance = this->getGradientTolerance();
   const double stepTolerance = this->getStepTolerance();
 
-  // STEEPD writes the request and the settings when NPRINT is not zero.
+  // The request and the settings come first when the print frequency is not
+  // zero.
   if (printFrequency != 0) {
     output << "\n\n STEEPD> An energy minimization has been requested.\n\n"
            << " NSTEP  = " << std::setw(12) << numSteps
@@ -81,7 +82,7 @@ MinimizationExitReason CudaSteepestDescentMinimizer::minimizeImpl(
   int cycle = 0;
 
   for (;; cycle++) {
-    // STEEP2 passes the trial point as its own constraint reference.
+    // The trial point is its own constraint reference.
     if (m_HolonomicConstraint != nullptr) {
       copy_DtoD_async<double4>(coords, m_CoordsRef.getDeviceArray().data(),
                                numRecords, *m_Stream);
@@ -111,7 +112,7 @@ MinimizationExitReason CudaSteepestDescentMinimizer::minimizeImpl(
                                numRecords, *m_Stream);
     }
 
-    // A later test overrides an earlier one, as in STEEP2.
+    // A later test overrides an earlier one.
     if (cycle != 0) {
       bool converged = false;
 
@@ -139,7 +140,7 @@ MinimizationExitReason CudaSteepestDescentMinimizer::minimizeImpl(
         break;
     }
 
-    // STEEP2's RSMALL keeps a zero gradient from dividing by zero.
+    // The 1e-10 floor keeps a zero gradient from dividing by zero.
     const double scale = step / std::max(m_GradientRms, 1.0e-10);
 
     cudaCheckLaunch(
@@ -150,7 +151,7 @@ MinimizationExitReason CudaSteepestDescentMinimizer::minimizeImpl(
     previousEnergy = m_Energy;
   }
 
-  // STEEPD leaves the coordinates of the lowest energy.
+  // The context ends at the coordinates of the lowest energy.
   copy_DtoD_async<double4>(m_BestCoords.getDeviceArray().data(), coords,
                            numRecords, *m_Stream);
   cudaCheck(cudaStreamSynchronize(*m_Stream));

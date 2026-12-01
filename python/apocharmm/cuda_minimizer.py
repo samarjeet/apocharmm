@@ -119,13 +119,12 @@ class CudaMinimizer(_ApoObject):
     view in `_minimizer_handle`.
 
     A minimizer moves the coordinates of its context downhill on the potential
-    energy, the way CHARMM's `MINI` command does. Fixed atoms never move, and
-    with holonomic constraints every evaluation follows CHARMM's: the
-    coordinates are constrained without mass weighting before it and the force
-    components along the constraints are removed after it. The defaults are
-    CHARMM's: a step size of 0.02 angstroms, a `MINI` table every 10 cycles,
-    and tolerances of zero. The tables and messages go to standard output
-    unless `setOutputFile()` names a file.
+    energy. Fixed atoms never move, and with holonomic constraints the
+    coordinates are constrained without mass weighting before every
+    evaluation and the force components along the constraints are removed
+    after it. The defaults are a step size of 0.02 angstroms, a `MINI` table
+    every 10 cycles, and tolerances of zero. The tables and messages go to
+    standard output unless `setOutputFile()` names a file.
 
     The wrapper retains the successfully attached `CharmmContext`. It provides
     no internal synchronization; serialize operations involving the same
@@ -218,7 +217,7 @@ class CudaMinimizer(_ApoObject):
 
     def setStepSize(self, step_size: float) -> None:
         """
-        @brief Sets the initial step size, CHARMM's `STEP`.
+        @brief Sets the initial step size.
 
         @param[in] step_size Value converted to C `double`, in angstroms. It
         must be finite and positive.
@@ -239,8 +238,7 @@ class CudaMinimizer(_ApoObject):
 
     def setPrintFrequency(self, print_frequency: int) -> None:
         """
-        @brief Sets the number of cycles between `MINI` tables, CHARMM's
-        `NPRINT`.
+        @brief Sets the number of cycles between `MINI` tables.
 
         Zero leaves out the `MINI` tables and the request and exit messages;
         the final table is always written. A frequency greater than the number
@@ -269,10 +267,12 @@ class CudaMinimizer(_ApoObject):
 
     def setEnergyTolerance(self, tolerance: float) -> None:
         """
-        @brief Sets the energy tolerance, CHARMM's `TOLENR`.
+        @brief Sets the energy tolerance.
 
-        A minimization stops when the energy changes by less than the tolerance
-        from one cycle to the next. Zero turns the test off.
+        A minimization stops when the energy change of a cycle is within the
+        tolerance; each method documents its exact test. With zero, steepest
+        descent never stops on this test, and ABNR stops only when the energy
+        is unchanged.
 
         @param[in] tolerance Value converted to C `double`, in kilocalories per
         mole. It must be finite and non-negative.
@@ -295,10 +295,11 @@ class CudaMinimizer(_ApoObject):
 
     def setGradientTolerance(self, tolerance: float) -> None:
         """
-        @brief Sets the gradient tolerance, CHARMM's `TOLGRD`.
+        @brief Sets the gradient tolerance.
 
-        A minimization stops when the RMS gradient falls below the tolerance.
-        Zero turns the test off.
+        A minimization stops when the RMS gradient is within the tolerance; each
+        method documents its exact test. With zero, steepest descent never stops
+        on this test, and ABNR stops only on a zero gradient.
 
         @param[in] tolerance Value converted to C `double`, in kilocalories per
         mole per angstrom. It must be finite and non-negative.
@@ -321,10 +322,11 @@ class CudaMinimizer(_ApoObject):
 
     def setStepTolerance(self, tolerance: float) -> None:
         """
-        @brief Sets the step tolerance, CHARMM's `TOLSTP`.
+        @brief Sets the step tolerance.
 
-        A minimization stops when the step size falls below the tolerance. Zero
-        turns the test off.
+        A minimization stops when its step is within the tolerance: steepest
+        descent tests its step size, and ABNR the length of its last step. With
+        zero, the test never stops a minimization.
 
         @param[in] tolerance Value converted to C `double`, in angstroms. It
         must be finite and non-negative.
@@ -350,7 +352,7 @@ class CudaMinimizer(_ApoObject):
         A path is converted with `os.fsencode()` through the package helper and
         copied by native code. The file is created or truncated now, and every
         later minimization appends to it until the next call. `None` selects
-        standard output, where CHARMM prints its output.
+        standard output.
 
         @param[in] path Filesystem path of the output file, or `None`. A path
         must encode to a nonempty string.
@@ -469,9 +471,8 @@ class CudaMinimizer(_ApoObject):
         The holonomic-constraint lists follow the context's constraint setting
         and fixed atoms at the time of the call.
 
-        @param[in] num_steps Positive maximum number of cycles, CHARMM's
-        `NSTEP`, as an `int` that fits a signed 32-bit C `int`. Booleans are
-        rejected.
+        @param[in] num_steps Positive maximum number of cycles, as an `int` that
+        fits a signed 32-bit C `int`. Booleans are rejected.
         @return Why the minimization stopped.
         @throws TypeError If `num_steps` is not an `int` or is a `bool`.
         @throws ValueError If the value does not fit a C `int`.

@@ -203,10 +203,10 @@ public:
    * between ACCEPTOR and CROSS-TERM, are skipped rather than retained.
    *
    * Atom metadata is stored in file-record order. Charges and masses must be
-   * finite. The optional ninth field of an atom record, CHARMM's IMOVE, is
-   * stored as a fixed-atom flag: a positive value fixes the atom and zero
-   * leaves it free. CHARMM writes `-1` for a lone pair, which apoCHARMM does
-   * not support. Topology atom numbers must be in the one-based range
+   * finite. The optional ninth field of an atom record, IMOVE, is stored as a
+   * fixed-atom flag: a positive value fixes the atom and zero leaves it free.
+   * The value `-1` marks a lone pair, which apoCHARMM does not support.
+   * Topology atom numbers must be in the one-based range
    * `[1, getNumAtoms()]`. After parsing, the constructor derives water,
    * connected-component, residue, and exclusion data.
    *

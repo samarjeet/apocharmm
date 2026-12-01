@@ -109,15 +109,15 @@ class MinimizationExitReason(IntEnum):
     @see cuda_minimizers
     """
 
-    ## @brief The requested number of cycles was completed (CHARMM's `NSTEP`).
+    ## @brief The requested number of cycles was completed.
     STEP_LIMIT = 0
-    ## @brief The RMS gradient fell below the gradient tolerance (`TOLGRD`).
+    ## @brief The RMS gradient fell within the gradient tolerance.
     GRADIENT_TOLERANCE = 1
-    ## @brief The step size fell below the step tolerance (`TOLSTP`).
+    ## @brief The step fell within the step tolerance.
     STEP_TOLERANCE = 2
-    ## @brief The energy changed by less than the energy tolerance (`TOLENR`).
+    ## @brief The energy change fell within the energy tolerance.
     ENERGY_TOLERANCE = 3
-    ## @brief Too many evaluations passed without an accepted step (`TOLITR`).
+    ## @brief Too many evaluations passed without an accepted step.
     ITERATION_LIMIT = 4
     ## @brief A steepest-descent step had zero length.
     STEP_SIZE_UNDERFLOW = 5

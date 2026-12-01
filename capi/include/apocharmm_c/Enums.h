@@ -109,15 +109,15 @@ typedef enum apo_geometric_restraint_selection_mode {
  * @see cuda_minimizers
  */
 typedef enum apo_minimization_exit_reason {
-  /** The requested number of cycles was completed (CHARMM's `NSTEP`). */
+  /** The requested number of cycles was completed. */
   APO_MINIMIZATION_EXIT_REASON_STEP_LIMIT = 0,
-  /** The RMS gradient fell below the gradient tolerance (`TOLGRD`). */
+  /** The RMS gradient fell within the gradient tolerance. */
   APO_MINIMIZATION_EXIT_REASON_GRADIENT_TOLERANCE = 1,
-  /** The step size fell below the step tolerance (`TOLSTP`). */
+  /** The step fell within the step tolerance. */
   APO_MINIMIZATION_EXIT_REASON_STEP_TOLERANCE = 2,
-  /** The energy changed by less than the energy tolerance (`TOLENR`). */
+  /** The energy change fell within the energy tolerance. */
   APO_MINIMIZATION_EXIT_REASON_ENERGY_TOLERANCE = 3,
-  /** Too many evaluations passed without an accepted step (`TOLITR`). */
+  /** Too many evaluations passed without an accepted step. */
   APO_MINIMIZATION_EXIT_REASON_ITERATION_LIMIT = 4,
   /** A steepest-descent step had zero length. */
   APO_MINIMIZATION_EXIT_REASON_STEP_SIZE_UNDERFLOW = 5

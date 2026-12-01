@@ -18,19 +18,19 @@
 /**
  * @brief Reports why a minimization stopped.
  *
- * The enumerators are the exits of CHARMM's minimizers. Each concrete minimizer
- * documents the order in which it tests them.
+ * Each concrete minimizer documents its tests and the order in which it
+ * applies them.
  */
 enum class MinimizationExitReason {
-  /** The requested number of cycles was completed (CHARMM's `NSTEP`). */
+  /** The requested number of cycles was completed. */
   STEP_LIMIT,
-  /** The RMS gradient fell below the gradient tolerance (`TOLGRD`). */
+  /** The RMS gradient fell within the gradient tolerance. */
   GRADIENT_TOLERANCE,
-  /** The step size fell below the step tolerance (`TOLSTP`). */
+  /** The step fell within the step tolerance. */
   STEP_TOLERANCE,
-  /** The energy changed by less than the energy tolerance (`TOLENR`). */
+  /** The energy change fell within the energy tolerance. */
   ENERGY_TOLERANCE,
-  /** Too many evaluations passed without an accepted step (`TOLITR`). */
+  /** Too many evaluations passed without an accepted step. */
   ITERATION_LIMIT,
   /** A steepest-descent step had zero length. */
   STEP_SIZE_UNDERFLOW

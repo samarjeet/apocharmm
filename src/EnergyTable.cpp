@@ -99,7 +99,7 @@ void apo::WriteEnergyTable(std::ostream &output, const EnergyTableType type,
                            const EnergyProperties &properties,
                            const std::map<std::string, double> &terms) {
   const bool dynamics = type == EnergyTableType::DYNA;
-  // MINI, STPD, and ABNR tables have PRINTE's minimization layout (ETYPE MIN).
+  // MINI, STPD, and ABNR tables share the minimization layout (ETYPE MIN).
   const bool minimization = type == EnergyTableType::MINI ||
                             type == EnergyTableType::STPD ||
                             type == EnergyTableType::ABNR;

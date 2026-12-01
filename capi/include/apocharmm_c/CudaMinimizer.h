@@ -71,7 +71,7 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_set_charmm_context(
     apo_cuda_minimizer *minimizer, apo_charmm_context *context);
 
 /**
- * @brief Sets the initial step size, CHARMM's `STEP`.
+ * @brief Sets the initial step size.
  *
  * @param[in] minimizer Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] step_size Finite positive step size in angstroms.
@@ -85,7 +85,7 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_set_step_size(
     apo_cuda_minimizer *minimizer, const double step_size);
 
 /**
- * @brief Sets the number of cycles between `MINI` tables, CHARMM's `NPRINT`.
+ * @brief Sets the number of cycles between `MINI` tables.
  *
  * Zero leaves out the `MINI` tables and the request and exit messages; the
  * final table is always written. A frequency greater than the number of
@@ -103,10 +103,12 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_set_print_frequency(
     apo_cuda_minimizer *minimizer, const int print_frequency);
 
 /**
- * @brief Sets the energy tolerance, CHARMM's `TOLENR`.
+ * @brief Sets the energy tolerance.
  *
- * A minimization stops when the energy changes by less than the tolerance
- * from one cycle to the next. Zero turns the test off.
+ * A minimization stops when the energy change of a cycle is within the
+ * tolerance; each method documents its exact test. With zero, steepest
+ * descent never stops on this test, and ABNR stops only when the energy is
+ * unchanged.
  *
  * @param[in] minimizer Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] tolerance Finite non-negative energy in kilocalories per mole.
@@ -120,10 +122,11 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_set_energy_tolerance(
     apo_cuda_minimizer *minimizer, const double tolerance);
 
 /**
- * @brief Sets the gradient tolerance, CHARMM's `TOLGRD`.
+ * @brief Sets the gradient tolerance.
  *
- * A minimization stops when the RMS gradient falls below the tolerance. Zero
- * turns the test off.
+ * A minimization stops when the RMS gradient is within the tolerance; each
+ * method documents its exact test. With zero, steepest descent never stops on
+ * this test, and ABNR stops only on a zero gradient.
  *
  * @param[in] minimizer Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] tolerance Finite non-negative RMS gradient in kilocalories per
@@ -138,10 +141,11 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_set_gradient_tolerance(
     apo_cuda_minimizer *minimizer, const double tolerance);
 
 /**
- * @brief Sets the step tolerance, CHARMM's `TOLSTP`.
+ * @brief Sets the step tolerance.
  *
- * A minimization stops when the step size falls below the tolerance. Zero
- * turns the test off.
+ * A minimization stops when its step is within the tolerance: steepest
+ * descent tests its step size, and ABNR the length of its last step. With
+ * zero, the test never stops a minimization.
  *
  * @param[in] minimizer Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] tolerance Finite non-negative step size in angstroms.
@@ -262,7 +266,7 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_get_step_tolerance(
  * @param[out] exit_reason Non-`NULL` output receiving why the minimization
  * stopped.
  * @param[in] minimizer Borrowed live base view. The pointer may not be `NULL`.
- * @param[in] num_steps Positive maximum number of cycles, CHARMM's `NSTEP`.
+ * @param[in] num_steps Positive maximum number of cycles.
  *
  * @retval APO_STATUS_OK The minimization finished and `*exit_reason` was
  * written.

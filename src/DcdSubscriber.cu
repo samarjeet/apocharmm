@@ -339,7 +339,8 @@ void DcdSubscriber::writeHeader(void) {
   m_FileStream.write(reinterpret_cast<const char *>(&atomSize),
                      sizeof(std::int32_t));
 
-  // With fixed atoms, CHARMM writes the one-based indices of the free atoms.
+  // With fixed atoms, the header ends with the one-based indices of the free
+  // atoms, which tell a reader where the later frames' coordinates belong.
   if (m_CharmmContext->getNumFixedAtoms() > 0) {
     const std::vector<int> &fixed =
         m_CharmmContext->getFixedAtomFlags().getHostArray();
@@ -397,7 +398,8 @@ void DcdSubscriber::writeCoordData(void) {
       m_CharmmContext->getCoordinatesChargesSP().getHostArray().data();
   const int numAtoms = m_CharmmContext->getNumAtoms();
 
-  // As in CHARMM, every frame after the first holds only the free atoms.
+  // With fixed atoms, every frame after the first holds only the free atoms;
+  // a reader takes the fixed ones from the first frame.
   const std::vector<int> &fixed =
       m_CharmmContext->getFixedAtomFlags().getHostArray();
   const bool freeAtomsOnly =

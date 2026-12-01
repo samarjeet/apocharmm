@@ -27,8 +27,8 @@ constexpr int GRADIENT_ATOMS_PER_THREAD = 4;
 
 } // namespace
 
-// CHARMM's defaults: STEP = 0.02, NPRINT = 10, and TOLENR = TOLGRD = TOLSTP = 0
-// (source/minmiz/steepd.F90, source/ltm/control_ltm.F90).
+// Defaults: a step of 0.02 angstroms, a table every 10 cycles, and no
+// tolerances.
 CudaMinimizer::CudaMinimizer(void)
     : m_Context(nullptr), m_HolonomicConstraint(nullptr), m_Stream(nullptr),
       m_NumVariables(0), m_Energy(0.0), m_GradientRms(0.0), m_StepSize(0.02),
@@ -188,8 +188,8 @@ MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
                     "Minimization requires at least one free atom");
 
   // The constraint lists follow the context's current constraint setting and
-  // fixed atoms. CHARMM's minimizers constrain without mass weighting, and they
-  // never ask for the velocity correction, the only use of the time step.
+  // fixed atoms. Minimization constrains without mass weighting and never asks
+  // for the velocity correction, the only use of the time step.
   if (m_Context->usingHolonomicConstraints()) {
     if (m_HolonomicConstraint == nullptr) {
       m_HolonomicConstraint = std::make_shared<CudaHolonomicConstraint>();
@@ -200,11 +200,12 @@ MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
   } else
     m_HolonomicConstraint.reset();
 
-  // CHARMM's MINI updates the lists, with image centering, before it turns
-  // image centering off (source/minmiz/minimiz.F90).
+  // Image centering runs once, before the first evaluation; the evaluations
+  // then rebuild the list without it (see the class documentation).
   m_Context->resetNeighborList();
 
-  // CHARMM's minimizers print only the final table when NPRINT exceeds NSTEP.
+  // A print frequency greater than the number of cycles leaves only the final
+  // table.
   const int printFrequency =
       (m_PrintFrequency > numSteps) ? 0 : m_PrintFrequency;
 
@@ -297,8 +298,8 @@ void CudaMinimizer::evaluate(const double4 *coordsRef) {
 
   this->updateSinglePrecisionCoordinates();
 
-  // CHARMM's EGRAD1 updates the lists before every evaluation, and MINI keeps
-  // image centering off.
+  // The list is rebuilt before every evaluation, without image centering, so
+  // every evaluation uses a current list.
   m_Context->getForceManager()->resetNeighborList(
       m_Context->getCoordinatesChargesSP().getDeviceArray().data());
 
@@ -347,8 +348,8 @@ void CudaMinimizer::writeEnergyTable(std::ostream &output,
                                      const apo::EnergyTableType type,
                                      const bool header, const int cycle,
                                      const double stepSize) {
-  // PRINTE keeps the previous Delta-E when the energy equals that of the
-  // previous table, and prints zero while that energy is zero.
+  // Delta-E keeps its previous value when the energy equals that of the
+  // previous table, and is zero while that energy is zero.
   if (m_PreviousTableEnergy != m_Energy)
     m_EnergyChange = m_PreviousTableEnergy - m_Energy;
   if (m_PreviousTableEnergy == 0.0)

@@ -44,7 +44,7 @@ def _initialize_prototypes() -> None:
 
 class CudaSteepestDescentMinimizer(CudaMinimizer):
     """
-    @brief Minimizes the energy by CHARMM's steepest descent, `MINI SD`.
+    @brief Minimizes the energy by steepest descent.
 
     Each cycle evaluates the energy and moves every free atom against its
     gradient so that the RMS displacement is the current step size. After each
@@ -52,7 +52,7 @@ class CudaSteepestDescentMinimizer(CudaMinimizer):
     went down. The context ends at the coordinates of the lowest energy
     evaluated. From cycle 1 on, the minimization stops on the step, gradient,
     or energy tolerance, or after `num_steps` cycles; when several tests pass
-    in the same cycle, the last one in that order is reported, as in CHARMM.
+    in the same cycle, the last one in that order is reported.
 
     The wrapper owns the concrete C handle and exposes its borrowed
     base-minimizer view as `minimizer_handle`.

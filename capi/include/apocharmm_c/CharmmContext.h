@@ -477,8 +477,7 @@ apo_status apo_charmm_context_use_holonomic_constraints(
     apo_charmm_context *context, const bool useHolonomicConstraints);
 
 /**
- * @brief Fixes the selected atoms and frees all others, like CHARMM's
- * `CONS FIX`.
+ * @brief Fixes the selected atoms and frees all others.
  *
  * Each call replaces the previous set; an empty selection frees every atom.
  * See `CharmmContext::setFixedAtoms` for how fixed atoms behave.

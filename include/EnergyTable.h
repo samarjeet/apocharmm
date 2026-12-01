@@ -22,8 +22,8 @@ namespace apo {
  * Each enumerator is the table's CHARMM name (`ENAME`). `ENER` is the table of
  * CHARMM's `ENER` command (`ETYPE` `ENR`), and `DYNA` is the table printed
  * during dynamics (`ETYPE` `DYN`). `MINI` is the table that the minimizers
- * print every `NPRINT` cycles, and `STPD` and `ABNR` are the final tables of
- * steepest-descent and ABNR minimization; all three have `ETYPE` `MIN`.
+ * print at their print frequency, and `STPD` and `ABNR` are the final tables
+ * of steepest-descent and ABNR minimization; all three have `ETYPE` `MIN`.
  */
 enum class EnergyTableType { ENER, DYNA, MINI, STPD, ABNR };
 
@@ -31,10 +31,10 @@ enum class EnergyTableType { ENER, DYNA, MINI, STPD, ABNR };
  * @brief Holds the energy properties that CHARMM's `PRINTE` writes.
  *
  * Each comment names the CHARMM `EPROP` element (`source/energy/energym.F90`),
- * or the `PRINTE` variable for `energyChange`. Energies are in kilocalories
- * per mole, temperatures in kelvin, pressures in atmospheres, the volume in
- * cubic angstroms, the surface tension in dyn/cm, and the step size in
- * angstroms. A property that apoCHARMM does not compute stays zero.
+ * or the `PRINTE` variables for `energyChange` and `stepSize`. Energies are in
+ * kilocalories per mole, temperatures in kelvin, pressures in atmospheres, the
+ * volume in cubic angstroms, the surface tension in dyn/cm, and the step size
+ * in angstroms. A property that apoCHARMM does not compute stays zero.
  */
 struct EnergyProperties {
   double totalEnergy = 0.0;            // TOTE
