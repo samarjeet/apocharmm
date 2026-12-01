@@ -31,6 +31,9 @@ set(SOURCES_UNITTESTS_TESTS
   unittest-cudaLangevinThermostatIntegrator.cpp
   unittest-cudaLangevinPistonIntegrator.cpp
 
+  # Minimizer tests
+  unittest-cudaMinimizer.cpp
+
   # Restraint tests
   unittest-distanceRestraintForce.cpp
   unittest-geometricRestraintForce.cpp
@@ -63,6 +66,9 @@ set(SOURCES_CAPI_TESTS
   unittest-capiCudaIntegrator.cpp
   unittest-capiCudaLangevinThermostatIntegrator.cpp
   unittest-capiCudaLangevinPistonIntegrator.cpp
+
+  # Minimizer tests
+  unittest-capiCudaMinimizer.cpp
 
   # Restraint tests
   unittest-capiHarmonicRestraintForce.cpp

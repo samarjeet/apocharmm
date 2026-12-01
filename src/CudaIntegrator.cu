@@ -29,8 +29,8 @@ CudaIntegrator::CudaIntegrator(void)
       m_HolonomicConstraint(nullptr), m_CoordsRef(), m_CoordsDelta(),
       m_CoordsDeltaPrevious(), m_IntegratorStream(nullptr),
       m_IntegratorMemcpyStream(nullptr), m_UsingHolonomicConstraints(false),
-      m_Subscribers(), m_ReportFreqList(), m_NonbondedListUpdateFrequency(20),
-      m_RemoveCenterOfMassFrequency(1000),
+      m_FixedAtomsRevision(0), m_Subscribers(), m_ReportFreqList(),
+      m_NonbondedListUpdateFrequency(20), m_RemoveCenterOfMassFrequency(1000),
       m_IntegratorTypeName("BaseClass integrator") {
   m_IntegratorStream = std::make_shared<cudaStream_t>();
   cudaCheck(cudaStreamCreate(m_IntegratorStream.get()));
@@ -113,6 +113,8 @@ void CudaIntegrator::setCharmmContext(std::shared_ptr<CharmmContext> ctx) {
       m_HolonomicConstraint->setup(m_TimeStep);
       m_HolonomicConstraint->setStream(m_IntegratorStream);
     }
+    m_FixedAtomsRevision = ctx->getFixedAtomsRevision();
+    this->synchronizeFixedAtoms();
     this->initializeImpl();
   } catch (...) {
     m_HolonomicConstraint.reset();
@@ -137,6 +139,7 @@ void CudaIntegrator::initialize(void) {
   APOCHARMM_REQUIRE(m_Context != nullptr, ApoCharmmErrorCode::NotInitialized,
                     "CharmmContext must be set before initialization");
 
+  this->synchronizeFixedAtoms();
   this->initializeImpl();
 
   return;
@@ -156,6 +159,7 @@ void CudaIntegrator::initializeFromRestartFile(
 
   this->requireCurrentState();
   this->initializeFromRestartFileImpl(rstFilePath);
+  this->synchronizeFixedAtoms();
 
   // Continuing from a restart begins a new CHARMM-style run for every attached
   // subscriber; the next propagate() fixes the new origin at the imported step.
@@ -175,6 +179,7 @@ void CudaIntegrator::initializeFromRestartFileImpl(
 
 void CudaIntegrator::propagateOneStep(void) {
   this->requirePropagationReady();
+  this->synchronizeFixedAtoms();
   this->propagateOneStepImpl();
   return;
 }
@@ -207,12 +212,63 @@ void CudaIntegrator::requirePropagationReady(void) const {
 
 void CudaIntegrator::requireCurrentState(void) const { return; }
 
+__global__ static void ZeroFixedAtomsMotionKernel(
+    double4 *__restrict__ velMass, double4 *__restrict__ coordsDelta,
+    double4 *__restrict__ coordsDeltaPrevious,
+    const int *__restrict__ fixedAtomFlags, const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  for (int i = index; i < numAtoms; i += stride) {
+    if (fixedAtomFlags[i] != 0) {
+      velMass[i].x = 0.0;
+      velMass[i].y = 0.0;
+      velMass[i].z = 0.0;
+      coordsDelta[i].x = 0.0;
+      coordsDelta[i].y = 0.0;
+      coordsDelta[i].z = 0.0;
+      coordsDeltaPrevious[i].x = 0.0;
+      coordsDeltaPrevious[i].y = 0.0;
+      coordsDeltaPrevious[i].z = 0.0;
+    }
+  }
+
+  return;
+}
+
+void CudaIntegrator::synchronizeFixedAtoms(void) {
+  const std::uint64_t revision = m_Context->getFixedAtomsRevision();
+  if (revision != m_FixedAtomsRevision) {
+    if (m_UsingHolonomicConstraints)
+      m_HolonomicConstraint->setup(m_TimeStep);
+    m_FixedAtomsRevision = revision;
+  }
+
+  if (m_Context->getNumFixedAtoms() == 0)
+    return;
+
+  const int numAtoms = m_Context->getNumAtoms();
+  constexpr int numThreads = 256;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(ZeroFixedAtomsMotionKernel<<<numBlocks, numThreads, 0,
+                                               *m_IntegratorStream>>>(
+      m_Context->getVelocitiesInverseMasses().getDeviceArray().data(),
+      m_CoordsDelta.getDeviceArray().data(),
+      m_CoordsDeltaPrevious.getDeviceArray().data(),
+      m_Context->getFixedAtomFlags().getDeviceArray().data(), numAtoms));
+  cudaCheck(cudaStreamSynchronize(*m_IntegratorStream));
+
+  return;
+}
+
 void CudaIntegrator::propagate(const int numSteps) {
   APOCHARMM_REQUIRE(numSteps > 0, ApoCharmmErrorCode::InvalidArgument,
                     "Number of propagation steps must be positive; observed " +
                         std::to_string(numSteps));
 
   this->requirePropagationReady();
+  this->synchronizeFixedAtoms();
 
   const unsigned long long int requestedSteps =
       static_cast<unsigned long long int>(numSteps);

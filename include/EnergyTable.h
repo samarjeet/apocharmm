@@ -21,9 +21,11 @@ namespace apo {
  *
  * Each enumerator is the table's CHARMM name (`ENAME`). `ENER` is the table of
  * CHARMM's `ENER` command (`ETYPE` `ENR`), and `DYNA` is the table printed
- * during dynamics (`ETYPE` `DYN`).
+ * during dynamics (`ETYPE` `DYN`). `MINI` is the table that the minimizers
+ * print every `NPRINT` cycles, and `STPD` and `ABNR` are the final tables of
+ * steepest-descent and ABNR minimization; all three have `ETYPE` `MIN`.
  */
-enum class EnergyTableType { ENER, DYNA };
+enum class EnergyTableType { ENER, DYNA, MINI, STPD, ABNR };
 
 /**
  * @brief Holds the energy properties that CHARMM's `PRINTE` writes.
@@ -31,8 +33,8 @@ enum class EnergyTableType { ENER, DYNA };
  * Each comment names the CHARMM `EPROP` element (`source/energy/energym.F90`),
  * or the `PRINTE` variable for `energyChange`. Energies are in kilocalories
  * per mole, temperatures in kelvin, pressures in atmospheres, the volume in
- * cubic angstroms, and the surface tension in dyn/cm. A property that
- * apoCHARMM does not compute stays zero.
+ * cubic angstroms, the surface tension in dyn/cm, and the step size in
+ * angstroms. A property that apoCHARMM does not compute stays zero.
  */
 struct EnergyProperties {
   double totalEnergy = 0.0;            // TOTE
@@ -54,6 +56,7 @@ struct EnergyProperties {
   double surfaceTension = 0.0;         // XTLKE (where PSCALE stores it)
   double crystalPotentialEnergy = 0.0; // XTLPE
   double crystalTemperature = 0.0;     // XTLTEM
+  double stepSize = 0.0;               // STEP (the MIN Step-size column)
 };
 
 /**
@@ -78,9 +81,11 @@ struct EnergyProperties {
  * @param[out] output Stream that receives the table.
  * @param[in] type Table to write.
  * @param[in] header Whether to write the header lines first. CHARMM writes
- * them for every `ENER` table and at the start of each `DYNA` command.
+ * them for every `ENER` table, at the start of each `DYNA` command, with the
+ * first `MINI` table of a minimization, and with each final `STPD` or `ABNR`
+ * table.
  * @param[in] cycle Integer column: the evaluation number of an `ENER` table,
- * or the step of a `DYNA` table.
+ * the step of a `DYNA` table, or the cycle of a minimization table.
  * @param[in] time Simulation time of a `DYNA` table, in picoseconds. An `ENER`
  * table ignores it.
  * @param[in] properties Energy properties to print.

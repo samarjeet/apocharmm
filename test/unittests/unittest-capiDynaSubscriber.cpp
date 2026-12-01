@@ -97,14 +97,8 @@ TEST_CASE("CapiDynaSubscriberValidatesCreationArguments") {
       "apo_dyna_subscriber_create: out pointer is NULL");
 
   apo_dyna_subscriber *subscriber = &sentinel;
-  apo_test::CheckStatusAndDiagnostic(
-      apo_dyna_subscriber_create(&subscriber, nullptr),
-      APO_STATUS_INVALID_ARGUMENT, "apo_dyna_subscriber_create: path is NULL");
-  CHECK(subscriber == nullptr);
-
   apo_status status = APO_STATUS_OK;
 
-  subscriber = &sentinel;
   CHECK_NOTHROW((status = apo_dyna_subscriber_create(&subscriber, "")));
   apo_test::CheckNativeError(status, APO_STATUS_INVALID_ARGUMENT,
                              "InvalidArgument", "apo_dyna_subscriber_create",
@@ -116,13 +110,6 @@ TEST_CASE("CapiDynaSubscriberValidatesCreationArguments") {
       apo_dyna_subscriber_create_with_report_frequency(nullptr, PATH, 1),
       APO_STATUS_INVALID_ARGUMENT,
       "apo_dyna_subscriber_create_with_report_frequency: out pointer is NULL");
-
-  subscriber = &sentinel;
-  apo_test::CheckStatusAndDiagnostic(
-      apo_dyna_subscriber_create_with_report_frequency(&subscriber, nullptr, 1),
-      APO_STATUS_INVALID_ARGUMENT,
-      "apo_dyna_subscriber_create_with_report_frequency: path is NULL");
-  CHECK(subscriber == nullptr);
 
   subscriber = &sentinel;
   CHECK_NOTHROW((status = apo_dyna_subscriber_create_with_report_frequency(
@@ -152,6 +139,24 @@ TEST_CASE("CapiDynaSubscriberValidatesCreationArguments") {
       "Subscriber report frequency must be positive; observed -1",
       "src/Subscriber.cu", "setReportFrequency");
   CHECK(subscriber == nullptr);
+}
+
+TEST_CASE("CapiDynaSubscriberWritesToStandardOutputForANullPath") {
+  apo_dyna_subscriber *rawSubscriber = nullptr;
+  REQUIRE(apo_dyna_subscriber_create(&rawSubscriber, nullptr) == APO_STATUS_OK);
+  REQUIRE(rawSubscriber != nullptr);
+  DynaSubscriberHandle defaultSubscriber(rawSubscriber);
+  CHECK(defaultSubscriber->object->getFilePath().empty() == true);
+  CHECK(defaultSubscriber->object->getReportFrequency() == 10);
+
+  rawSubscriber = nullptr;
+  REQUIRE(apo_dyna_subscriber_create_with_report_frequency(
+              &rawSubscriber, nullptr, 3) == APO_STATUS_OK);
+  REQUIRE(rawSubscriber != nullptr);
+  DynaSubscriberHandle subscriber(rawSubscriber);
+  CHECK(subscriber->object->getFilePath().empty() == true);
+  CHECK(subscriber->object->getReportFrequency() == 3);
+  CHECK(std::string(apo_last_error()).empty() == true);
 }
 
 TEST_CASE("CapiDynaSubscriberMapsNativeConstructionFailure") {
@@ -257,7 +262,7 @@ TEST_CASE("CapiDynaSubscriberSuccessClearsStaleDiagnostic") {
   apo_test::RemoveIfExists(fileName);
 
   apo_dyna_subscriber *rawSubscriber = nullptr;
-  REQUIRE(apo_dyna_subscriber_create(&rawSubscriber, nullptr) ==
+  REQUIRE(apo_dyna_subscriber_create(&rawSubscriber, "") ==
           APO_STATUS_INVALID_ARGUMENT);
   REQUIRE(rawSubscriber == nullptr);
   REQUIRE(std::string(apo_last_error()).empty() == false);

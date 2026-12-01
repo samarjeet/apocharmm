@@ -8,6 +8,7 @@
 // ENDLICENSE
 
 #include "ApoCharmmError.h"
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmPSF.h"
 #include "CharmmParameters.h"
@@ -15,9 +16,11 @@
 #include "Crystal.h"
 #include "ForceManager.h"
 #include "apo_test_helpers.h"
+#include "apocharmm_c/AtomSelection.h"
 #include "apocharmm_c/CharmmContext.h"
 #include "apocharmm_c/Error.h"
 #include "apocharmm_c/Status.h"
+#include "apocharmm_c/detail/AtomSelectionHandle.h"
 #include "apocharmm_c/detail/CharmmContextHandle.h"
 #include "apocharmm_c/detail/CharmmCrdHandle.h"
 #include "apocharmm_c/detail/CharmmParametersHandle.h"
@@ -1465,4 +1468,83 @@ TEST_CASE("CapiCharmmContextCrystalTypeOwnership") {
   REQUIRE(apo_charmm_context_get_crystal_type(&observed, context.get()) ==
           APO_STATUS_OK);
   CHECK(observed == APO_CRYSTAL_TYPE_ORTHORHOMBIC);
+}
+
+TEST_CASE("CapiCharmmContextFixesAtomsAndWritesCoordinates") {
+  std::shared_ptr<CharmmPSF> psf = MakePsf();
+  CharmmContextHandle context(new apo_charmm_context());
+  context->object = std::make_shared<CharmmContext>(psf, MakeParameters());
+
+  apo_atom_selection sodium;
+  sodium.object = std::make_shared<AtomSelection>(psf->getNumAtoms());
+  sodium.object->set(0);
+
+  REQUIRE(apo_charmm_context_set_fixed_atoms(context.get(), &sodium) ==
+          APO_STATUS_OK);
+
+  int numFixedAtoms = -1;
+  REQUIRE(apo_charmm_context_get_num_fixed_atoms(
+              &numFixedAtoms, context.get()) == APO_STATUS_OK);
+  CHECK(numFixedAtoms == 1);
+
+  apo_atom_selection *fixedAtoms = nullptr;
+  REQUIRE(apo_charmm_context_get_fixed_atoms(&fixedAtoms, context.get()) ==
+          APO_STATUS_OK);
+  REQUIRE(fixedAtoms != nullptr);
+  const std::vector<int> expectedFixedAtoms = {0};
+  CHECK(fixedAtoms->object->getAtomIndices() == expectedFixedAtoms);
+  apo_atom_selection_destroy(fixedAtoms);
+
+  const std::string path = "tmpCapiCharmmContextCoordinates.crd";
+  apo_test::RemoveIfExists(path);
+
+  CHECK(apo_charmm_context_write_coordinates(context.get(), path.c_str()) ==
+        APO_STATUS_NOT_INITIALIZED);
+
+  context->object->setBoxDimensions({40.0, 41.0, 42.0});
+  context->object->setCoordinates(
+      std::vector<double3>{{0.0, 0.0, 0.0}, {2.82, 2.82, 2.82}});
+  REQUIRE(apo_charmm_context_write_coordinates(context.get(), path.c_str()) ==
+          APO_STATUS_OK);
+  CHECK(apo_test::ReadTextFile(path).find("         2  EXT\n") !=
+        std::string::npos);
+  apo_test::RemoveIfExists(path);
+
+  apo_test::CheckStatusAndDiagnostic(
+      apo_charmm_context_set_fixed_atoms(context.get(), nullptr),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_charmm_context_set_fixed_atoms: AtomSelection is NULL");
+  apo_test::CheckStatusAndDiagnostic(
+      apo_charmm_context_get_fixed_atoms(nullptr, context.get()),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_charmm_context_get_fixed_atoms: out pointer is NULL");
+  apo_test::CheckStatusAndDiagnostic(
+      apo_charmm_context_get_num_fixed_atoms(nullptr, context.get()),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_charmm_context_get_num_fixed_atoms: num_fixed_atoms is NULL");
+  apo_test::CheckStatusAndDiagnostic(
+      apo_charmm_context_write_coordinates(context.get(), ""),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_charmm_context_write_coordinates: path is NULL or empty");
+
+  CheckCharmmContextHandleValidation(
+      "apo_charmm_context_set_fixed_atoms",
+      [&sodium](apo_charmm_context *handle) {
+        return apo_charmm_context_set_fixed_atoms(handle, &sodium);
+      });
+  CheckCharmmContextHandleValidation(
+      "apo_charmm_context_get_fixed_atoms",
+      [&fixedAtoms](apo_charmm_context *handle) {
+        return apo_charmm_context_get_fixed_atoms(&fixedAtoms, handle);
+      });
+  CheckCharmmContextHandleValidation(
+      "apo_charmm_context_get_num_fixed_atoms",
+      [&numFixedAtoms](apo_charmm_context *handle) {
+        return apo_charmm_context_get_num_fixed_atoms(&numFixedAtoms, handle);
+      });
+  CheckCharmmContextHandleValidation(
+      "apo_charmm_context_write_coordinates",
+      [&path](apo_charmm_context *handle) {
+        return apo_charmm_context_write_coordinates(handle, path.c_str());
+      });
 }

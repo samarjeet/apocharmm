@@ -203,7 +203,10 @@ public:
    * between ACCEPTOR and CROSS-TERM, are skipped rather than retained.
    *
    * Atom metadata is stored in file-record order. Charges and masses must be
-   * finite. Topology atom numbers must be in the one-based range
+   * finite. The optional ninth field of an atom record, CHARMM's IMOVE, is
+   * stored as a fixed-atom flag: a positive value fixes the atom and zero
+   * leaves it free. CHARMM writes `-1` for a lone pair, which apoCHARMM does
+   * not support. Topology atom numbers must be in the one-based range
    * `[1, getNumAtoms()]`. After parsing, the constructor derives water,
    * connected-component, residue, and exclusion data.
    *
@@ -214,9 +217,9 @@ public:
    * `filePath` is empty.
    * @throws ApoCharmmError With `ApoCharmmErrorCode::Runtime` if the file
    * cannot be opened or read, a required section or record is missing, a record
-   * has an invalid field count, a numeric field is malformed or non-finite, a
-   * topology atom number is out of range, or a supported section count exceeds
-   * `int`.
+   * has an invalid field count, a numeric field is malformed or non-finite, an
+   * IMOVE field is negative, a topology atom number is out of range, or a
+   * supported section count exceeds `int`.
    * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if allocation,
    * copying, launch checking, or cleanup for a derived CudaContainer fails.
    * @throws std::bad_alloc If host-side parsing, topology storage, or
@@ -301,12 +304,13 @@ public:
 
 public:
   /**
-   * @brief Sets the atom count and resizes the seven per-atom host arrays.
+   * @brief Sets the atom count and resizes the eight per-atom host arrays.
    *
    * The segment identifiers, residue identifiers, residue names, atom names,
-   * atom types, charges, and masses are resized to `numAtoms`. Newly added
-   * strings are empty, newly added residue identifiers are zero, and newly
-   * added charges and masses are `0.0`.
+   * atom types, charges, masses, and fixed-atom flags are resized to
+   * `numAtoms`. Newly added strings are empty, newly added residue identifiers
+   * and fixed-atom flags are zero, and newly added charges and masses are
+   * `0.0`.
    *
    * This method does not change any bonded-topology count or record. It also
    * does not rebuild residue intervals, water tuples, connected components,
@@ -480,6 +484,18 @@ public:
    * masses.
    */
   const std::vector<double> &getMasses(void) const;
+
+  /**
+   * @brief Returns the per-atom fixed-atom flags read from the PSF.
+   *
+   * @return Borrowed const reference to the host vector owned by this object.
+   * Elements are in atom-record order: `1` marks an atom that its IMOVE field
+   * fixes and `0` a free atom. A PSF without IMOVE fields leaves every flag
+   * zero. No ownership is transferred, and the reference must not outlive this
+   * CharmmPSF.
+   * @see CharmmContext::setFixedAtoms
+   */
+  const std::vector<int> &getFixedAtomFlags(void) const;
 
   /**
    * @brief Returns the parsed covalent bonds.
@@ -1016,6 +1032,7 @@ private:
   std::vector<std::string> m_AtomTypes;
   std::vector<double> m_Charges;
   std::vector<double> m_Masses;
+  std::vector<int> m_FixedAtomFlags;
 
   /** Stores the bond count and zero-based bond records. */
   int m_NumBonds;

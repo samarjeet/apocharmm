@@ -314,6 +314,14 @@ dynamics, changed host/device state, and written bytes remain observable.
   integrator. Fields that apoCHARMM does not compute print as zero, as in
   CHARMM's OpenMM and BLaDE dynamics, and only the Langevin piston fills the
   pressure and crystal fields.
+- A `DynaSubscriber` constructed without a path writes its blocks to
+  `std::cout`, as CHARMM prints them to its output unit. The C ABI selects this
+  with a `NULL` path and Python with `path=None`.
+- With fixed atoms, DCD output follows CHARMM's layout: the control record's
+  ninth integer holds the number of fixed atoms, a record of the one-based free
+  atom indices follows the atom count, the first frame has every atom, and
+  later frames hold only the free atoms. A change of the fixed atoms after the
+  header is rejected like the other header metadata.
 
 ## Related Subsystems
 

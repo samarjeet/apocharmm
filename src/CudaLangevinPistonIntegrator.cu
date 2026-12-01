@@ -820,6 +820,13 @@ BackStepInitializationKernel2(double4 *__restrict__ coordsCharges,
 }
 
 void CudaLangevinPistonIntegrator::initializeImpl(void) {
+  // CHARMM documents that fixed atoms do not work for constant-pressure
+  // simulations.
+  APOCHARMM_REQUIRE(
+      m_Context->getNumFixedAtoms() == 0, ApoCharmmErrorCode::NotImplemented,
+      "CudaLangevinPistonIntegrator does not support fixed atoms; fixed atoms "
+      "do not work for constant-pressure simulations");
+
   const bool computeDefaultNoseHooverMass =
       m_NoseHooverPistonMass[0] == -9999.9999;
   const int previousPistonDof = m_LangevinPistonDegreesOfFreedom;
@@ -1978,6 +1985,11 @@ UpdateAveragePressureKernel(double *__restrict__ pressureTensor,
 }
 
 void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
+  APOCHARMM_REQUIRE(
+      m_Context->getNumFixedAtoms() == 0, ApoCharmmErrorCode::NotImplemented,
+      "CudaLangevinPistonIntegrator does not support fixed atoms; fixed atoms "
+      "do not work for constant-pressure simulations.");
+
   const int numDegreesOfFreedom = m_Context->getNumDegreesOfFreedom();
   const double referenceKineticEnergy =
       0.5 * static_cast<double>(numDegreesOfFreedom) *

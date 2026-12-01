@@ -54,6 +54,7 @@ void CheckDefaultPsfState(const CharmmPSF &psf) {
   CHECK(psf.getAtomTypes().empty() == true);
   CHECK(psf.getCharges().empty() == true);
   CHECK(psf.getMasses().empty() == true);
+  CHECK(psf.getFixedAtomFlags().empty() == true);
 
   CHECK(psf.getBonds().empty() == true);
   CHECK(psf.getAngles().empty() == true);
@@ -382,6 +383,36 @@ TEST_CASE("CharmmPSFDetectsWaterMolecules") {
   apo_test::RemoveIfExists(fileName);
 }
 
+TEST_CASE("CharmmPSFReadsFixedAtomFlags") {
+  const std::string fileName = "tmp_charmm_psf_fixed_atoms.psf";
+  // IMOVE fixes the first atom, frees the second, and is absent on the third.
+  const std::string psfText = R"PSF(PSF
+
+       0 !NTITLE
+       3 !NATOM
+       1 SEG1     1 RES1 C1   CT1    0.000000  12.0110           1
+       2 SEG1     1 RES1 C2   CT1    0.000000  12.0110           0
+       3 SEG1     1 RES1 C3   CT1    0.000000  12.0110
+       0 !NBOND: bonds
+       0 !NTHETA: angles
+       0 !NPHI: dihedrals
+       0 !NIMPHI: impropers
+       0 !NDON: donors
+       0 !NACC: acceptors
+       0 !NCRTERM: cross-terms
+)PSF";
+
+  apo_test::WriteTextFile(fileName, psfText);
+  CharmmPSF psf(fileName);
+  apo_test::RemoveIfExists(fileName);
+
+  const std::vector<int> &fixedAtomFlags = psf.getFixedAtomFlags();
+  REQUIRE(fixedAtomFlags.size() == 3);
+  CHECK(fixedAtomFlags[0] == 1);
+  CHECK(fixedAtomFlags[1] == 0);
+  CHECK(fixedAtomFlags[2] == 0);
+}
+
 TEST_CASE("CharmmPSFParserValidationUsesApoCharmmError") {
   SECTION("EmptyFileName") {
     apo_test::CheckApoCharmmError(
@@ -517,6 +548,16 @@ TEST_CASE("CharmmPSFParserValidationUsesApoCharmmError") {
                                  "1 SEG1 1 RES1 C1 CT1 BAD 12.0110 0\n";
     CheckPsfFileError(fileName, contents, ApoCharmmErrorCode::Runtime,
                       "Invalid charge value \"BAD\" in ATOM section of PSF \"" +
+                          fileName + "\" at line 5");
+  }
+
+  SECTION("LonePairImoveFlag") {
+    const std::string fileName = "tmp_charmm_psf_lone_pair.psf";
+    const std::string contents = "PSF\n\n       0 !NTITLE\n       1 !NATOM\n"
+                                 "1 SEG1 1 RES1 LP1 LP 0.000000 0.0000 -1\n";
+    CheckPsfFileError(fileName, contents, ApoCharmmErrorCode::Runtime,
+                      "Negative IMOVE value -1 marks a CHARMM lone pair, which "
+                      "apoCHARMM does not support, in PSF \"" +
                           fileName + "\" at line 5");
   }
 

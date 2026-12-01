@@ -8,6 +8,7 @@
 //
 // ENDLICENSE
 
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmCrd.h"
 #include "CharmmPSF.h"
@@ -645,6 +646,32 @@ TEST_CASE("CudaLangevinPistonIntegratorContextInitialization") {
       [&]() { integrator->setCharmmContext(ctx); },
       ApoCharmmErrorCode::InvalidArgument,
       "A CharmmContext object was already set for this CudaIntegrator.");
+}
+
+TEST_CASE("CudaLangevinPistonIntegratorRejectsFixedAtoms") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+  ctx->setCrystalType(CRYSTAL::CUBIC);
+  ctx->setCoordinates(crd);
+  ctx->useHolonomicConstraints(false);
+
+  AtomSelection sodium(ctx->getNumAtoms());
+  sodium.set(0);
+  ctx->setFixedAtoms(sodium);
+
+  auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
+  apo_test::CheckApoCharmmError(
+      [&]() { integrator->setCharmmContext(ctx); },
+      ApoCharmmErrorCode::NotImplemented,
+      "CudaLangevinPistonIntegrator does not support fixed atoms; fixed atoms "
+      "do not work for constant-pressure simulations");
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorAutoPistonMass") {

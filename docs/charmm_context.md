@@ -301,7 +301,33 @@ coordinates, velocities, and forces.
 `assignVelocitiesAtTemperature()` constructs a new generator from the stored
 seed on every call. Repeating the call with the same seed, temperature, masses,
 and atom order produces the same sampled sequence. It does not remove
-center-of-mass motion or rescale the result.
+center-of-mass motion or rescale the result. Fixed atoms receive zero velocity.
+
+`setFixedAtoms()` is CHARMM's `CONS FIX`: each call replaces the fixed set, and
+an empty selection frees every atom. A PSF's IMOVE fields set the starting set.
+Fixed atoms keep their positions in minimization (see
+[CUDA Minimizers](@ref cuda_minimizers)) and dynamics. The context
+zeroes their forces after every evaluation, as CHARMM's energy routine does
+once it has accumulated the virial, and integrators zero their velocities and
+displacements before they propagate. As in CHARMM, fixed atoms anchor the
+system: center-of-mass motion is never removed while any atom is fixed, each
+free atom contributes three degrees of freedom, and only constraints that
+involve a free atom are subtracted. CHARMM also leaves fixed-fixed pairs out of
+its nonbonded lists; apoCHARMM still computes those interactions, so energies
+differ from CHARMM's by a constant while the forces on free atoms agree.
+SETTLE cannot constrain a partly fixed water and SHAKE cannot constrain a group
+whose hydrogens are only partly fixed, so integrators reject those
+configurations; the minimizers accept them, because their SHAKE iterations
+weight each atom on its own, as CHARMM's do. `CudaLangevinPistonIntegrator`
+rejects fixed atoms, which
+CHARMM documents as unsupported with constant pressure.
+
+`writeCoordinates()` writes the current coordinates in the extended form of
+CHARMM's `WRITE COOR CARD`, with the PSF's residue names, atom names, segment
+identifiers, and residue identifiers. Residue numbers advance where the
+segment or residue identifier changes, and every weight is zero because
+apoCHARMM has no CHARMM weight array. [CharmmCrd](@ref CharmmCrd) reads the
+file back.
 
 `calculatePotentialEnergy()` also calculates forces and virial; read them, and
 the aggregate energy, through the attached `ForceManager`. In the Python

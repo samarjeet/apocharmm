@@ -615,6 +615,21 @@ protected:
    */
   virtual void requireCurrentState(void) const;
 
+  /**
+   * @brief Applies the context's fixed atoms to this integrator's state.
+   *
+   * When the context's fixed atoms changed since this integrator last saw
+   * them, the holonomic-constraint lists are rebuilt. The velocities and both
+   * displacement arrays of fixed atoms are then zeroed, as CHARMM zeroes the
+   * velocities of fixed atoms when dynamics starts.
+   *
+   * @throws ApoCharmmError Propagates holonomic-constraint setup errors, for
+   * example for a partly fixed water.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
+   * or synchronization fails.
+   */
+  void synchronizeFixedAtoms(void);
+
 protected:
   /**
    * @brief Reports whether a subscriber is updated after the step in progress.
@@ -744,6 +759,12 @@ protected:
    * @brief Stores the constraint setting captured during context attachment.
    */
   bool m_UsingHolonomicConstraints;
+
+  /**
+   * @brief Stores the context's fixed-atom revision that the holonomic
+   * constraint lists were built for.
+   */
+  std::uint64_t m_FixedAtomsRevision;
 
   /**
    * @brief Retains subscribers in callback order.

@@ -99,7 +99,20 @@ void apo::WriteEnergyTable(std::ostream &output, const EnergyTableType type,
                            const EnergyProperties &properties,
                            const std::map<std::string, double> &terms) {
   const bool dynamics = type == EnergyTableType::DYNA;
-  const std::string name = dynamics ? "DYNA" : "ENER";
+  // MINI, STPD, and ABNR tables have PRINTE's minimization layout (ETYPE MIN).
+  const bool minimization = type == EnergyTableType::MINI ||
+                            type == EnergyTableType::STPD ||
+                            type == EnergyTableType::ABNR;
+
+  std::string name = "ENER";
+  if (dynamics)
+    name = "DYNA";
+  else if (type == EnergyTableType::MINI)
+    name = "MINI";
+  else if (type == EnergyTableType::STPD)
+    name = "STPD";
+  else if (type == EnergyTableType::ABNR)
+    name = "ABNR";
 
   const double bond = terms.at("bond");
   const double angle = terms.at("angle");
@@ -139,6 +152,10 @@ void apo::WriteEnergyTable(std::ostream &output, const EnergyTableType type,
              << name
              << " PROP:             GRMS      HFCTote        HFCKe       EHFCor"
                 "        VIRKe\n";
+    } else if (minimization) {
+      output << name
+             << " MIN: Cycle      ENERgy      Delta-E         GRMS    Step-size"
+                "\n";
     } else
       output << name << " ENR:  Eval#     ENERgy      Delta-E         GRMS\n";
 
@@ -218,6 +235,13 @@ void apo::WriteEnergyTable(std::ostream &output, const EnergyTableType type,
         properties.hfcKineticEnergy, properties.hfcCorrection,
         properties.virialKineticEnergy};
     WriteValues(output, name + " PROP>    ", prop, SelectDecimals(prop));
+  } else if (minimization) {
+    WriteValues(
+        output, name + '>' + cycleField,
+        {properties.potentialEnergy, properties.energyChange,
+         properties.gradientRms, properties.stepSize},
+        SelectDecimals({properties.potentialEnergy, properties.gradientRms,
+                        properties.energyChange, 0.0, 0.0}));
   } else {
     WriteValues(
         output, name + '>' + cycleField,

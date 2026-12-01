@@ -17,10 +17,12 @@
 #include "PBC.h"
 #include "cuda_utils.h"
 #include "gpu_utils.h"
+#include "str_utils.h"
 
 #include <cmath>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -71,7 +73,8 @@ CharmmContext::CharmmContext(void)
       m_KineticEnergy(1), m_Pressure(9), m_VirialKineticEnergyTensor(9),
       m_EnergyTableEvaluationCount(0), m_PreviousPrintedPotentialEnergy(0.0),
       m_HasPreviousPrintedPotentialEnergy(false), m_Temperature(0.0f),
-      m_UsingHolonomicConstraints(false) {}
+      m_UsingHolonomicConstraints(false), m_FixedAtomFlags(),
+      m_NumFixedAtoms(0), m_FixedAtomsRevision(0) {}
 
 CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
                              std::shared_ptr<CharmmParameters> prm)
@@ -140,6 +143,9 @@ CharmmContext::CharmmContext(const CharmmContext &other)
   m_NumDegreesOfFreedom = other.m_NumDegreesOfFreedom;
   m_UsingHolonomicConstraints = other.m_UsingHolonomicConstraints;
   m_RandomSeed = other.m_RandomSeed;
+  m_FixedAtomFlags = other.m_FixedAtomFlags;
+  m_NumFixedAtoms = other.m_NumFixedAtoms;
+  m_FixedAtomsRevision = other.m_FixedAtomsRevision;
 }
 
 void CharmmContext::setPrm(std::shared_ptr<CharmmParameters> prm) {
@@ -172,6 +178,7 @@ void CharmmContext::setPsf(std::shared_ptr<CharmmPSF> psf) {
   this->setNumAtoms(psf->getNumAtoms());
   this->setCharges(psf->getCharges());
   this->setMasses(psf->getMasses());
+  this->setFixedAtomFlags(psf->getFixedAtomFlags());
 
   if (m_ForceManager != nullptr)
     m_ForceManager->setPsf(m_Psf);
@@ -247,6 +254,14 @@ void CharmmContext::setNumAtoms(const int numAtoms) {
   if (m_VelocitiesInverseMasses.size() != static_cast<std::size_t>(numAtoms)) {
     m_VelocitiesInverseMasses.resize(numAtoms);
     m_VelocitiesInverseMasses.setToValue(make_double4(0.0, 0.0, 0.0, 0.0));
+  }
+
+  // A new atom count frees every atom.
+  if (m_FixedAtomFlags.size() != static_cast<std::size_t>(numAtoms)) {
+    m_FixedAtomFlags.resize(numAtoms);
+    m_FixedAtomFlags.setToValue(0);
+    m_NumFixedAtoms = 0;
+    m_FixedAtomsRevision++;
   }
 
   return;
@@ -764,29 +779,66 @@ void CharmmContext::useHolonomicConstraints(
 
   m_UsingHolonomicConstraints = usingHolonomicConstraints;
 
-  int ndegf = m_NumAtoms * 3;
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
 
-  if (m_Pbc == PBC::P1)
-    ndegf -= 3;
-  else if (m_Pbc == PBC::P21)
-    ndegf -= 1;
+  int ndegf = 3 * (m_NumAtoms - m_NumFixedAtoms);
 
-  if (m_UsingHolonomicConstraints) {
-    ndegf -= this->getWaterMolecules().size() * 3;
-    int numShakeConstraints = 0;
-    const std::vector<int4> &shakeAtoms =
-        m_ForceManager->getShakeAtoms().getHostArray();
-    for (std::size_t i = 0; i < shakeAtoms.size(); i++) {
-      numShakeConstraints++;
-      if (shakeAtoms[i].z != -1)
-        numShakeConstraints++;
-      if (shakeAtoms[i].w != -1)
-        numShakeConstraints++;
-    }
-    ndegf -= numShakeConstraints;
+  // As in CHARMM, fixed atoms anchor the system in space, so the center-of-mass
+  // degrees of freedom are kept while any atom is fixed.
+  if (m_NumFixedAtoms == 0) {
+    if (m_Pbc == PBC::P1)
+      ndegf -= 3;
+    else if (m_Pbc == PBC::P21)
+      ndegf -= 1;
   }
 
+  // A constraint counts when it involves at least one free atom.
+  if (m_UsingHolonomicConstraints) {
+    for (const int4 &water : this->getWaterMolecules().getHostArray()) {
+      const bool oxygenFree = (fixed[water.x] == 0);
+      const bool hydrogen1Free = (fixed[water.y] == 0);
+      const bool hydrogen2Free = (fixed[water.z] == 0);
+      ndegf -= static_cast<int>(oxygenFree || hydrogen1Free);
+      ndegf -= static_cast<int>(oxygenFree || hydrogen2Free);
+      ndegf -= static_cast<int>(hydrogen1Free || hydrogen2Free);
+    }
+
+    for (const int4 &group : m_ForceManager->getShakeAtoms().getHostArray()) {
+      const bool heavyAtomFree = (fixed[group.x] == 0);
+      for (const int hydrogen : {group.y, group.z, group.w}) {
+        if (hydrogen != -1 && (heavyAtomFree || fixed[hydrogen] == 0))
+          ndegf--;
+      }
+    }
+  }
+
+  // CHARMM reports at least one degree of freedom.
+  if (ndegf <= 0)
+    ndegf = 1;
+
   m_NumDegreesOfFreedom = ndegf;
+
+  return;
+}
+
+void CharmmContext::setFixedAtoms(const AtomSelection &selection) {
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before fixing atoms");
+
+  APOCHARMM_REQUIRE(selection.getNumAtoms() == m_NumAtoms,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Fixed-atom selection size mismatch; expected " +
+                        std::to_string(m_NumAtoms) + " atoms, observed " +
+                        std::to_string(selection.getNumAtoms()));
+
+  std::vector<int> fixedAtomFlags(m_NumAtoms, 0);
+  for (const int atomIndex : selection.getAtomIndices())
+    fixedAtomFlags[atomIndex] = 1;
+
+  this->setFixedAtomFlags(fixedAtomFlags);
+
+  if (m_ForceManager != nullptr && m_ForceManager->isInitialized())
+    this->useHolonomicConstraints(m_UsingHolonomicConstraints);
 
   return;
 }
@@ -869,6 +921,30 @@ std::uint64_t CharmmContext::getRandomSeed(void) const { return m_RandomSeed; }
 
 bool CharmmContext::usingHolonomicConstraints(void) const {
   return m_UsingHolonomicConstraints;
+}
+
+AtomSelection CharmmContext::getFixedAtoms(void) const {
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before querying fixed atoms");
+
+  AtomSelection selection(m_NumAtoms);
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
+  for (int i = 0; i < m_NumAtoms; i++) {
+    if (fixed[i] != 0)
+      selection.set(i);
+  }
+
+  return selection;
+}
+
+int CharmmContext::getNumFixedAtoms(void) const { return m_NumFixedAtoms; }
+
+std::uint64_t CharmmContext::getFixedAtomsRevision(void) const {
+  return m_FixedAtomsRevision;
+}
+
+const CudaContainer<int> &CharmmContext::getFixedAtomFlags(void) const {
+  return m_FixedAtomFlags;
 }
 
 double CharmmContext::getVolume(void) const {
@@ -1025,6 +1101,8 @@ void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
 
   std::mt19937 rng{m_RandomSeed};
 
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
+
   for (int i = 0; i < m_NumAtoms; i++) {
     const double sd = std::sqrt(kbt * m_VelocitiesInverseMasses[i].w);
     std::normal_distribution<double> dist(0, sd);
@@ -1032,6 +1110,14 @@ void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
     m_VelocitiesInverseMasses[i].x = dist(rng);
     m_VelocitiesInverseMasses[i].y = dist(rng);
     m_VelocitiesInverseMasses[i].z = dist(rng);
+
+    // The components are drawn first so the velocities of free atoms do not
+    // depend on which atoms are fixed.
+    if (fixed[i] != 0) {
+      m_VelocitiesInverseMasses[i].x = 0.0;
+      m_VelocitiesInverseMasses[i].y = 0.0;
+      m_VelocitiesInverseMasses[i].z = 0.0;
+    }
   }
 
   m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
@@ -1381,6 +1467,7 @@ void CharmmContext::calculatePotentialEnergy(const bool reset,
 
   m_ForceManager->calcForce(m_CoordinatesChargesSP.getDeviceArray().data(),
                             reset, true, true);
+  this->zeroFixedAtomForces();
 
   if (print)
     this->printEnergyTable();
@@ -1394,6 +1481,65 @@ void CharmmContext::calculateForces(const bool reset, const bool calcEnergy,
 
   m_ForceManager->calcForce(m_CoordinatesChargesSP.getDeviceArray().data(),
                             reset, calcEnergy, calcVirial);
+  this->zeroFixedAtomForces();
+
+  return;
+}
+
+void CharmmContext::writeCoordinates(
+    const std::filesystem::path &filePath) const {
+  APOCHARMM_REQUIRE(!filePath.empty(), ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinate file path must not be empty");
+
+  this->requirePsf();
+
+  APOCHARMM_REQUIRE(m_HasCoordinates, ApoCharmmErrorCode::NotInitialized,
+                    "Coordinates must be set before they are written");
+
+  m_CoordinatesChargesDP.transferToHost(cudaStreamLegacy);
+  const std::vector<double4> &xyzq = m_CoordinatesChargesDP.getHostArray();
+
+  const std::vector<std::string> &segmentIdentifiers =
+      m_Psf->getSegmentIdentifiers();
+  const std::vector<int> &residueIdentifiers = m_Psf->getResidueIdentifiers();
+  const std::vector<std::string> &residueNames = m_Psf->getResidueNames();
+  const std::vector<std::string> &atomNames = m_Psf->getAtomNames();
+
+  // CWRITE (source/io/coorio.F90) writes the title, the atom count followed by
+  // EXT, and one (2I10,2X,A8,2X,A8,3F20.10,2X,A8,2X,A8,F20.10) record per atom.
+  // An A8 field holds the first eight characters, left-justified.
+  std::ostringstream output;
+  output << "* GENERATED BY APOCHARMM\n*\n"
+         << std::setw(10) << std::to_string(m_NumAtoms) << "  EXT\n";
+
+  int residueNumber = 0;
+  for (int i = 0; i < m_NumAtoms; i++) {
+    if (i == 0 || segmentIdentifiers[i] != segmentIdentifiers[i - 1] ||
+        residueIdentifiers[i] != residueIdentifiers[i - 1])
+      residueNumber++;
+
+    output << std::setw(10) << std::to_string(i + 1) << std::setw(10)
+           << std::to_string(residueNumber) << "  " << std::left << std::setw(8)
+           << residueNames[i].substr(0, 8) << "  " << std::setw(8)
+           << atomNames[i].substr(0, 8) << std::right
+           << apo::format_fortran_fixed(xyzq[i].x, 20, 10)
+           << apo::format_fortran_fixed(xyzq[i].y, 20, 10)
+           << apo::format_fortran_fixed(xyzq[i].z, 20, 10) << "  " << std::left
+           << std::setw(8) << segmentIdentifiers[i].substr(0, 8) << "  "
+           << std::setw(8) << std::to_string(residueIdentifiers[i]).substr(0, 8)
+           << std::right << apo::format_fortran_fixed(0.0, 20, 10) << '\n';
+  }
+
+  std::ofstream file(filePath);
+  APOCHARMM_REQUIRE(file.is_open(), ApoCharmmErrorCode::Runtime,
+                    "Failed to open coordinate file for writing: " +
+                        filePath.string());
+
+  file << output.str();
+  file.flush();
+
+  APOCHARMM_REQUIRE(file.good(), ApoCharmmErrorCode::Runtime,
+                    "Failed to write coordinate file: " + filePath.string());
 
   return;
 }
@@ -1497,6 +1643,7 @@ void CharmmContext::syncStateFromForceManager(void) {
     if (needToInitializeAtoms) {
       this->setCharges(psf->getCharges());
       this->setMasses(psf->getMasses());
+      this->setFixedAtomFlags(psf->getFixedAtomFlags());
     }
   }
 
@@ -1652,6 +1799,63 @@ void CharmmContext::finalizeSetupIfReady(void) {
 
   if (forceManagerWasInitializedHere && m_HasCoordinates)
     this->resetNeighborList();
+
+  return;
+}
+
+void CharmmContext::setFixedAtomFlags(const std::vector<int> &fixedAtomFlags) {
+  APOCHARMM_REQUIRE(
+      fixedAtomFlags.size() == static_cast<std::size_t>(m_NumAtoms),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Fixed-atom flag count mismatch; expected " + std::to_string(m_NumAtoms) +
+          ", observed " + std::to_string(fixedAtomFlags.size()));
+
+  std::vector<int> flags(fixedAtomFlags.size(), 0);
+  int numFixedAtoms = 0;
+  for (std::size_t i = 0; i < fixedAtomFlags.size(); i++) {
+    if (fixedAtomFlags[i] != 0) {
+      flags[i] = 1;
+      numFixedAtoms++;
+    }
+  }
+
+  m_FixedAtomFlags.set(flags);
+  m_NumFixedAtoms = numFixedAtoms;
+  m_FixedAtomsRevision++;
+
+  return;
+}
+
+__global__ static void
+ZeroFixedAtomForcesKernel(double *__restrict__ forces, const int forceStride,
+                          const int *__restrict__ fixedAtomFlags,
+                          const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  for (int i = index; i < numAtoms; i += stride) {
+    if (fixedAtomFlags[i] != 0) {
+      forces[0 * forceStride + i] = 0.0;
+      forces[1 * forceStride + i] = 0.0;
+      forces[2 * forceStride + i] = 0.0;
+    }
+  }
+
+  return;
+}
+
+void CharmmContext::zeroFixedAtomForces(void) {
+  if (m_NumFixedAtoms == 0)
+    return;
+
+  constexpr int numThreads = 256;
+  const int numBlocks = (m_NumAtoms + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(
+      ZeroFixedAtomForcesKernel<<<numBlocks, numThreads, 0, cudaStreamLegacy>>>(
+          m_ForceManager->getForces()->xyz(), this->getForceStride(),
+          m_FixedAtomFlags.getDeviceArray().data(), m_NumAtoms));
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return;
 }

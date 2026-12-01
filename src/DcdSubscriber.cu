@@ -189,7 +189,9 @@ void DcdSubscriber::update(void) {
             m_Integrator->getTimeStep() == m_HeaderTimeStep &&
             numAtoms == m_HeaderNumAtoms &&
             m_CharmmContext->getNumDegreesOfFreedom() ==
-                m_HeaderNumDegreesOfFreedom,
+                m_HeaderNumDegreesOfFreedom &&
+            m_CharmmContext->getFixedAtomsRevision() ==
+                m_HeaderFixedAtomsRevision,
         ApoCharmmErrorCode::InvalidArgument,
         "DcdSubscriber trajectory metadata changed; open a new DCD file");
     APOCHARMM_REQUIRE(
@@ -269,6 +271,7 @@ void DcdSubscriber::openFile(void) {
   m_HeaderTimeStep = 0.0;
   m_LastStepWritten = 0;
   m_PlannedEndStep = 0;
+  m_HeaderFixedAtomsRevision = 0;
   // A new file is a new CHARMM-style run; the next propagation sets its origin.
   m_StartStep.reset();
 
@@ -293,6 +296,7 @@ void DcdSubscriber::writeHeader(void) {
   control[2] = static_cast<std::int32_t>(m_ReportFrequency);
   control[7] =
       static_cast<std::int32_t>(m_CharmmContext->getNumDegreesOfFreedom());
+  control[8] = static_cast<std::int32_t>(m_CharmmContext->getNumFixedAtoms());
   std::memcpy(&control[9], &delta, sizeof(float));
   control[10] = 1; // One symmetric unit-cell matrix record per frame
   control[19] = charmm::constants::vernum;
@@ -335,6 +339,27 @@ void DcdSubscriber::writeHeader(void) {
   m_FileStream.write(reinterpret_cast<const char *>(&atomSize),
                      sizeof(std::int32_t));
 
+  // With fixed atoms, CHARMM writes the one-based indices of the free atoms.
+  if (m_CharmmContext->getNumFixedAtoms() > 0) {
+    const std::vector<int> &fixed =
+        m_CharmmContext->getFixedAtomFlags().getHostArray();
+
+    std::vector<std::int32_t> freeAtoms;
+    for (std::int32_t i = 0; i < numAtoms; i++) {
+      if (fixed[i] == 0)
+        freeAtoms.push_back(i + 1);
+    }
+
+    const std::int32_t freeAtomsSize =
+        static_cast<std::int32_t>(freeAtoms.size() * sizeof(std::int32_t));
+    m_FileStream.write(reinterpret_cast<const char *>(&freeAtomsSize),
+                       sizeof(std::int32_t));
+    m_FileStream.write(reinterpret_cast<const char *>(freeAtoms.data()),
+                       static_cast<std::streamsize>(freeAtomsSize));
+    m_FileStream.write(reinterpret_cast<const char *>(&freeAtomsSize),
+                       sizeof(std::int32_t));
+  }
+
   m_FileStream.flush();
 
   APOCHARMM_REQUIRE(m_FileStream.good(), ApoCharmmErrorCode::Runtime,
@@ -344,6 +369,7 @@ void DcdSubscriber::writeHeader(void) {
   m_HeaderNumAtoms = m_CharmmContext->getNumAtoms();
   m_HeaderNumDegreesOfFreedom = m_CharmmContext->getNumDegreesOfFreedom();
   m_HeaderTimeStep = m_Integrator->getTimeStep();
+  m_HeaderFixedAtomsRevision = m_CharmmContext->getFixedAtomsRevision();
   m_IsHeaderWritten = true;
 
   return;
@@ -370,15 +396,25 @@ void DcdSubscriber::writeCoordData(void) {
   const float4 *xyzq =
       m_CharmmContext->getCoordinatesChargesSP().getHostArray().data();
   const int numAtoms = m_CharmmContext->getNumAtoms();
-  const std::int32_t blockSizeBytes = static_cast<std::int32_t>(numAtoms) *
+
+  // As in CHARMM, every frame after the first holds only the free atoms.
+  const std::vector<int> &fixed =
+      m_CharmmContext->getFixedAtomFlags().getHostArray();
+  const bool freeAtomsOnly =
+      (m_NumFramesWritten > 0 && m_CharmmContext->getNumFixedAtoms() > 0);
+  const int numWritten =
+      freeAtomsOnly ? numAtoms - m_CharmmContext->getNumFixedAtoms() : numAtoms;
+  const std::int32_t blockSizeBytes = static_cast<std::int32_t>(numWritten) *
                                       static_cast<std::int32_t>(sizeof(float));
 
   // Write X coordinate block
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
   for (int i = 0; i < numAtoms; i++)
-    m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].x),
-                       sizeof(float));
+    if (!freeAtomsOnly || fixed[i] == 0) {
+      m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].x),
+                         sizeof(float));
+    }
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
 
@@ -386,8 +422,10 @@ void DcdSubscriber::writeCoordData(void) {
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
   for (int i = 0; i < numAtoms; i++)
-    m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].y),
-                       sizeof(float));
+    if (!freeAtomsOnly || fixed[i] == 0) {
+      m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].y),
+                         sizeof(float));
+    }
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
 
@@ -395,8 +433,10 @@ void DcdSubscriber::writeCoordData(void) {
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
   for (int i = 0; i < numAtoms; i++)
-    m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].z),
-                       sizeof(float));
+    if (!freeAtomsOnly || fixed[i] == 0) {
+      m_FileStream.write(reinterpret_cast<const char *>(&xyzq[i].z),
+                         sizeof(float));
+    }
   m_FileStream.write(reinterpret_cast<const char *>(&blockSizeBytes),
                      sizeof(std::int32_t));
 

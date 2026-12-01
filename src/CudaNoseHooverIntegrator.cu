@@ -787,9 +787,11 @@ void CudaNoseHooverIntegrator::propagateOneStepImpl(void) {
     m_Context->resetNeighborList();
   }
 
-  if (m_TotNumSteps %
-          static_cast<unsigned long long int>(m_RemoveCenterOfMassFrequency) ==
-      0ULL) {
+  // As in CHARMM, center-of-mass motion is never removed while atoms are fixed.
+  if (m_Context->getNumFixedAtoms() == 0 &&
+      m_TotNumSteps % static_cast<unsigned long long int>(
+                          m_RemoveCenterOfMassFrequency) ==
+          0ULL) {
     this->removeCenterOfMassMotion();
   }
 

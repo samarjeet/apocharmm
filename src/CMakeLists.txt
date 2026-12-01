@@ -67,7 +67,9 @@ add_library(apoCHARMMlib
   ${apoCHARMM_SOURCE_DIR}/src/MBARSubscriber.cu
   ${apoCHARMM_SOURCE_DIR}/src/FEPEIForceManager.cu
   ${apoCHARMM_SOURCE_DIR}/src/MBARForceManager.cu
+  ${apoCHARMM_SOURCE_DIR}/src/CudaABNRMinimizer.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaMinimizer.cu
+  ${apoCHARMM_SOURCE_DIR}/src/CudaSteepestDescentMinimizer.cu
   # ${apoCHARMM_SOURCE_DIR}/src/NetCDFSubscriber.cu
   ${apoCHARMM_SOURCE_DIR}/src/PDB.cu
   ${apoCHARMM_SOURCE_DIR}/src/PertForceManager.cu

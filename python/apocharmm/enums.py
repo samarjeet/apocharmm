@@ -98,6 +98,31 @@ class GeometricRestraintSelectionMode(IntEnum):
     RCM = 1
 
 
+class MinimizationExitReason(IntEnum):
+    """
+    @brief Reports why a minimization stopped.
+
+    The values equal the C ABI `apo_minimization_exit_reason` enumerators.
+    Each concrete minimizer documents the order in which it tests them.
+
+    @anchor python_minimization_exit_reason
+    @see cuda_minimizers
+    """
+
+    ## @brief The requested number of cycles was completed (CHARMM's `NSTEP`).
+    STEP_LIMIT = 0
+    ## @brief The RMS gradient fell below the gradient tolerance (`TOLGRD`).
+    GRADIENT_TOLERANCE = 1
+    ## @brief The step size fell below the step tolerance (`TOLSTP`).
+    STEP_TOLERANCE = 2
+    ## @brief The energy changed by less than the energy tolerance (`TOLENR`).
+    ENERGY_TOLERANCE = 3
+    ## @brief Too many evaluations passed without an accepted step (`TOLITR`).
+    ITERATION_LIMIT = 4
+    ## @brief A steepest-descent step had zero length.
+    STEP_SIZE_UNDERFLOW = 5
+
+
 class PeriodicBoundaryCondition(IntEnum):
     """
     @anchor python_periodic_boundary_condition

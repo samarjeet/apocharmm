@@ -28,6 +28,9 @@ units, errors, limitations, and implementation details.
   [apocharmm.GeometricRestraintSelectionMode](@ref python_geometric_restraint_selection_mode)
   selects independent atom evaluations or one mass-weighted center. See the
   [GeometricRestraintForce subsystem](@ref geometric_restraint_force).
+- [apocharmm.MinimizationExitReason](@ref python_minimization_exit_reason)
+  reports why a minimization stopped. See the
+  [CUDA Minimizers subsystem](@ref cuda_minimizers).
 - [apocharmm.PeriodicBoundaryCondition](@ref python_periodic_boundary_condition)
   selects the periodic boundary model used by contexts and force managers. See
   the [CharmmContext subsystem](@ref charmm_context) and
@@ -67,8 +70,9 @@ Their meanings and Python exception mapping are documented in the
 ## Simulation State and Force Configuration
 
 - [apocharmm.CharmmContext](@ref python_charmm_context) owns mutable molecular
-  state and coordinates force evaluation. See the
-  [CharmmContext subsystem](@ref charmm_context).
+  state and coordinates force evaluation. `setFixedAtoms()` fixes atoms like
+  CHARMM's `CONS FIX`, and `writeCoordinates()` writes a CHARMM extended
+  coordinate card. See the [CharmmContext subsystem](@ref charmm_context).
 - [apocharmm.DistanceRestraintForce](@ref python_distance_restraint_force)
   configures CHARMM RESDistance/RESD terms made from one or more weighted
   `AtomReference` endpoint pairs. Raw integer endpoint pairs are not accepted.
@@ -113,6 +117,18 @@ See the [CUDA Integrators subsystem](@ref cuda_integrators) for construction,
 call order, state, ownership, units, restart behavior, and cross-language
 errors.
 
+## CUDA Minimizers
+
+- [apocharmm.CudaMinimizer](@ref python_cuda_minimizer) provides the shared
+  context, settings, output, and minimization interface.
+- [apocharmm.CudaSteepestDescentMinimizer](@ref python_cuda_steepest_descent_minimizer)
+  minimizes by CHARMM's steepest descent (`MINI SD`).
+- [apocharmm.CudaABNRMinimizer](@ref python_cuda_abnr_minimizer) minimizes by
+  CHARMM's adopted basis Newton-Raphson method (`MINI ABNR`).
+
+See the [CUDA Minimizers subsystem](@ref cuda_minimizers) for the energy
+evaluation, constraints, fixed atoms, output, and cross-language errors.
+
 ## Atom Selection
 
 - [apocharmm.AtomReference](@ref python_atom_reference) owns one validated,
@@ -138,7 +154,7 @@ behavior.
 - [apocharmm.RestartSubscriber](@ref python_restart_subscriber) writes
   CHARMM-style restart state.
 - [apocharmm.DynaSubscriber](@ref python_dyna_subscriber) writes CHARMM's
-  `DYNA` energy blocks.
+  `DYNA` energy blocks to a file or, without a path, to standard output.
 
 See the [Subscriber subsystem](@ref subscriber) for scheduling, lifetime,
 synchronization, and file-format behavior.

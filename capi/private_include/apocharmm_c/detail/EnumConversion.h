@@ -13,6 +13,7 @@
 
 #include "Crystal.h"
 #include "GeometricRestraintForce.h"
+#include "MinimizationExitReason.h"
 #include "PBC.h"
 #include "apocharmm_c/Enums.h"
 #include "apocharmm_c/Status.h"
@@ -155,6 +156,38 @@ inline apo_status to_geometric_restraint_selection_mode(
     return invalid_argument(function_name,
                             "selection_mode is not a declared "
                             "apo_geometric_restraint_selection_mode value");
+  }
+}
+
+inline apo_status
+from_minimization_exit_reason(apo_minimization_exit_reason *out,
+                              const MinimizationExitReason reason,
+                              const char *function_name) {
+  APOCHARMM_C_RETURN_IF_ERROR(
+      require_pointer<apo_minimization_exit_reason>(out, function_name, "out"));
+
+  switch (reason) {
+  case MinimizationExitReason::STEP_LIMIT:
+    *out = APO_MINIMIZATION_EXIT_REASON_STEP_LIMIT;
+    return APO_STATUS_OK;
+  case MinimizationExitReason::GRADIENT_TOLERANCE:
+    *out = APO_MINIMIZATION_EXIT_REASON_GRADIENT_TOLERANCE;
+    return APO_STATUS_OK;
+  case MinimizationExitReason::STEP_TOLERANCE:
+    *out = APO_MINIMIZATION_EXIT_REASON_STEP_TOLERANCE;
+    return APO_STATUS_OK;
+  case MinimizationExitReason::ENERGY_TOLERANCE:
+    *out = APO_MINIMIZATION_EXIT_REASON_ENERGY_TOLERANCE;
+    return APO_STATUS_OK;
+  case MinimizationExitReason::ITERATION_LIMIT:
+    *out = APO_MINIMIZATION_EXIT_REASON_ITERATION_LIMIT;
+    return APO_STATUS_OK;
+  case MinimizationExitReason::STEP_SIZE_UNDERFLOW:
+    *out = APO_MINIMIZATION_EXIT_REASON_STEP_SIZE_UNDERFLOW;
+    return APO_STATUS_OK;
+  default:
+    return invalid_argument(function_name,
+                            "unknown C++ minimization exit reason value");
   }
 }
 

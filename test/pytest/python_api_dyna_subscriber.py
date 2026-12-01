@@ -290,6 +290,32 @@ def check_dyna_output(dyna_path: Path) -> None:
     return
 
 
+def check_standard_output_subscriber() -> None:
+    print("Checking DynaSubscriber without a path...")
+
+    default_dyna = apo.DynaSubscriber()
+    apo_test.assert_equal(
+        "standard-output DynaSubscriber report frequency",
+        default_dyna.getReportFrequency(),
+        10,
+    )
+    default_dyna.close()
+
+    # The blocks of this run go to standard output.
+    ctx = create_context()
+    integrator = create_integrator(ctx)
+    dyna = apo.DynaSubscriber(report_frequency=REPORT_FREQUENCY)
+
+    integrator.subscribe(dyna)
+    integrator.propagate(NUM_STEPS)
+    integrator.unsubscribe(dyna)
+
+    dyna.close()
+    integrator.close()
+
+    return
+
+
 def check_close_invalidates_handle(output_dir: Path) -> None:
     print("Checking DynaSubscriber close invalidates handle...")
 
@@ -319,6 +345,7 @@ def main(argc: int, argv: list[str]) -> int:
     try:
         check_constructor_validation(output_dir)
         check_dyna_output(dyna_path)
+        check_standard_output_subscriber()
         check_close_invalidates_handle(output_dir)
     finally:
         print("Cleaning up DynaSubscriber Python API test files...")

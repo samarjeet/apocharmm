@@ -9,6 +9,7 @@
 // ENDLICENSE
 
 #include "ApoCharmmError.h"
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmCrd.h"
 #include "CharmmPSF.h"
@@ -276,6 +277,49 @@ TEST_CASE("CudaNoseHooverIntegratorShortPropagation") {
   CHECK((finalCoordinates[0].x != initialCoordinates[0].x ||
          finalCoordinates[0].y != initialCoordinates[0].y ||
          finalCoordinates[0].z != initialCoordinates[0].z));
+}
+
+TEST_CASE("CudaNoseHooverIntegratorKeepsFixedAtomsInPlace") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+  ctx->setCoordinates(crd);
+  ctx->useHolonomicConstraints(false);
+  ctx->setRandomSeed(RANDOM_SEED);
+  ctx->assignVelocitiesAtTemperature(TEMPERATURE);
+
+  AtomSelection sodium(ctx->getNumAtoms());
+  sodium.set(0);
+  ctx->setFixedAtoms(sodium);
+
+  CudaNoseHooverIntegrator integrator(TIME_STEP);
+  integrator.setReferenceTemperature(REFERENCE_TEMPERATURE);
+  integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator.setMaxPredictorCorrectorIterations(
+      MAX_PREDICTOR_CORRECTOR_ITERATIONS);
+  integrator.useOldTemperature(false);
+  integrator.setCharmmContext(ctx);
+
+  const std::vector<double4> initialCoordinates =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+
+  integrator.propagate(NUM_STEPS);
+
+  const std::vector<double4> finalCoordinates =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+
+  CHECK(finalCoordinates[0].x == initialCoordinates[0].x);
+  CHECK(finalCoordinates[0].y == initialCoordinates[0].y);
+  CHECK(finalCoordinates[0].z == initialCoordinates[0].z);
+  CHECK((finalCoordinates[1].x != initialCoordinates[1].x ||
+         finalCoordinates[1].y != initialCoordinates[1].y ||
+         finalCoordinates[1].z != initialCoordinates[1].z));
 }
 
 TEST_CASE("CudaNoseHooverIntegratorDeterministicTrajectory") {

@@ -27,6 +27,9 @@ set(PYTHON_API_TESTS
   python_api_cuda_langevin_thermostat_integrator.py
   python_api_cuda_langevin_piston_integrator.py
 
+  # Minimizer tests
+  python_api_cuda_minimizer.py
+
   # Restraint tests
   python_api_harmonic_restraint_force.py
   python_api_harmonic_center_of_mass_restraint_force.py

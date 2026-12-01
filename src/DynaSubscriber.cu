@@ -24,10 +24,22 @@
 #include "ForceManager.h"
 #include "str_utils.h"
 
+#include <iostream>
 #include <memory>
 #include <optional>
+#include <ostream>
+#include <string>
 #include <string_view>
 #include <vector>
+
+// Without a file path, the blocks go to standard output.
+DynaSubscriber::DynaSubscriber(void) : Subscriber() {
+  this->setReportFrequency(10);
+}
+
+DynaSubscriber::DynaSubscriber(const int reportFrequency) : Subscriber() {
+  this->setReportFrequency(reportFrequency);
+}
 
 // CHARMM prints DYNA> lines every NPRINT = 10 steps by default.
 DynaSubscriber::DynaSubscriber(const std::filesystem::path &filePath)
@@ -55,9 +67,6 @@ void DynaSubscriber::onPropagationStart(const unsigned long long int startStep,
 }
 
 void DynaSubscriber::writeBlock(void) {
-  APOCHARMM_REQUIRE(!m_FilePath.empty(), ApoCharmmErrorCode::NotInitialized,
-                    "DynaSubscriber requires an output file before update");
-
   APOCHARMM_REQUIRE(m_CharmmContext != nullptr,
                     ApoCharmmErrorCode::NotInitialized,
                     "DynaSubscriber requires a CharmmContext before update");
@@ -65,9 +74,14 @@ void DynaSubscriber::writeBlock(void) {
   APOCHARMM_REQUIRE(m_Integrator != nullptr, ApoCharmmErrorCode::NotInitialized,
                     "DynaSubscriber requires an integrator before update");
 
-  APOCHARMM_REQUIRE(m_FileStream.is_open(), ApoCharmmErrorCode::NotInitialized,
+  // Without a file path, the blocks go to standard output.
+  const bool toStandardOutput = m_FilePath.empty();
+  APOCHARMM_REQUIRE(toStandardOutput || m_FileStream.is_open(),
+                    ApoCharmmErrorCode::NotInitialized,
                     "DynaSubscriber output file is not open for writing: " +
                         m_FilePath.string());
+  std::ostream &output =
+      toStandardOutput ? std::cout : static_cast<std::ostream &>(m_FileStream);
 
   // These integrators compute the energies and the virial in each step that
   // ends on a report, so a block never shows stale values.
@@ -158,7 +172,7 @@ void DynaSubscriber::writeBlock(void) {
   const double time =
       m_Integrator->getTimeStep() * static_cast<double>(completedSteps);
 
-  apo::WriteEnergyTable(m_FileStream, apo::EnergyTableType::DYNA, startsRun,
+  apo::WriteEnergyTable(output, apo::EnergyTableType::DYNA, startsRun,
                         completedSteps - runStart, time, properties,
                         forceManager->getEnergyComponents());
 
@@ -166,31 +180,32 @@ void DynaSubscriber::writeBlock(void) {
   // orthogonal, and it has no lattice gradient, whose norm prints as zero.
   if (piston != nullptr) {
     const std::vector<double> &box = m_CharmmContext->getBoxDimensions();
-    m_FileStream
-        << " Crystal Parameters : Crystal Type = " << crystal << '\n'
-        << "      DYNA A     = " << apo::format_fortran_fixed(box[0], 10, 5)
-        << " B    = " << apo::format_fortran_fixed(box[1], 10, 5)
-        << " C     = " << apo::format_fortran_fixed(box[2], 10, 5) << '\n'
-        << "      DYNA Alpha = " << apo::format_fortran_fixed(90.0, 10, 5)
-        << " Beta = " << apo::format_fortran_fixed(90.0, 10, 5)
-        << " Gamma = " << apo::format_fortran_fixed(90.0, 10, 5) << '\n'
-        << "      DYNA PIXX =  "
-        << apo::format_fortran_fixed(pressureTensor[0], 10, 2)
-        << " PIYY = " << apo::format_fortran_fixed(pressureTensor[4], 10, 2)
-        << " PIZZ = " << apo::format_fortran_fixed(pressureTensor[8], 10, 2)
-        << '\n'
-        << "      DYNA PIXY =  "
-        << apo::format_fortran_fixed(pressureTensor[1], 10, 2)
-        << " PIXZ = " << apo::format_fortran_fixed(pressureTensor[2], 10, 2)
-        << " PIYZ = " << apo::format_fortran_fixed(pressureTensor[5], 10, 2)
-        << '\n'
-        << "      DYNA Gradient Norm = "
-        << apo::format_fortran_fixed(0.0, 10, 5) << "\n\n";
+    output << " Crystal Parameters : Crystal Type = " << crystal << '\n'
+           << "      DYNA A     = " << apo::format_fortran_fixed(box[0], 10, 5)
+           << " B    = " << apo::format_fortran_fixed(box[1], 10, 5)
+           << " C     = " << apo::format_fortran_fixed(box[2], 10, 5) << '\n'
+           << "      DYNA Alpha = " << apo::format_fortran_fixed(90.0, 10, 5)
+           << " Beta = " << apo::format_fortran_fixed(90.0, 10, 5)
+           << " Gamma = " << apo::format_fortran_fixed(90.0, 10, 5) << '\n'
+           << "      DYNA PIXX =  "
+           << apo::format_fortran_fixed(pressureTensor[0], 10, 2)
+           << " PIYY = " << apo::format_fortran_fixed(pressureTensor[4], 10, 2)
+           << " PIZZ = " << apo::format_fortran_fixed(pressureTensor[8], 10, 2)
+           << '\n'
+           << "      DYNA PIXY =  "
+           << apo::format_fortran_fixed(pressureTensor[1], 10, 2)
+           << " PIXZ = " << apo::format_fortran_fixed(pressureTensor[2], 10, 2)
+           << " PIYZ = " << apo::format_fortran_fixed(pressureTensor[5], 10, 2)
+           << '\n'
+           << "      DYNA Gradient Norm = "
+           << apo::format_fortran_fixed(0.0, 10, 5) << "\n\n";
   }
 
-  m_FileStream.flush();
-  APOCHARMM_REQUIRE(m_FileStream.good(), ApoCharmmErrorCode::Runtime,
-                    "Failed to write DYNA output: " + m_FilePath.string());
+  output.flush();
+  APOCHARMM_REQUIRE(output.good(), ApoCharmmErrorCode::Runtime,
+                    "Failed to write DYNA output: " +
+                        (toStandardOutput ? std::string("standard output")
+                                          : m_FilePath.string()));
 
   m_StartStep = runStart;
 

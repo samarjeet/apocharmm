@@ -507,9 +507,10 @@ __global__ static void PositionUpdateKernel(
     double4 *__restrict__ coordsCharges, double4 *__restrict__ coordsDelta,
     curandStatePhilox4_32_10_t *__restrict__ rngStates,
     const double4 *__restrict__ coordsDeltaPrevious,
-    const double4 *__restrict__ velMass, const int numAtoms,
-    const double *__restrict__ forces, const int forceStride,
-    const double gamma, const double kbt, const double timeStep) {
+    const double4 *__restrict__ velMass, const int *__restrict__ fixedAtomFlags,
+    const int numAtoms, const double *__restrict__ forces,
+    const int forceStride, const double gamma, const double kbt,
+    const double timeStep) {
   const int idx = blockIdx.x * blockDim.x + threadIdx.x;
   const int stride = gridDim.x * blockDim.x;
   const double timeStep2 = timeStep * timeStep;
@@ -529,9 +530,16 @@ __global__ static void PositionUpdateKernel(
     fy += rdf * static_cast<double>(rn.y);
     fz += rdf * static_cast<double>(rn.z);
 
-    coordsDelta[i].x = alpha * coordsDeltaPrevious[i].x - fact * fx;
-    coordsDelta[i].y = alpha * coordsDeltaPrevious[i].y - fact * fy;
-    coordsDelta[i].z = alpha * coordsDeltaPrevious[i].z - fact * fz;
+    if (fixedAtomFlags[i] != 0) {
+      // A fixed atom still draws its random numbers but does not move.
+      coordsDelta[i].x = 0.0;
+      coordsDelta[i].y = 0.0;
+      coordsDelta[i].z = 0.0;
+    } else {
+      coordsDelta[i].x = alpha * coordsDeltaPrevious[i].x - fact * fx;
+      coordsDelta[i].y = alpha * coordsDeltaPrevious[i].y - fact * fy;
+      coordsDelta[i].z = alpha * coordsDeltaPrevious[i].z - fact * fz;
+    }
 
     coordsCharges[i].x += coordsDelta[i].x;
     coordsCharges[i].y += coordsDelta[i].y;
@@ -697,9 +705,11 @@ void CudaLangevinThermostatIntegrator::propagateOneStepImpl(void) {
     m_Context->resetNeighborList();
   }
 
-  if (m_TotNumSteps %
-          static_cast<unsigned long long int>(m_RemoveCenterOfMassFrequency) ==
-      0ULL) {
+  // As in CHARMM, center-of-mass motion is never removed while atoms are fixed.
+  if (m_Context->getNumFixedAtoms() == 0 &&
+      m_TotNumSteps % static_cast<unsigned long long int>(
+                          m_RemoveCenterOfMassFrequency) ==
+          0ULL) {
     this->removeCenterOfMassMotion();
   }
 
@@ -726,7 +736,8 @@ void CudaLangevinThermostatIntegrator::propagateOneStepImpl(void) {
   cudaCheckLaunch(
       PositionUpdateKernel<<<numBlocks, numThreads, 0, *m_IntegratorStream>>>(
           coordsCharges, m_CoordsDelta.getDeviceArray().data(), m_RngStates,
-          m_CoordsDeltaPrevious.getDeviceArray().data(), velMass, numAtoms,
+          m_CoordsDeltaPrevious.getDeviceArray().data(), velMass,
+          m_Context->getFixedAtomFlags().getDeviceArray().data(), numAtoms,
           forces, forceStride, m_ThermostatGamma, kbt, m_TimeStep));
 
   m_RngSequencePos += 4; // curand_normal4 iterates 4 steps

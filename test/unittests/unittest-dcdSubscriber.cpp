@@ -9,6 +9,7 @@
 // ENDLICENSE
 
 #include "ApoCharmmError.h"
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmCrd.h"
 #include "CharmmPSF.h"
@@ -56,7 +57,9 @@ struct DcdFile {
   int hasXtalData = 0;
   int version = 0;
   int numAtoms = 0;
+  int numFixedAtoms = 0;
   float timeStep = 0.0f;
+  std::vector<int> freeAtoms;
   std::vector<DcdFrame> frames;
 };
 
@@ -149,6 +152,7 @@ DcdFile ReadDcdFile(const std::filesystem::path &filePath) {
   dcd.reportFrequency = ReadBufferValue<int>(controlBlock, 12);
   dcd.numSteps = ReadBufferValue<int>(controlBlock, 16);
   dcd.numDegreesOfFreedom = ReadBufferValue<int>(controlBlock, 32);
+  dcd.numFixedAtoms = ReadBufferValue<int>(controlBlock, 36);
   dcd.timeStep = ReadBufferValue<float>(controlBlock, 40);
   dcd.hasXtalData = ReadBufferValue<int>(controlBlock, 44);
   dcd.version = ReadBufferValue<int>(controlBlock, 80);
@@ -165,6 +169,18 @@ DcdFile ReadDcdFile(const std::filesystem::path &filePath) {
   const int atomEndBlockSize = ReadValue<int>(input);
   REQUIRE(atomEndBlockSize == atomBlockSize);
 
+  // CHARMM lists the free atoms when atoms are fixed, and every frame after
+  // the first holds only those atoms.
+  const int numFreeAtoms = dcd.numAtoms - dcd.numFixedAtoms;
+  if (dcd.numFixedAtoms > 0) {
+    const int freeBlockSize = ReadValue<int>(input);
+    REQUIRE(freeBlockSize == numFreeAtoms * static_cast<int>(sizeof(int)));
+    for (int i = 0; i < numFreeAtoms; i++)
+      dcd.freeAtoms.push_back(ReadValue<int>(input));
+    const int freeEndBlockSize = ReadValue<int>(input);
+    REQUIRE(freeEndBlockSize == freeBlockSize);
+  }
+
   while (input.peek() != std::ifstream::traits_type::eof()) {
     DcdFrame frame;
 
@@ -175,9 +191,10 @@ DcdFile ReadDcdFile(const std::filesystem::path &filePath) {
     const int xtalEndBlockSize = ReadValue<int>(input);
     REQUIRE(xtalEndBlockSize == xtalBlockSize);
 
-    frame.x = ReadFloatBlock(input, dcd.numAtoms);
-    frame.y = ReadFloatBlock(input, dcd.numAtoms);
-    frame.z = ReadFloatBlock(input, dcd.numAtoms);
+    const int numFrameAtoms = dcd.frames.empty() ? dcd.numAtoms : numFreeAtoms;
+    frame.x = ReadFloatBlock(input, numFrameAtoms);
+    frame.y = ReadFloatBlock(input, numFrameAtoms);
+    frame.z = ReadFloatBlock(input, numFrameAtoms);
 
     dcd.frames.push_back(frame);
   }
@@ -584,6 +601,50 @@ TEST_CASE("DcdSubscriberUpdatePatchesHeaderForMultipleFrames") {
   REQUIRE(dcd.frames.size() == 2);
   CheckFrameMatchesContext(dcd.frames[0], ctx);
   CheckFrameMatchesContext(dcd.frames[1], ctx);
+
+  apo_test::RemoveIfExists(fileName);
+}
+
+TEST_CASE("DcdSubscriberWritesFixedAtomsOnce") {
+  const std::string fileName = "tmp_dcd_subscriber_fixed_atoms.dcd";
+  apo_test::RemoveIfExists(fileName);
+
+  auto ctx = CreateContext();
+  AtomSelection sodium(ctx->getNumAtoms());
+  sodium.set(0);
+  ctx->setFixedAtoms(sodium);
+
+  auto integrator = std::make_shared<TestDcdIntegrator>(TIME_STEP);
+
+  DcdSubscriber subscriber(fileName, REPORT_FREQUENCY);
+  subscriber.setCharmmContext(ctx);
+  subscriber.setIntegrator(integrator);
+
+  subscriber.update();
+  integrator->setCompletedSteps(REPORT_FREQUENCY);
+  subscriber.update();
+
+  const DcdFile dcd = ReadDcdFile(fileName);
+
+  CHECK(dcd.numAtoms == 2);
+  CHECK(dcd.numFixedAtoms == 1);
+  const std::vector<int> expectedFreeAtoms = {2};
+  CHECK(dcd.freeAtoms == expectedFreeAtoms);
+
+  // The first frame holds both ions, the second only the free chloride.
+  REQUIRE(dcd.frames.size() == 2);
+  CheckFrameMatchesContext(dcd.frames[0], ctx);
+  REQUIRE(dcd.frames[1].x.size() == 1);
+  CHECK(dcd.frames[1].x[0] == dcd.frames[0].x[1]);
+  CHECK(dcd.frames[1].y[0] == dcd.frames[0].y[1]);
+  CHECK(dcd.frames[1].z[0] == dcd.frames[0].z[1]);
+
+  // Later frames could not be read if the fixed atoms changed.
+  ctx->setFixedAtoms(AtomSelection(ctx->getNumAtoms()));
+  integrator->setCompletedSteps(2 * REPORT_FREQUENCY);
+  apo_test::CheckApoCharmmError(
+      [&]() { subscriber.update(); }, ApoCharmmErrorCode::InvalidArgument,
+      "DcdSubscriber trajectory metadata changed; open a new DCD file");
 
   apo_test::RemoveIfExists(fileName);
 }

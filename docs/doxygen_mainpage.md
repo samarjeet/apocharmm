@@ -17,6 +17,7 @@ documentation.
 - @subpage coordinates
 - @subpage cuda_container
 - @subpage cuda_integrators
+- @subpage cuda_minimizers
 - @subpage device_vector
 - @subpage distance_restraint_force
 - @subpage force_manager

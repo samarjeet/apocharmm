@@ -30,9 +30,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <vector>
 
@@ -135,6 +137,39 @@ TEST_CASE("DynaSubscriberDefaultsToCharmmPrintFrequency") {
   }
 
   apo_test::RemoveIfExists(path);
+}
+
+TEST_CASE("DynaSubscriberWritesToStandardOutputWithoutAPath") {
+  CHECK(DynaSubscriber().getReportFrequency() == 10);
+
+  auto ctx = CreateContext();
+  auto integrator = CreateLangevinThermostatIntegrator(ctx);
+  auto subscriber = std::make_shared<DynaSubscriber>(REPORT_FREQUENCY);
+  CHECK(subscriber->getFilePath().empty() == true);
+
+  integrator->subscribe(subscriber);
+
+  std::ostringstream output;
+  std::streambuf *const previousBuffer = std::cout.rdbuf(output.rdbuf());
+  try {
+    integrator->propagate(REPORT_FREQUENCY);
+  } catch (...) {
+    std::cout.rdbuf(previousBuffer);
+    throw;
+  }
+  std::cout.rdbuf(previousBuffer);
+
+  integrator->unsubscribe(subscriber);
+
+  // The header and the blocks of steps 0 and 10.
+  const std::string text = output.str();
+  CHECK(text.find("DYNA DYN: Step") != std::string::npos);
+  std::size_t numBlocks = 0;
+  for (std::size_t position = text.find("\nDYNA>");
+       position != std::string::npos;
+       position = text.find("\nDYNA>", position + 1))
+    numBlocks++;
+  CHECK(numBlocks == 2);
 }
 
 TEST_CASE("DynaSubscriberValidatesRequiredState") {
@@ -472,5 +507,44 @@ TEST_CASE("EnergyTableFollowsCharmmLineRulesAndFields") {
           "DYNA XTLE>                       0.00000     12.50000      0.00000"
           "      0.00000\n" +
               SEPARATOR + "\n");
+  }
+
+  SECTION("MINI and STPD") {
+    // Minimization tables add the step size, in the field that setfmt picked
+    // from the energy, GRMS, and Delta-E.
+    terms["vdw"] = -12.5;
+
+    apo::EnergyProperties properties;
+    properties.potentialEnergy = -12.5;
+    properties.energyChange = 0.75;
+    properties.gradientRms = 1.5;
+    properties.stepSize = 0.02;
+
+    std::ostringstream output;
+    apo::WriteEnergyTable(output, apo::EnergyTableType::MINI, true, 10, 0.0,
+                          properties, terms);
+
+    properties.stepSize = 0.0123456;
+    apo::WriteEnergyTable(output, apo::EnergyTableType::STPD, false, 11, 0.0,
+                          properties, terms);
+
+    CHECK(
+        output.str() ==
+        "MINI MIN: Cycle      ENERgy      Delta-E         GRMS    Step-size\n"
+        "MINI EXTERN:        VDWaals         ELEC       HBONds          ASP"
+        "         USER\n" +
+            SEPARATOR +
+            "\n"
+            "MINI>       10    -12.50000      0.75000      1.50000      0.02000"
+            "\n"
+            "MINI EXTERN>      -12.50000      0.00000      0.00000      0.00000"
+            "      0.00000\n" +
+            SEPARATOR +
+            "\n"
+            "STPD>       11    -12.50000      0.75000      1.50000      0.01235"
+            "\n"
+            "STPD EXTERN>      -12.50000      0.00000      0.00000      0.00000"
+            "      0.00000\n" +
+            SEPARATOR + "\n");
   }
 }

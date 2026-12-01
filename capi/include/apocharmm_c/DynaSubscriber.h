@@ -52,15 +52,15 @@ typedef struct apo_dyna_subscriber apo_dyna_subscriber;
  * @param[out] out Non-`NULL` output pointer. The function stores `NULL` before
  * validating `path` or constructing the writer, then stores a newly owned
  * handle on success.
- * @param[in] path Non-`NULL`, null-terminated filesystem path borrowed for the
- * call and copied by the native subscriber. The string must be nonempty. When
- * the resulting native path has a nonempty parent path, that parent path must
- * exist.
+ * @param[in] path Null-terminated filesystem path borrowed for the call and
+ * copied by the native subscriber, or `NULL` to write the blocks to standard
+ * output. A non-`NULL` string must be nonempty. When the resulting native path
+ * has a nonempty parent path, that parent path must exist.
  *
- * @retval APO_STATUS_OK A newly owned handle was written to `*out` and the file
- * was created or truncated.
- * @retval APO_STATUS_INVALID_ARGUMENT `out` is `NULL`, `path` is `NULL`, the
- * path is empty, or its checked parent path does not exist.
+ * @retval APO_STATUS_OK A newly owned handle was written to `*out`, and a file
+ * given by `path` was created or truncated.
+ * @retval APO_STATUS_INVALID_ARGUMENT `out` is `NULL`, the path is empty, or
+ * its checked parent path does not exist.
  * @retval APO_STATUS_RUNTIME_ERROR The file could not be opened, native handle
  * or object allocation failed, or another unexpected C++ exception crossed the
  * boundary.
@@ -79,18 +79,17 @@ APOCHARMM_C_API apo_status apo_dyna_subscriber_create(apo_dyna_subscriber **out,
  * @param[out] out Non-`NULL` output pointer. The function stores `NULL` before
  * validating inputs or constructing the writer, then stores a newly owned
  * handle on success.
- * @param[in] path Non-`NULL`, null-terminated filesystem path borrowed for the
- * call and copied by the native subscriber. The string must be nonempty. When
- * the resulting native path has a nonempty parent path, that parent path must
- * exist.
+ * @param[in] path Null-terminated filesystem path borrowed for the call and
+ * copied by the native subscriber, or `NULL` to write the blocks to standard
+ * output. A non-`NULL` string must be nonempty. When the resulting native path
+ * has a nonempty parent path, that parent path must exist.
  * @param[in] report_frequency Positive, dimensionless number of propagated
  * steps between DYNA blocks.
  *
- * @retval APO_STATUS_OK A newly owned handle was written to `*out` and the file
- * was created or truncated.
- * @retval APO_STATUS_INVALID_ARGUMENT `out` is `NULL`, `path` is `NULL`, the
- * path is empty, its checked parent path does not exist, or
- * `report_frequency` is not positive.
+ * @retval APO_STATUS_OK A newly owned handle was written to `*out`, and a file
+ * given by `path` was created or truncated.
+ * @retval APO_STATUS_INVALID_ARGUMENT `out` is `NULL`, the path is empty, its
+ * checked parent path does not exist, or `report_frequency` is not positive.
  * @retval APO_STATUS_RUNTIME_ERROR The file could not be opened, native handle
  * or object allocation failed, or another unexpected C++ exception crossed the
  * boundary.

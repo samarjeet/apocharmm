@@ -85,11 +85,11 @@ int ParsePsfAtomNumber(const std::string &token,
 CharmmPSF::CharmmPSF(void)
     : m_NumAtoms(-1), m_SegmentIdentifiers(), m_ResidueIdentifiers(),
       m_ResidueNames(), m_AtomNames(), m_AtomTypes(), m_Charges(), m_Masses(),
-      m_NumBonds(-1), m_Bonds(), m_NumAngles(-1), m_Angles(),
-      m_NumDihedrals(-1), m_Dihedrals(), m_NumImpropers(-1), m_Impropers(),
-      m_NumCrossTerms(-1), m_CrossTerms(), m_Connected12(), m_Connected13(),
-      m_Connected14(), m_Iblo14(), m_Inb14(), m_WaterMolecules(), m_Residues(),
-      m_Groups(), m_FilePath() {}
+      m_FixedAtomFlags(), m_NumBonds(-1), m_Bonds(), m_NumAngles(-1),
+      m_Angles(), m_NumDihedrals(-1), m_Dihedrals(), m_NumImpropers(-1),
+      m_Impropers(), m_NumCrossTerms(-1), m_CrossTerms(), m_Connected12(),
+      m_Connected13(), m_Connected14(), m_Iblo14(), m_Inb14(),
+      m_WaterMolecules(), m_Residues(), m_Groups(), m_FilePath() {}
 
 CharmmPSF::CharmmPSF(const std::filesystem::path &filePath) : CharmmPSF() {
   this->readCharmmPSF(filePath);
@@ -104,16 +104,17 @@ CharmmPSF::CharmmPSF(const CharmmPSF &other)
       m_ResidueIdentifiers(other.m_ResidueIdentifiers),
       m_ResidueNames(other.m_ResidueNames), m_AtomNames(other.m_AtomNames),
       m_AtomTypes(other.m_AtomTypes), m_Charges(other.m_Charges),
-      m_Masses(other.m_Masses), m_NumBonds(other.m_NumBonds),
-      m_Bonds(other.m_Bonds), m_NumAngles(other.m_NumAngles),
-      m_Angles(other.m_Angles), m_NumDihedrals(other.m_NumDihedrals),
-      m_Dihedrals(other.m_Dihedrals), m_NumImpropers(other.m_NumImpropers),
-      m_Impropers(other.m_Impropers), m_NumCrossTerms(other.m_NumCrossTerms),
-      m_CrossTerms(other.m_CrossTerms), m_Connected12(other.m_Connected12),
-      m_Connected13(other.m_Connected13), m_Connected14(other.m_Connected14),
-      m_Iblo14(other.m_Iblo14), m_Inb14(other.m_Inb14),
-      m_WaterMolecules(other.m_WaterMolecules), m_Residues(other.m_Residues),
-      m_Groups(other.m_Groups), m_FilePath(other.m_FilePath) {}
+      m_Masses(other.m_Masses), m_FixedAtomFlags(other.m_FixedAtomFlags),
+      m_NumBonds(other.m_NumBonds), m_Bonds(other.m_Bonds),
+      m_NumAngles(other.m_NumAngles), m_Angles(other.m_Angles),
+      m_NumDihedrals(other.m_NumDihedrals), m_Dihedrals(other.m_Dihedrals),
+      m_NumImpropers(other.m_NumImpropers), m_Impropers(other.m_Impropers),
+      m_NumCrossTerms(other.m_NumCrossTerms), m_CrossTerms(other.m_CrossTerms),
+      m_Connected12(other.m_Connected12), m_Connected13(other.m_Connected13),
+      m_Connected14(other.m_Connected14), m_Iblo14(other.m_Iblo14),
+      m_Inb14(other.m_Inb14), m_WaterMolecules(other.m_WaterMolecules),
+      m_Residues(other.m_Residues), m_Groups(other.m_Groups),
+      m_FilePath(other.m_FilePath) {}
 
 CharmmPSF::CharmmPSF(CharmmPSF &&other) noexcept : CharmmPSF() {
   this->swap(other);
@@ -143,6 +144,8 @@ void CharmmPSF::setNumAtoms(const int numAtoms) {
   m_AtomTypes.resize(count);
   m_Charges.resize(count);
   m_Masses.resize(count);
+  m_FixedAtomFlags.resize(count);
+
   return;
 }
 
@@ -198,6 +201,10 @@ const std::vector<double> &CharmmPSF::getCharges(void) const {
 }
 
 const std::vector<double> &CharmmPSF::getMasses(void) const { return m_Masses; }
+
+const std::vector<int> &CharmmPSF::getFixedAtomFlags(void) const {
+  return m_FixedAtomFlags;
+}
 
 const std::vector<Bond> &CharmmPSF::getBonds(void) const { return m_Bonds; }
 
@@ -408,6 +415,7 @@ void CharmmPSF::swap(CharmmPSF &other) noexcept {
   m_AtomTypes.swap(other.m_AtomTypes);
   m_Charges.swap(other.m_Charges);
   m_Masses.swap(other.m_Masses);
+  m_FixedAtomFlags.swap(other.m_FixedAtomFlags);
 
   std::swap(m_NumBonds, other.m_NumBonds);
   m_Bonds.swap(other.m_Bonds);
@@ -607,6 +615,19 @@ void CharmmPSF::readCharmmPSF(const std::filesystem::path &filePath) {
     const double chrg = apo::parse_double(tokens[6], "charge", valueContext);
     const double mass = apo::parse_double(tokens[7], "mass", valueContext);
 
+    // CHARMM's IMOVE field: positive fixes the atom, zero leaves it free, and
+    // -1 marks a lone pair, which apoCHARMM does not currently support.
+    int imove = 0;
+    if (tokens.size() >= 9) {
+      imove = apo::parse_int(tokens[8], "IMOVE flag", valueContext);
+      APOCHARMM_REQUIRE(imove >= 0, ApoCharmmErrorCode::Runtime,
+                        "Negative IMOVE value " + tokens[8] +
+                            " marks a CHARMM lone pair, which apoCHARMM does "
+                            "not support, in PSF \"" +
+                            fileName + "\" at line " +
+                            std::to_string(lineNumber));
+    }
+
     const std::size_t atomIndex = static_cast<std::size_t>(i);
     m_SegmentIdentifiers[atomIndex] = segi;
     m_ResidueIdentifiers[atomIndex] = resi;
@@ -615,6 +636,7 @@ void CharmmPSF::readCharmmPSF(const std::filesystem::path &filePath) {
     m_AtomTypes[atomIndex] = atyp;
     m_Charges[atomIndex] = chrg;
     m_Masses[atomIndex] = mass;
+    m_FixedAtomFlags[atomIndex] = (imove > 0) ? 1 : 0;
 
     if (!hasResidue) {
       resiOld = resi;
@@ -857,21 +879,29 @@ void CharmmPSF::readCharmmPSF(const std::filesystem::path &filePath) {
 
     CrossTerm &crossTerm = m_CrossTerms[i];
     crossTerm.iatom1 = ParsePsfAtomNumber(tokens[0], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.jatom1 = ParsePsfAtomNumber(tokens[1], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.katom1 = ParsePsfAtomNumber(tokens[2], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.latom1 = ParsePsfAtomNumber(tokens[3], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.iatom2 = ParsePsfAtomNumber(tokens[4], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.jatom2 = ParsePsfAtomNumber(tokens[5], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.katom2 = ParsePsfAtomNumber(tokens[6], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
     crossTerm.latom2 = ParsePsfAtomNumber(tokens[7], "CROSS-TERM", fileName,
-                                          lineNumber, m_NumAtoms) - 1;
+                                          lineNumber, m_NumAtoms) -
+                       1;
   }
 
   return;

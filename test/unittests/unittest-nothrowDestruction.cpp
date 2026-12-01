@@ -10,6 +10,7 @@
 
 #include "BEDSSubscriber.h"
 #include "CompositeSubscriber.h"
+#include "CudaABNRMinimizer.h"
 #include "CudaBondedForce.h"
 #include "CudaContainer.h"
 #include "CudaEMap.h"
@@ -17,12 +18,14 @@
 #include "CudaIntegrator.h"
 #include "CudaLangevinPistonIntegrator.h"
 #include "CudaLangevinThermostatIntegrator.h"
+#include "CudaMinimizer.h"
 #include "CudaNeighborList.h"
 #include "CudaNeighborListBuild.h"
 #include "CudaNeighborListSort.h"
 #include "CudaP21NeighborListBuild.h"
 #include "CudaPMEDirectForce.h"
 #include "CudaPMERecip.h"
+#include "CudaSteepestDescentMinimizer.h"
 #include "CudaTopExcl.h"
 #include "DcdSubscriber.h"
 #include "DeviceVector.h"
@@ -59,6 +62,11 @@ static_assert(
     std::is_nothrow_destructible<CudaLangevinPistonIntegrator>::value);
 static_assert(
     std::is_nothrow_destructible<CudaLangevinThermostatIntegrator>::value);
+
+static_assert(noexcept(std::declval<CudaMinimizer &>().~CudaMinimizer()));
+static_assert(
+    std::is_nothrow_destructible<CudaSteepestDescentMinimizer>::value);
+static_assert(std::is_nothrow_destructible<CudaABNRMinimizer>::value);
 
 static_assert(std::is_nothrow_destructible<ForceManager>::value);
 static_assert(std::is_nothrow_destructible<CudaEMap>::value);

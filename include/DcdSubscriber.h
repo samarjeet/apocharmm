@@ -12,6 +12,7 @@
 
 #include "Subscriber.h"
 
+#include <cstdint>
 #include <filesystem>
 
 /**
@@ -33,6 +34,12 @@
  * IEEE binary32 and unit-cell entries use IEEE binary64. The byte order is
  * native; the implementation performs no endian conversion.
  *
+ * Fixed atoms (see `CharmmContext::setFixedAtoms`) follow CHARMM's layout:
+ * the control record's ninth integer holds the number of fixed atoms, a
+ * record with the one-based indices of the free atoms follows the atom count,
+ * the first frame contains every atom, and later frames contain only the free
+ * atoms.
+ *
  * The first saved frame records the integrator's completed step as `START`.
  * `NFILE` counts successfully written frames. For scheduled output, `NSTEP` is
  * the latest announced propagation endpoint minus the run origin, which is the
@@ -51,10 +58,10 @@
  * and the run origin. A run origin cleared after frames exist, as a restart
  * load does, is rejected until the file is reopened under a new path.
  *
- * @warning Changes to atom count, degrees of freedom, time step, or reporting
- * frequency after the header is written are rejected. Later frames must be
- * exactly one reporting interval apart, which the integrator's run-relative
- * schedule guarantees; open a new file for another cadence.
+ * @warning Changes to atom count, fixed atoms, degrees of freedom, time step,
+ * or reporting frequency after the header is written are rejected. Later
+ * frames must be exactly one reporting interval apart, which the integrator's
+ * run-relative schedule guarantees; open a new file for another cadence.
  * @warning Writes and propagation announcements are not transactional. A hook
  * can update the planned duration before another subscriber or a later step
  * fails. A failed frame write can leave a partial or inconsistent DCD file.
@@ -191,10 +198,11 @@ private:
    * @brief Writes the fixed DCD header, title, and atom-count records.
    *
    * The control record stores the first frame's completed integration step,
-   * report frequency, context degree-of-freedom count, integrator time step in
-   * AKMA time units, an enabled unit-cell flag, and the reference CHARMM
-   * version. It flushes and validates the stream before marking the header
-   * written.
+   * report frequency, context degree-of-freedom count, number of fixed atoms,
+   * integrator time step in AKMA time units, an enabled unit-cell flag, and
+   * the reference CHARMM version. With fixed atoms, the free-atom index record
+   * follows the atom count. It flushes and validates the stream before marking
+   * the header written.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if first
    * frame step exceeds signed 32-bit range or writing or flushing the header
@@ -223,7 +231,8 @@ private:
    *
    * The complete context-owned `CudaContainer<float4>` is copied from device to
    * host and synchronized. Three Fortran-style records then store `float`
-   * components in X-all-atoms, Y-all-atoms, Z-all-atoms order.
+   * components in X-all-atoms, Y-all-atoms, Z-all-atoms order. With fixed
+   * atoms, every frame after the first stores only the free atoms.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy or
    * the stream synchronization fails.
@@ -256,6 +265,9 @@ private:
 
   /** @brief Stores the time step in picoseconds recorded in the header. */
   double m_HeaderTimeStep;
+
+  /** @brief Stores the context's fixed-atom revision recorded in the header. */
+  std::uint64_t m_HeaderFixedAtomsRevision;
 
   /** @brief Stores the completed integration step of the last saved frame. */
   unsigned long long int m_LastStepWritten;

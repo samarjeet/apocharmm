@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "AtomSelection.h"
 #include "CharmmPSF.h"
 #include "CharmmParameters.h"
 #include "Coordinates.h"
@@ -21,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -85,10 +87,10 @@ public:
    * @brief Constructs a context from a PSF and CHARMM parameters.
    *
    * The context retains shared ownership of both arguments, creates and retains
-   * a new `ForceManager`, copies atom charges and masses from the PSF, enables
-   * holonomic-constraint degree-of-freedom accounting, and selects a seed with
-   * `std::random_device`. The force manager remains uninitialized until a valid
-   * three-dimensional box is also available.
+   * a new `ForceManager`, copies atom charges, masses, and fixed atoms from the
+   * PSF, enables holonomic-constraint degree-of-freedom accounting, and selects
+   * a seed with `std::random_device`. The force manager remains uninitialized
+   * until a valid three-dimensional box is also available.
    *
    * @param[in] psf Shared PSF owner. The pointer must be non-null and is
    * retained by the context.
@@ -191,9 +193,11 @@ public: // Setters
    * @brief Sets the molecular PSF and imports its atom data.
    *
    * The context retains shared ownership of `psf`, sets the atom count, copies
-   * charges in elementary-charge units, copies masses in atomic mass units, and
-   * forwards the PSF to an attached force manager. Changing from one positive
-   * atom count to a different positive atom count is rejected.
+   * charges in elementary-charge units, copies masses in atomic mass units,
+   * replaces the fixed atoms with the PSF's fixed-atom flags (see
+   * @ref setFixedAtoms), and forwards the PSF to an attached force manager.
+   * Changing from one positive atom count to a different positive atom count
+   * is rejected.
    *
    * Resizing atom storage invalidates previously borrowed element references,
    * iterators, and device pointers from the coordinate/charge and
@@ -722,11 +726,17 @@ public: // Setters
   /**
    * @brief Selects holonomic-constraint degree-of-freedom accounting.
    *
-   * The method recomputes the degree-of-freedom count from the atom count,
+   * The method recomputes the degree-of-freedom count from the free atoms,
    * periodic-boundary condition, PSF water molecules, and the force manager's
    * SHAKE atom records. It controls whether those constraints are subtracted
    * from the reported degree-of-freedom count; it does not itself execute a
    * constraint solver.
+   *
+   * As in CHARMM, each free atom contributes three degrees of freedom, and
+   * fixed atoms anchor the system in space: while any atom is fixed, no
+   * center-of-mass degrees of freedom are removed, and only constraints that
+   * involve a free atom are subtracted. A count that would not be positive is
+   * reported as one, as CHARMM does.
    *
    * @param[in] usingHolonomicConstraints `true` to subtract recognized water
    * and SHAKE constraints; `false` to retain only periodic-boundary
@@ -739,6 +749,40 @@ public: // Setters
    * @post `getNumDegreesOfFreedom()` returns the newly computed count.
    */
   void useHolonomicConstraints(const bool usingHolonomicConstraints);
+
+  /**
+   * @brief Fixes the selected atoms and frees all others, like CHARMM's
+   * `CONS FIX`.
+   *
+   * Each call replaces the previous set; a selection with no atoms frees every
+   * atom. A fixed atom keeps its position: the context zeroes its force after
+   * every force evaluation and its velocity when velocities are assigned, and
+   * integrators zero its velocity and displacement before they propagate.
+   * Interactions between fixed atoms are still computed, so energies include
+   * terms that CHARMM's nonbonded lists leave out; the forces on free atoms
+   * are the same as in CHARMM. When the force manager is initialized, the
+   * degree-of-freedom count is recomputed (see @ref useHolonomicConstraints).
+   *
+   * @param[in] selection Selection over this context's atoms. It is copied and
+   * not retained.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * the atom count is not positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the selection covers a different number of atoms than the context.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
+   * host-to-device transfer fails.
+   *
+   * @post `getFixedAtoms()` contains exactly the selected atoms, and
+   * `getFixedAtomsRevision()` has increased.
+   * @note An attached integrator rebuilds its holonomic-constraint lists before
+   * its next propagation. SETTLE cannot constrain a partly fixed water, and
+   * SHAKE cannot constrain a group whose hydrogens are only partly fixed; the
+   * rebuild rejects those configurations.
+   * @warning `CudaLangevinPistonIntegrator` rejects fixed atoms; as CHARMM
+   * documents, fixed atoms do not work for constant-pressure simulations.
+   */
+  void setFixedAtoms(const AtomSelection &selection);
 
   /**
    * @brief Sets the Ewald splitting parameter.
@@ -962,6 +1006,44 @@ public: // Getters
    * degree-of-freedom count; otherwise `false`.
    */
   bool usingHolonomicConstraints(void) const;
+
+  /**
+   * @brief Returns the fixed atoms.
+   *
+   * @return Copy of a selection over this context's atoms that contains
+   * exactly the fixed atoms.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * the atom count is not positive.
+   */
+  AtomSelection getFixedAtoms(void) const;
+
+  /**
+   * @brief Returns the number of fixed atoms.
+   *
+   * @return Count of fixed atoms; zero when every atom is free.
+   */
+  int getNumFixedAtoms(void) const;
+
+  /**
+   * @brief Returns a counter that changes whenever the fixed atoms change.
+   *
+   * Integrators compare it with the value they last saw to know when state
+   * that depends on the fixed atoms must be rebuilt.
+   *
+   * @return Dimensionless revision. It increases with every change of the
+   * fixed atoms, including the reset that a change of the atom count performs.
+   */
+  std::uint64_t getFixedAtomsRevision(void) const;
+
+  /**
+   * @brief Returns the per-atom fixed-atom flags.
+   *
+   * @return Borrowed const reference to the context-owned container: one `int`
+   * per atom, `1` for a fixed atom and `0` for a free one. The host and device
+   * mirrors are coherent.
+   */
+  const CudaContainer<int> &getFixedAtomFlags(void) const;
 
   /**
    * @brief Returns the orthorhombic box volume.
@@ -1341,7 +1423,9 @@ public: // Specialized functions
    * transferred to device storage.
    *
    * The operation does not remove center-of-mass motion or rescale the sampled
-   * kinetic temperature.
+   * kinetic temperature. Fixed atoms receive zero velocity. Their components
+   * are still drawn, so the velocities of free atoms do not depend on which
+   * atoms are fixed.
    *
    * @param[in] temperature Sampling temperature in kelvin. The value must be
    * finite and non-negative.
@@ -1450,9 +1534,11 @@ public: // Specialized functions
    * @brief Computes forces, potential energy, and virial.
    *
    * The call delegates to `ForceManager::calcForce()` with energy and virial
-   * calculation enabled. When `print` is `true`, it subsequently prints
-   * CHARMM's energy table (see `apo::WriteEnergyTable`) to `std::cout` and
-   * updates the table's evaluation and delta-energy history.
+   * calculation enabled and then zeroes the forces on fixed atoms, as CHARMM's
+   * energy routine does after it has accumulated the virial. When `print` is
+   * `true`, it subsequently prints CHARMM's energy table (see
+   * `apo::WriteEnergyTable`) to `std::cout` and updates the table's evaluation
+   * and delta-energy history.
    *
    * @param[in] reset Requests the force-manager reset mode. The current
    * `ForceManager` implementation rejects `true` as not implemented.
@@ -1476,6 +1562,9 @@ public: // Specialized functions
   /**
    * @brief Computes forces with selectable energy and virial accumulation.
    *
+   * The forces on fixed atoms are zeroed after the evaluation (see
+   * @ref setFixedAtoms).
+   *
    * @param[in] reset Requests the force-manager reset mode. The current
    * `ForceManager` implementation rejects `true` as not implemented.
    * @param[in] calcEnergy `true` to calculate energy components.
@@ -1491,6 +1580,36 @@ public: // Specialized functions
    */
   void calculateForces(const bool reset = false, const bool calcEnergy = false,
                        const bool calcVirial = false);
+
+  /**
+   * @brief Writes the current coordinates as a CHARMM extended coordinate
+   * card.
+   *
+   * The file has the layout of CHARMM's `WRITE COOR CARD` in its extended
+   * form: the title line `* GENERATED BY APOCHARMM` and the closing `*`, the
+   * atom count followed by `EXT`, and one
+   * `(2I10,2X,A8,2X,A8,3F20.10,2X,A8,2X,A8,F20.10)` record per atom with the
+   * atom number, residue number, residue name, atom name, X, Y, and Z in
+   * angstroms, segment identifier, residue identifier, and weight. Residue
+   * numbers count from one and advance where the segment or residue
+   * identifier changes. Text fields keep their first eight characters.
+   * apoCHARMM has no CHARMM weight array, so every weight is zero. The
+   * double-precision coordinates are copied from the device first, and an
+   * existing file is overwritten.
+   *
+   * @param[in] filePath Output path. It must be nonempty.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `filePath` is empty.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if no
+   * PSF is attached or coordinates have not been set.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the file
+   * cannot be opened or written.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
+   * device-to-host copy fails.
+   * @note `CharmmCrd` reads the file back.
+   */
+  void writeCoordinates(const std::filesystem::path &filePath) const;
 
   /**
    * @brief Stores a weak context backlink in the attached ForceManager.
@@ -1612,6 +1731,30 @@ protected:
    */
   void finalizeSetupIfReady(void);
 
+  /**
+   * @brief Replaces the fixed-atom flags and advances their revision.
+   *
+   * @param[in] fixedAtomFlags One value per atom; a nonzero value fixes the
+   * atom.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the vector length differs from the atom count.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
+   * host-to-device transfer fails.
+   */
+  void setFixedAtomFlags(const std::vector<int> &fixedAtomFlags);
+
+  /**
+   * @brief Zeroes the forces on fixed atoms.
+   *
+   * The call does nothing when no atom is fixed.
+   *
+   * @pre The force manager's aggregate forces are complete.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
+   * or synchronization fails.
+   */
+  void zeroFixedAtomForces(void);
+
 protected:
   /** Seed used to initialize the per-call velocity generator. */
   std::uint64_t m_RandomSeed;
@@ -1673,4 +1816,11 @@ protected:
   double m_Temperature;
   /** Selects constrained degree-of-freedom accounting. */
   bool m_UsingHolonomicConstraints;
+
+  /** One flag per atom: `1` for a fixed atom, `0` for a free one. */
+  CudaContainer<int> m_FixedAtomFlags;
+  /** Number of nonzero entries in `m_FixedAtomFlags`. */
+  int m_NumFixedAtoms;
+  /** Revision of the fixed atoms; see `getFixedAtomsRevision()`. */
+  std::uint64_t m_FixedAtomsRevision;
 };

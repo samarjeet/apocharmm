@@ -25,12 +25,14 @@ extern "C" apo_status apo_dyna_subscriber_create(apo_dyna_subscriber **out,
             apocharmm_c::prepare_output_pointer<apo_dyna_subscriber>(
                 out, function_name, "out"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<char>(path, function_name, "path"));
-
+        // A NULL path writes the blocks to standard output.
         std::unique_ptr<apo_dyna_subscriber> handle(new apo_dyna_subscriber());
-        handle->object =
-            std::make_shared<DynaSubscriber>(std::filesystem::path(path));
+        if (path == nullptr)
+          handle->object = std::make_shared<DynaSubscriber>();
+        else {
+          handle->object =
+              std::make_shared<DynaSubscriber>(std::filesystem::path(path));
+        }
         handle->base.object = handle->object;
 
         *out = handle.release();
@@ -51,12 +53,14 @@ extern "C" apo_status apo_dyna_subscriber_create_with_report_frequency(
             apocharmm_c::prepare_output_pointer<apo_dyna_subscriber>(
                 out, function_name, "out"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<char>(path, function_name, "path"));
-
+        // A NULL path writes the blocks to standard output.
         std::unique_ptr<apo_dyna_subscriber> handle(new apo_dyna_subscriber());
-        handle->object = std::make_shared<DynaSubscriber>(
-            std::filesystem::path(path), report_frequency);
+        if (path == nullptr)
+          handle->object = std::make_shared<DynaSubscriber>(report_frequency);
+        else {
+          handle->object = std::make_shared<DynaSubscriber>(
+              std::filesystem::path(path), report_frequency);
+        }
         handle->base.object = handle->object;
 
         *out = handle.release();

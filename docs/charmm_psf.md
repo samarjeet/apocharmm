@@ -173,9 +173,16 @@ ATOM-record order:
 | Atom types | `std::vector<std::string>` | Dimensionless CHARMM type labels |
 | Charges | `std::vector<double>` | Elementary-charge units |
 | Masses | `std::vector<double>` | Atomic mass units |
+| Fixed-atom flags | `std::vector<int>` | `1` for a fixed atom, `0` for a free one |
 
 PSF parsing requires finite charge and mass values but performs no positivity or
 other physical-range validation.
+
+The fixed-atom flags come from the ninth field of an atom record, CHARMM's
+IMOVE, which CHARMM's `READ PSF` also restores: a positive value fixes the atom
+and zero leaves it free. A record without the field is free. CHARMM writes `-1`
+for a lone pair; apoCHARMM has no lone pairs and rejects the value.
+[CharmmContext](@ref charmm_context) starts from these flags.
 
 [Bond](@ref Bond) stores two zero-based atom indices. [Angle](@ref Angle) stores
 three zero-based indices with the central atom in `jatom`.

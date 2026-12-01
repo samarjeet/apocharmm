@@ -17,6 +17,7 @@ from ._validation import require_c_uint64
 from .enums import CrystalType, PeriodicBoundaryCondition, VdwType
 from .error import configure_status_function
 
+from .atom_selection import AtomSelection
 from .charmm_crd import CharmmCrd
 from .charmm_parameters import CharmmParameters
 from .charmm_psf import CharmmPsf
@@ -181,6 +182,12 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
+        lib().apo_charmm_context_set_fixed_atoms,
+        [ctypes.c_void_p, ctypes.c_void_p],
+        "CharmmContext.setFixedAtoms(selection)",
+    )
+
+    configure_status_function(
         lib().apo_charmm_context_set_kappa,
         [ctypes.c_void_p, ctypes.c_double],
         "CharmmContext.setKappa(kappa)",
@@ -271,6 +278,18 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
+        lib().apo_charmm_context_get_fixed_atoms,
+        [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p],
+        "CharmmContext.getFixedAtoms()",
+    )
+
+    configure_status_function(
+        lib().apo_charmm_context_get_num_fixed_atoms,
+        [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p],
+        "CharmmContext.getNumFixedAtoms()",
+    )
+
+    configure_status_function(
         lib().apo_charmm_context_get_volume,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
         "CharmmContext.getVolume()",
@@ -340,6 +359,12 @@ def _initialize_prototypes() -> None:
         lib().apo_charmm_context_calculate_potential_energy,
         [ctypes.c_void_p, ctypes.c_bool, ctypes.c_bool],
         "CharmmContext.calculatePotentialEnergy(reset, print_energy)",
+    )
+
+    configure_status_function(
+        lib().apo_charmm_context_write_coordinates,
+        [ctypes.c_void_p, ctypes.c_char_p],
+        "CharmmContext.writeCoordinates(path)",
     )
 
     _prototypes_initialized = True
@@ -914,6 +939,34 @@ class CharmmContext(_ApoObject):
 
         return
 
+    def setFixedAtoms(self, selection: AtomSelection) -> None:
+        """
+        @brief Fixes the selected atoms and frees all others, like CHARMM's
+        `CONS FIX`.
+
+        Each call replaces the previous set; an empty selection frees every
+        atom. A fixed atom keeps its position during minimization and dynamics.
+        Interactions between fixed atoms are still computed, so energies
+        include terms that CHARMM's nonbonded lists leave out; the forces on
+        free atoms are the same as in CHARMM. `CudaLangevinPistonIntegrator`
+        rejects fixed atoms.
+
+        @param[in] selection Live `AtomSelection` with the same atom count as
+        this context. It is copied and not retained.
+        @throws TypeError If `selection` is not an `AtomSelection`.
+        @throws RuntimeError If this context or `selection` has been closed.
+        @throws ApoCharmmError If the atom counts differ, the context atom count
+        is not set, or the native transfer fails.
+        """
+        _initialize_prototypes()
+
+        if not isinstance(selection, AtomSelection):
+            raise TypeError("CharmmContext.setFixedAtoms expects an AtomSelection")
+
+        lib().apo_charmm_context_set_fixed_atoms(self.handle, selection.handle)
+
+        return
+
     def setKappa(self, kappa: float) -> None:
         """
         @brief Sets the Ewald splitting parameter.
@@ -1284,6 +1337,47 @@ class CharmmContext(_ApoObject):
 
         return int(c_seed.value)
 
+    def getFixedAtoms(self) -> AtomSelection:
+        """
+        @brief Returns the fixed atoms.
+
+        @return Newly owned `AtomSelection` that contains exactly the fixed
+        atoms. It is independent of this context.
+        @throws RuntimeError If this context is closed or the C ABI reports
+        success but returns a NULL selection handle.
+        @throws ApoCharmmError If the context atom count is not set.
+        """
+        _initialize_prototypes()
+
+        handle: ctypes.c_void_p = ctypes.c_void_p()
+
+        lib().apo_charmm_context_get_fixed_atoms(ctypes.byref(handle), self.handle)
+
+        if handle.value is None:
+            raise RuntimeError(
+                "apo_charmm_context_get_fixed_atoms returned success but produced a NULL handle"
+            )
+
+        return AtomSelection(handle)
+
+    def getNumFixedAtoms(self) -> int:
+        """
+        @brief Returns the number of fixed atoms.
+
+        @return Python `int`; zero means every atom is free.
+        @throws RuntimeError If this context is closed.
+        @throws ApoCharmmError If the native getter fails.
+        """
+        _initialize_prototypes()
+
+        c_num_fixed_atoms: ctypes.c_int = ctypes.c_int()
+
+        lib().apo_charmm_context_get_num_fixed_atoms(
+            ctypes.byref(c_num_fixed_atoms), self.handle
+        )
+
+        return int(c_num_fixed_atoms.value)
+
     def getVolume(self) -> float:
         """
         @brief Returns the orthorhombic box volume.
@@ -1539,5 +1633,31 @@ class CharmmContext(_ApoObject):
         lib().apo_charmm_context_calculate_potential_energy(
             self.handle, c_reset, c_print
         )
+
+        return
+
+    def writeCoordinates(self, path: FilePath) -> None:
+        """
+        @brief Writes the current coordinates as a CHARMM extended coordinate
+        card.
+
+        The file has the layout of CHARMM's `WRITE COOR CARD` in its extended
+        form, with the atom names, residues, and segments of the PSF; every
+        weight is zero. `CharmmCrd` reads it back. An existing file is
+        overwritten.
+
+        @param[in] path `str`, `bytes`, or `os.PathLike` path accepted by
+        `os.fsencode()`. It must encode to a nonempty native path.
+        @throws TypeError If `path` cannot be encoded as a filesystem path.
+        @throws RuntimeError If this context is closed.
+        @throws ApoCharmmError If the path is empty, no PSF or coordinates are
+        set, the file cannot be written, or the device copy fails.
+        """
+        _initialize_prototypes()
+
+        encoded_path: bytes = encode_path(path)
+        c_path: ctypes.c_char_p = ctypes.c_char_p(encoded_path)
+
+        lib().apo_charmm_context_write_coordinates(self.handle, c_path)
 
         return

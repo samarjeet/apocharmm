@@ -28,6 +28,11 @@ add_library(apocharmm_c SHARED
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaLangevinThermostatIntegrator.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaNoseHooverIntegrator.cpp
 
+  # Minimizers
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaMinimizer.cpp
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaABNRMinimizer.cpp
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaSteepestDescentMinimizer.cpp
+
   # Subscribers
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/Subscriber.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/DcdSubscriber.cpp

@@ -9,6 +9,7 @@
 // ENDLICENSE
 
 #include "ApoCharmmError.h"
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmCrd.h"
 #include "CharmmPSF.h"
@@ -364,6 +365,87 @@ TEST_CASE("CudaLangevinThermostatIntegratorShortPropagation") {
   CHECK(((finalCoordinates[0].x != initialCoordinates[0].x) ||
          (finalCoordinates[0].y != initialCoordinates[0].y) ||
          (finalCoordinates[0].z != initialCoordinates[0].z)));
+}
+
+TEST_CASE("CudaLangevinThermostatIntegratorKeepsFixedAtomsInPlace") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+  ctx->setCoordinates(crd);
+  ctx->useHolonomicConstraints(false);
+  ctx->setRandomSeed(RANDOM_SEED);
+  ctx->assignVelocitiesAtTemperature(TEMPERATURE);
+
+  AtomSelection sodium(ctx->getNumAtoms());
+  sodium.set(0);
+
+  auto integrator =
+      std::make_shared<CudaLangevinThermostatIntegrator>(TIME_STEP);
+  ConfigureIntegrator(integrator);
+
+  SECTION("FixedBeforeAttachment") {
+    ctx->setFixedAtoms(sodium);
+    integrator->setCharmmContext(ctx);
+  }
+
+  SECTION("FixedAfterAttachment") {
+    // The integrator applies the change when it next propagates.
+    integrator->setCharmmContext(ctx);
+    ctx->setFixedAtoms(sodium);
+  }
+
+  const std::vector<double4> initialCoordinates =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+
+  integrator->propagate(NUM_STEPS);
+
+  const std::vector<double4> finalCoordinates =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+  const std::vector<double4> velocities =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+
+  CHECK(finalCoordinates[0].x == initialCoordinates[0].x);
+  CHECK(finalCoordinates[0].y == initialCoordinates[0].y);
+  CHECK(finalCoordinates[0].z == initialCoordinates[0].z);
+  CHECK(velocities[0].x == 0.0);
+  CHECK(velocities[0].y == 0.0);
+  CHECK(velocities[0].z == 0.0);
+  CHECK(((finalCoordinates[1].x != initialCoordinates[1].x) ||
+         (finalCoordinates[1].y != initialCoordinates[1].y) ||
+         (finalCoordinates[1].z != initialCoordinates[1].z)));
+}
+
+TEST_CASE("CudaLangevinThermostatIntegratorRejectsPartlyFixedWater") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "waterbox.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "waterbox.crd");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+  ctx->setCoordinates(crd);
+
+  AtomSelection oxygen(ctx->getNumAtoms());
+  oxygen.set(0);
+  ctx->setFixedAtoms(oxygen);
+
+  auto integrator =
+      std::make_shared<CudaLangevinThermostatIntegrator>(TIME_STEP);
+  ConfigureIntegrator(integrator);
+
+  apo_test::CheckApoCharmmError(
+      [&]() { integrator->setCharmmContext(ctx); },
+      ApoCharmmErrorCode::NotImplemented,
+      "SETTLE cannot constrain a partly fixed water; atoms 0, 1, and 2 must "
+      "be all fixed or all free");
 }
 
 TEST_CASE("CudaLangevinThermostatIntegratorDeterministicTrajectory") {

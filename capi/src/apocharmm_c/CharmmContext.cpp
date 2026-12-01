@@ -8,6 +8,7 @@
 // ENDLICENSE
 
 #include "apocharmm_c/CharmmContext.h"
+#include "apocharmm_c/detail/AtomSelectionHandle.h"
 #include "apocharmm_c/detail/CharmmContextHandle.h"
 #include "apocharmm_c/detail/CharmmCrdHandle.h"
 #include "apocharmm_c/detail/CharmmParametersHandle.h"
@@ -17,6 +18,7 @@
 #include "apocharmm_c/detail/ForceManagerHandle.h"
 #include "apocharmm_c/detail/Validation.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -476,6 +478,28 @@ extern "C" apo_status apo_charmm_context_use_holonomic_constraints(
       function_name);
 }
 
+extern "C" apo_status
+apo_charmm_context_set_fixed_atoms(apo_charmm_context *context,
+                                   const apo_atom_selection *selection) {
+  const char *function_name = "apo_charmm_context_set_fixed_atoms";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_charmm_context>(
+                context, function_name, "CharmmContext"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_atom_selection>(
+                selection, function_name, "AtomSelection"));
+
+        context->object->setFixedAtoms(*selection->object);
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
 extern "C" apo_status apo_charmm_context_set_kappa(apo_charmm_context *context,
                                                    const double kappa) {
   const char *function_name = "apo_charmm_context_set_kappa";
@@ -812,6 +836,53 @@ apo_charmm_context_get_random_seed(uint64_t *seed,
 }
 
 extern "C" apo_status
+apo_charmm_context_get_fixed_atoms(apo_atom_selection **out,
+                                   const apo_charmm_context *context) {
+  const char *function_name = "apo_charmm_context_get_fixed_atoms";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::prepare_output_pointer<apo_atom_selection>(
+                out, function_name, "out"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_charmm_context>(
+                context, function_name, "CharmmContext"));
+
+        std::unique_ptr<apo_atom_selection> handle(new apo_atom_selection());
+        handle->object =
+            std::make_shared<AtomSelection>(context->object->getFixedAtoms());
+
+        *out = handle.release();
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status
+apo_charmm_context_get_num_fixed_atoms(int *num_fixed_atoms,
+                                       const apo_charmm_context *context) {
+  const char *function_name = "apo_charmm_context_get_num_fixed_atoms";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_charmm_context>(
+                context, function_name, "CharmmContext"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+            num_fixed_atoms, function_name, "num_fixed_atoms"));
+
+        *num_fixed_atoms = context->object->getNumFixedAtoms();
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status
 apo_charmm_context_get_volume(double *volume,
                               const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_volume";
@@ -1074,6 +1145,27 @@ extern "C" apo_status apo_charmm_context_calculate_potential_energy(
                 context, function_name, "CharmmContext"));
 
         context->object->calculatePotentialEnergy(reset, print);
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status
+apo_charmm_context_write_coordinates(const apo_charmm_context *context,
+                                     const char *path) {
+  const char *function_name = "apo_charmm_context_write_coordinates";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_charmm_context>(
+                context, function_name, "CharmmContext"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_c_string(path, function_name, "path"));
+
+        context->object->writeCoordinates(std::filesystem::path(path));
 
         return APO_STATUS_OK;
       },

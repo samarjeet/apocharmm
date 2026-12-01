@@ -10,6 +10,7 @@
 
 #include "CudaHolonomicConstraint.h"
 
+#include "ApoCharmmError.h"
 #include "CharmmContext.h"
 
 #include <cmath>
@@ -17,12 +18,12 @@
 #include <stdexcept>
 
 CudaHolonomicConstraint::CudaHolonomicConstraint(void)
-    : m_Context(nullptr), m_SettleAtoms(), m_ShakeAtoms(),
-      m_AllConstrainedAtomPairs(), m_ShakeParams(), m_CoordsStored(),
-      m_TimeStep(-9999.9999), m_Stream(nullptr), mO(15.99940), mH(1.00800),
-      mH2O(18.0154), mO_div_mH2O(-9999.9999), mH_div_mH2O(-9999.9999),
-      rOHsq(0.91623184), rHHsq(2.29189321), ra(-9999.9999), ra_inv(-9999.9999),
-      rb(-9999.9999), rc(-9999.9999), rc2(-9999.9999) {
+    : m_Context(nullptr), m_SettleAtoms(), m_ShakeAtoms(), m_ShakeParams(),
+      m_IterationLimitExceeded(1), m_CoordsStored(), m_TimeStep(-9999.9999),
+      m_Stream(nullptr), mO(15.99940), mH(1.00800), mH2O(18.0154),
+      mO_div_mH2O(-9999.9999), mH_div_mH2O(-9999.9999), rOHsq(0.91623184),
+      rHHsq(2.29189321), ra(-9999.9999), ra_inv(-9999.9999), rb(-9999.9999),
+      rc(-9999.9999), rc2(-9999.9999) {
   this->mO_div_mH2O = this->mO / this->mH2O;
   this->mH_div_mH2O = this->mH / this->mH2O;
 
@@ -44,7 +45,8 @@ void CudaHolonomicConstraint::setStream(std::shared_ptr<cudaStream_t> stream) {
   return;
 }
 
-void CudaHolonomicConstraint::setup(const double timeStep) {
+void CudaHolonomicConstraint::setup(const double timeStep,
+                                    const bool massWeighted) {
   if (m_Context == nullptr) {
     throw std::runtime_error("CudaHolonomicConstraint::setup(const double): No "
                              "CharmmContext was set");
@@ -55,39 +57,72 @@ void CudaHolonomicConstraint::setup(const double timeStep) {
   m_TimeStep = timeStep;
   m_CoordsStored.resize(numAtoms);
 
-  m_SettleAtoms = m_Context->getWaterMolecules();
-  m_ShakeAtoms = m_Context->getShakeAtoms();
-  m_ShakeParams = m_Context->getShakeParams();
+  // A fixed atom does not move: a group whose atoms are all fixed is dropped,
+  // and a fixed heavy atom, or a group's hydrogens when all of them are fixed,
+  // get zero inverse mass, as CHARMM gives a fixed atom no share of a
+  // constraint correction. The unweighted kernels take that share from the
+  // fixed-atom flags, so they handle any mix of fixed and free atoms.
+  const std::vector<int> &fixed = m_Context->getFixedAtomFlags().getHostArray();
 
-  std::vector<int2> allConstrainedAtomPairs;
-  for (std::size_t i = 0; i < m_ShakeAtoms.size(); i++) {
-    allConstrainedAtomPairs.push_back(
-        make_int2(m_ShakeAtoms[i].x, m_ShakeAtoms[i].y));
-    if (m_ShakeAtoms[i].z != -1) {
-      allConstrainedAtomPairs.push_back(
-          make_int2(m_ShakeAtoms[i].x, m_ShakeAtoms[i].z));
-      allConstrainedAtomPairs.push_back(
-          make_int2(m_ShakeAtoms[i].y, m_ShakeAtoms[i].z));
-    } else if (m_ShakeAtoms[i].w == -1) {
-      allConstrainedAtomPairs.push_back(
-          make_int2(m_ShakeAtoms[i].x, m_ShakeAtoms[i].w));
-      allConstrainedAtomPairs.push_back(
-          make_int2(m_ShakeAtoms[i].y, m_ShakeAtoms[i].w));
-      allConstrainedAtomPairs.push_back(
-          make_int2(m_ShakeAtoms[i].z, m_ShakeAtoms[i].w));
+  std::vector<int4> settleAtoms;
+  for (const int4 &water : m_Context->getWaterMolecules().getHostArray()) {
+    const int numFixed = fixed[water.x] + fixed[water.y] + fixed[water.z];
+    if (numFixed == 3)
+      continue;
+
+    APOCHARMM_REQUIRE(
+        !massWeighted || numFixed == 0, ApoCharmmErrorCode::NotImplemented,
+        "SETTLE cannot constrain a partly fixed water; atoms " +
+            std::to_string(water.x) + ", " + std::to_string(water.y) +
+            ", and " + std::to_string(water.z) +
+            " must be all fixed or all free");
+
+    settleAtoms.push_back(water);
+  }
+
+  const std::vector<int4> &groups = m_Context->getShakeAtoms().getHostArray();
+  const std::vector<float4> &params =
+      m_Context->getShakeParams().getHostArray();
+
+  std::vector<int4> shakeAtoms;
+  std::vector<float4> shakeParams;
+  for (std::size_t i = 0; i < groups.size(); i++) {
+    const int4 group = groups[i];
+
+    int numHydrogens = 0;
+    int numFixedHydrogens = 0;
+    for (const int hydrogen : {group.y, group.z, group.w}) {
+      if (hydrogen != -1) {
+        numHydrogens++;
+        numFixedHydrogens += fixed[hydrogen];
+      }
     }
+
+    const bool heavyAtomFixed = (fixed[group.x] != 0);
+    const bool hydrogensFixed = (numFixedHydrogens == numHydrogens);
+    if (heavyAtomFixed && hydrogensFixed)
+      continue;
+
+    // The SHAKE kernels give every hydrogen of a group the same mass.
+    APOCHARMM_REQUIRE(!massWeighted || numFixedHydrogens == 0 || hydrogensFixed,
+                      ApoCharmmErrorCode::NotImplemented,
+                      "SHAKE cannot constrain heavy atom " +
+                          std::to_string(group.x) +
+                          " with both fixed and free hydrogens");
+
+    float4 groupParams = params[i];
+    if (heavyAtomFixed)
+      groupParams.x = 0.0f; // Inverse mass of the heavy atom
+    if (hydrogensFixed)
+      groupParams.w = 0.0f; // Inverse mass of the hydrogens
+
+    shakeAtoms.push_back(group);
+    shakeParams.push_back(groupParams);
   }
 
-  for (std::size_t i = 0; i < m_SettleAtoms.size(); i++) {
-    allConstrainedAtomPairs.push_back(
-        make_int2(m_SettleAtoms[i].x, m_SettleAtoms[i].y));
-    allConstrainedAtomPairs.push_back(
-        make_int2(m_SettleAtoms[i].x, m_SettleAtoms[i].z));
-    allConstrainedAtomPairs.push_back(
-        make_int2(m_SettleAtoms[i].y, m_SettleAtoms[i].z));
-  }
-
-  m_AllConstrainedAtomPairs = allConstrainedAtomPairs;
+  m_SettleAtoms = settleAtoms;
+  m_ShakeAtoms = shakeAtoms;
+  m_ShakeParams = shakeParams;
 
   return;
 }
@@ -109,54 +144,322 @@ void CudaHolonomicConstraint::handleHolonomicConstraints(
   return;
 }
 
-__global__ static void RemoveForceAlongHolonomicConstraintsKernel(
-    double *__restrict__ forces, const int forceStride,
-    const int2 *__restrict__ constrainedPairs, const int numConstraints,
-    const double4 *__restrict__ coords) {
-  constexpr int maxIter = 20;
-  const int index = blockDim.x * blockIdx.x + threadIdx.x;
+/**
+ * @brief Loads one constraint group for the minimization kernels.
+ *
+ * Groups below `numSettles` are the waters, whose three constraints have
+ * SETTLE's bond lengths. The others are the SHAKE groups, whose constraints
+ * join the heavy atom to each hydrogen. The constraints of a group are in the
+ * order of its PSF bonds, CHARMM's order.
+ *
+ * @return The number of constraints; `numAtoms` receives the number of atoms.
+ */
+__device__ static int LoadConstraintGroup(
+    int (&atoms)[4], int &numAtoms, int2 (&pairs)[3], double (&lengthsSq)[3],
+    const int group, const int4 *__restrict__ settleAtoms, const int numSettles,
+    const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
+    const double rOHsq, const double rHHsq) {
+  if (group < numSettles) {
+    const int4 water = settleAtoms[group];
+    atoms[0] = water.x;
+    atoms[1] = water.y;
+    atoms[2] = water.z;
+    numAtoms = 3;
+
+    pairs[0] = make_int2(0, 1);
+    pairs[1] = make_int2(0, 2);
+    pairs[2] = make_int2(1, 2);
+    lengthsSq[0] = rOHsq;
+    lengthsSq[1] = rOHsq;
+    lengthsSq[2] = rHHsq;
+
+    return 3;
+  }
+
+  const int4 shake = shakeAtoms[group - numSettles];
+  const double lengthSq =
+      static_cast<double>(shakeParams[group - numSettles].z);
+  const int hydrogens[3] = {shake.y, shake.z, shake.w};
+
+  atoms[0] = shake.x;
+  numAtoms = 1;
+  for (int k = 0; k < 3; k++) {
+    if (hydrogens[k] != -1) {
+      atoms[numAtoms] = hydrogens[k];
+      pairs[numAtoms - 1] = make_int2(0, numAtoms);
+      lengthsSq[numAtoms - 1] = lengthSq;
+      numAtoms++;
+    }
+  }
+
+  return numAtoms - 1;
+}
+
+//
+// CHARMM's SHAKEA2 without mass weighting (source/manip/shake.F90). A water or
+// a SHAKE group shares no atom with another group, so each thread sweeps the
+// constraints of one group until a sweep moves none of its atoms, which is
+// where CHARMM's sweeps over all constraints leave that group.
+//
+__global__ static void UnweightedShakeKernel(
+    int *__restrict__ iterationLimitExceeded, double4 *__restrict__ coords,
+    const double4 *__restrict__ coordsRef,
+    const int *__restrict__ fixedAtomFlags,
+    const int4 *__restrict__ settleAtoms, const int numSettles,
+    const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
+    const int numShakes, const double rOHsq, const double rHHsq) {
+  // CHARMM's default SHKTOL and MXITER (source/ltm/shake_ltm.F90). CHARMM's
+  // literals are single precision, so are these.
+  constexpr double tol2 = 2.0 * static_cast<double>(1.0e-10f);
+  constexpr int maxIterations = 500;
+
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
   const int stride = gridDim.x * blockDim.x;
 
-  for (int iter = 0; iter < maxIter; iter++) {
-    for (int i = index; i < numConstraints; i += stride) {
-      const int2 pair = constrainedPairs[i];
-      const double xpij =
-          forces[0 * forceStride + pair.x] - forces[0 * forceStride + pair.y];
-      const double ypij =
-          forces[1 * forceStride + pair.x] - forces[1 * forceStride + pair.y];
-      const double zpij =
-          forces[2 * forceStride + pair.x] - forces[2 * forceStride + pair.y];
+  for (int group = index; group < numSettles + numShakes; group += stride) {
+    int atoms[4];
+    int2 pairs[3];
+    double lengthsSq[3];
+    int numAtoms = 0;
+    const int numConstraints = LoadConstraintGroup(
+        atoms, numAtoms, pairs, lengthsSq, group, settleAtoms, numSettles,
+        shakeAtoms, shakeParams, rOHsq, rHHsq);
 
-      const double xrij = coords[pair.x].x - coords[pair.y].x;
-      const double yrij = coords[pair.x].y - coords[pair.y].y;
-      const double zrij = coords[pair.x].z - coords[pair.y].z;
+    // Without mass weighting, a free atom has weight one and a fixed atom zero.
+    double weights[4];
+    int skip[4];
+    for (int k = 0; k < numAtoms; k++) {
+      weights[k] = (fixedAtomFlags[atoms[k]] != 0) ? 0.0 : 1.0;
+      skip[k] = 0;
+    }
 
-      const double rrijsq = xrij * xrij + yrij * yrij + zrij * zrij;
-      const double rijrijp = xrij * xpij + yrij * ypij + zrij * zpij;
+    // CHARMM's ISKP: 1 for an atom moved in this sweep, 0 for one moved in the
+    // previous sweep, and -1 otherwise. A constraint between two atoms at -1 is
+    // skipped, and the iteration ends after a sweep that moves no atom.
+    bool ready = false;
+    for (int iteration = 0; !ready; iteration++) {
+      if (iteration > maxIterations) {
+        *iterationLimitExceeded = 1;
+        break;
+      }
 
-      const double acor = -0.5 * rijrijp / rrijsq; // 0.5 as per CHARMM
+      for (int c = 0; c < numConstraints; c++) {
+        const int a = pairs[c].x;
+        const int b = pairs[c].y;
+        if (skip[a] + skip[b] == -2 || (weights[a] == 0.0 && weights[b] == 0.0))
+          continue;
 
-      atomicAdd(forces + 0 * forceStride + pair.x, acor * xrij);
-      atomicAdd(forces + 1 * forceStride + pair.x, acor * yrij);
-      atomicAdd(forces + 2 * forceStride + pair.x, acor * zrij);
-      atomicAdd(forces + 0 * forceStride + pair.y, -acor * xrij);
-      atomicAdd(forces + 1 * forceStride + pair.y, -acor * yrij);
-      atomicAdd(forces + 2 * forceStride + pair.y, -acor * zrij);
+        const int i = atoms[a];
+        const int j = atoms[b];
+        const double toler = lengthsSq[c];
+
+        const double xpij = coords[i].x - coords[j].x;
+        const double ypij = coords[i].y - coords[j].y;
+        const double zpij = coords[i].z - coords[j].z;
+        const double diff = toler - xpij * xpij - ypij * ypij - zpij * zpij;
+        if (fabs(diff) < toler * tol2)
+          continue;
+
+        double xij = coordsRef[i].x - coordsRef[j].x;
+        double yij = coordsRef[i].y - coordsRef[j].y;
+        double zij = coordsRef[i].z - coordsRef[j].z;
+        double rrpr = xij * xpij + yij * ypij + zij * zpij;
+
+        // A reference direction too far from the bond is replaced by the bond
+        // itself, scaled to the constraint length. CHARMM also prints a warning
+        // here.
+        if (rrpr < toler * static_cast<double>(1.0e-6f)) {
+          const double scale = sqrt(toler / (toler - diff));
+          xij = xpij * scale;
+          yij = ypij * scale;
+          zij = zpij * scale;
+          rrpr = xij * xpij + yij * ypij + zij * zpij;
+        }
+
+        const double acor = diff / (rrpr * (weights[a] + weights[b]) * 2.0);
+        xij *= acor;
+        yij *= acor;
+        zij *= acor;
+
+        coords[i].x += xij * weights[a];
+        coords[i].y += yij * weights[a];
+        coords[i].z += zij * weights[a];
+        coords[j].x -= xij * weights[b];
+        coords[j].y -= yij * weights[b];
+        coords[j].z -= zij * weights[b];
+
+        skip[a] = 1;
+        skip[b] = 1;
+      }
+
+      ready = true;
+      for (int k = 0; k < numAtoms; k++) {
+        if (skip[k] >= 0)
+          skip[k]--;
+        ready = ready && skip[k] == -1;
+      }
     }
   }
 
   return;
 }
 
-void CudaHolonomicConstraint::removeForceAlongHolonomicConstraints(void) {
-  if (m_AllConstrainedAtomPairs.size() > 0) {
-    RemoveForceAlongHolonomicConstraintsKernel<<<64, 1024, 0, *m_Stream>>>(
-        m_Context->getForces()->xyz(), m_Context->getForceStride(),
-        m_AllConstrainedAtomPairs.getDeviceArray().data(),
-        m_AllConstrainedAtomPairs.size(),
-        m_Context->getCoordinatesChargesDP().getDeviceArray().data());
-    cudaStreamSynchronize(*m_Stream);
+//
+// CHARMM's SHAKEF without mass weighting (source/manip/shake.F90), one group
+// per thread like UnweightedShakeKernel.
+//
+__global__ static void RemoveForceAlongConstraintsKernel(
+    int *__restrict__ iterationLimitExceeded, double *__restrict__ forces,
+    const int forceStride, const double4 *__restrict__ coords,
+    const int *__restrict__ fixedAtomFlags,
+    const int4 *__restrict__ settleAtoms, const int numSettles,
+    const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
+    const int numShakes, const double rOHsq, const double rHHsq) {
+  // SHAKEF raises CHARMM's default SHKTOL, 1e-10, to its floor of 1e-5, a
+  // single-precision literal in CHARMM.
+  constexpr double tolerance = static_cast<double>(1.0e-5f);
+  constexpr int maxIterations = 500;
+
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  for (int group = index; group < numSettles + numShakes; group += stride) {
+    int atoms[4];
+    int2 pairs[3];
+    double lengthsSq[3];
+    int numAtoms = 0;
+    const int numConstraints = LoadConstraintGroup(
+        atoms, numAtoms, pairs, lengthsSq, group, settleAtoms, numSettles,
+        shakeAtoms, shakeParams, rOHsq, rHHsq);
+
+    double weights[4];
+    int skip[4];
+    for (int k = 0; k < numAtoms; k++) {
+      weights[k] = (fixedAtomFlags[atoms[k]] != 0) ? 0.0 : 1.0;
+      skip[k] = 0;
+    }
+
+    bool ready = false;
+    for (int iteration = 0; !ready; iteration++) {
+      if (iteration > maxIterations) {
+        *iterationLimitExceeded = 1;
+        break;
+      }
+
+      for (int c = 0; c < numConstraints; c++) {
+        const int a = pairs[c].x;
+        const int b = pairs[c].y;
+        if (skip[a] + skip[b] == -2)
+          continue;
+
+        const int i = atoms[a];
+        const int j = atoms[b];
+
+        const double xpij = forces[0 * forceStride + i] * weights[a] -
+                            forces[0 * forceStride + j] * weights[b];
+        const double ypij = forces[1 * forceStride + i] * weights[a] -
+                            forces[1 * forceStride + j] * weights[b];
+        const double zpij = forces[2 * forceStride + i] * weights[a] -
+                            forces[2 * forceStride + j] * weights[b];
+
+        double acor = xpij * xpij + ypij * ypij + zpij * zpij;
+        if (acor < 1.0)
+          acor = 1.0;
+
+        const double xij = coords[i].x - coords[j].x;
+        const double yij = coords[i].y - coords[j].y;
+        const double zij = coords[i].z - coords[j].z;
+        const double diff = xij * xij + yij * yij + zij * zij;
+        const double rrpr = xij * xpij + yij * ypij + zij * zpij;
+        if (fabs(rrpr) < sqrt(diff * acor) * tolerance)
+          continue;
+
+        acor = -rrpr / (diff * (weights[a] + weights[b]));
+
+        // CHARMM also shifts the force on a fixed atom, which nothing reads
+        // afterward. Here it stays zero.
+        forces[0 * forceStride + i] += weights[a] * (xij * acor);
+        forces[1 * forceStride + i] += weights[a] * (yij * acor);
+        forces[2 * forceStride + i] += weights[a] * (zij * acor);
+        forces[0 * forceStride + j] -= weights[b] * (xij * acor);
+        forces[1 * forceStride + j] -= weights[b] * (yij * acor);
+        forces[2 * forceStride + j] -= weights[b] * (zij * acor);
+
+        skip[a] = 1;
+        skip[b] = 1;
+      }
+
+      ready = true;
+      for (int k = 0; k < numAtoms; k++) {
+        if (skip[k] >= 0)
+          skip[k]--;
+        ready = ready && skip[k] == -1;
+      }
+    }
   }
+
+  return;
+}
+
+void CudaHolonomicConstraint::handleUnweightedHolonomicConstraints(
+    const double4 *coordsRef) {
+  const int numSettles = static_cast<int>(m_SettleAtoms.size());
+  const int numShakes = static_cast<int>(m_ShakeAtoms.size());
+  if (numSettles + numShakes == 0)
+    return;
+
+  m_IterationLimitExceeded.set(0);
+
+  constexpr int numThreads = 128;
+  const int numBlocks = (numSettles + numShakes + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(
+      UnweightedShakeKernel<<<numBlocks, numThreads, 0, *m_Stream>>>(
+          m_IterationLimitExceeded.getDeviceArray().data(),
+          m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
+          coordsRef, m_Context->getFixedAtomFlags().getDeviceArray().data(),
+          m_SettleAtoms.getDeviceArray().data(), numSettles,
+          m_ShakeAtoms.getDeviceArray().data(),
+          m_ShakeParams.getDeviceArray().data(), numShakes, this->rOHsq,
+          this->rHHsq));
+
+  m_IterationLimitExceeded.transferToHost(*m_Stream);
+
+  APOCHARMM_REQUIRE(
+      m_IterationLimitExceeded[0] == 0, ApoCharmmErrorCode::Runtime,
+      "Coordinate resetting was not accomplished in 500 SHAKE iterations");
+
+  return;
+}
+
+void CudaHolonomicConstraint::removeForceAlongHolonomicConstraints(void) {
+  const int numSettles = static_cast<int>(m_SettleAtoms.size());
+  const int numShakes = static_cast<int>(m_ShakeAtoms.size());
+  if (numSettles + numShakes == 0)
+    return;
+
+  m_IterationLimitExceeded.set(0);
+
+  constexpr int numThreads = 128;
+  const int numBlocks = (numSettles + numShakes + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(RemoveForceAlongConstraintsKernel<<<numBlocks, numThreads, 0,
+                                                      *m_Stream>>>(
+      m_IterationLimitExceeded.getDeviceArray().data(),
+      m_Context->getForces()->xyz(), m_Context->getForceStride(),
+      m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
+      m_Context->getFixedAtomFlags().getDeviceArray().data(),
+      m_SettleAtoms.getDeviceArray().data(), numSettles,
+      m_ShakeAtoms.getDeviceArray().data(),
+      m_ShakeParams.getDeviceArray().data(), numShakes, this->rOHsq,
+      this->rHHsq));
+
+  m_IterationLimitExceeded.transferToHost(*m_Stream);
+
+  APOCHARMM_REQUIRE(
+      m_IterationLimitExceeded[0] == 0, ApoCharmmErrorCode::Runtime,
+      "Force resetting was not accomplished in 500 SHAKE iterations");
+
   return;
 }
 

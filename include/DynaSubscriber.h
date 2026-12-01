@@ -49,10 +49,32 @@
  * pressure, so only it fills `PRESSI` and the surface tension, and with it the
  * subscriber also writes CHARMM's crystal-parameter lines.
  *
+ * A subscriber constructed without a path writes its blocks to `std::cout`,
+ * as CHARMM prints them to its output unit.
+ *
  * @see subscriber
  */
 class DynaSubscriber : public Subscriber {
 public:
+  /**
+   * @brief Constructs a subscriber that writes a block every 10 steps to
+   * `std::cout`.
+   *
+   * Ten steps is CHARMM's default `NPRINT`.
+   */
+  DynaSubscriber(void);
+
+  /**
+   * @brief Constructs a subscriber that writes to `std::cout` with an explicit
+   * reporting interval.
+   *
+   * @param[in] reportFrequency Positive number of steps between blocks.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `reportFrequency` is not positive.
+   */
+  explicit DynaSubscriber(const int reportFrequency);
+
   /**
    * @brief Constructs a subscriber that writes a block every 10 steps.
    *
@@ -97,8 +119,8 @@ public:
    * the current coordinates.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * the output file, context, integrator, or initialized force manager is
-   * missing, or the stream is closed.
+   * the context, integrator, or initialized force manager is missing, or a file
+   * path is set but its stream is closed.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotImplemented` if
    * the integrator is not a supported dynamics integrator, or the force manager
    * is composite.

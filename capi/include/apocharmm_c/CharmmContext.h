@@ -15,6 +15,7 @@
 #ifndef __APOCHARMM_C_CHARMM_CONTEXT_H__
 #define __APOCHARMM_C_CHARMM_CONTEXT_H__
 
+#include "apocharmm_c/AtomSelection.h"
 #include "apocharmm_c/CharmmCrd.h"
 #include "apocharmm_c/CharmmParameters.h"
 #include "apocharmm_c/CharmmPsf.h"
@@ -476,6 +477,26 @@ apo_status apo_charmm_context_use_holonomic_constraints(
     apo_charmm_context *context, const bool useHolonomicConstraints);
 
 /**
+ * @brief Fixes the selected atoms and frees all others, like CHARMM's
+ * `CONS FIX`.
+ *
+ * Each call replaces the previous set; an empty selection frees every atom.
+ * See `CharmmContext::setFixedAtoms` for how fixed atoms behave.
+ *
+ * @param[in,out] context Borrowed non-NULL context handle.
+ * @param[in] selection Borrowed non-NULL selection handle over the context's
+ * atoms. The selection is copied and not retained.
+ *
+ * @retval APO_STATUS_OK The fixed atoms were replaced.
+ * @retval APO_STATUS_INVALID_ARGUMENT A handle or native object is NULL, or the
+ * selection covers a different number of atoms than the context.
+ * @retval APO_STATUS_NOT_INITIALIZED The context atom count is not positive.
+ * @retval APO_STATUS_CUDA_ERROR The host-to-device transfer failed.
+ */
+APOCHARMM_C_API apo_status apo_charmm_context_set_fixed_atoms(
+    apo_charmm_context *context, const apo_atom_selection *selection);
+
+/**
  * @brief Sets the Ewald splitting parameter.
  *
  * @param[in,out] context Borrowed non-NULL context handle.
@@ -748,6 +769,41 @@ APOCHARMM_C_API apo_status apo_charmm_context_get_random_seed(
     uint64_t *seed, const apo_charmm_context *context);
 
 /**
+ * @brief Returns the fixed atoms as a new selection.
+ *
+ * @param[out] out Non-NULL output pointer. The function stores NULL before
+ * validating `context`, then stores a newly owned selection handle on success.
+ * Release it with @ref apo_atom_selection_destroy.
+ * @param[in] context Borrowed non-NULL context handle.
+ *
+ * @retval APO_STATUS_OK A newly owned selection was written to `*out`.
+ * @retval APO_STATUS_INVALID_ARGUMENT `out`, the handle, or the native object
+ * is NULL.
+ * @retval APO_STATUS_NOT_INITIALIZED The context atom count is not positive.
+ * @retval APO_STATUS_RUNTIME_ERROR Allocation failed.
+ *
+ * @post On failure after a valid `out` pointer is accepted, `*out == NULL`.
+ */
+APOCHARMM_C_API apo_status apo_charmm_context_get_fixed_atoms(
+    apo_atom_selection **out, const apo_charmm_context *context);
+
+/**
+ * @brief Returns the number of fixed atoms.
+ *
+ * @param[out] num_fixed_atoms Non-NULL output pointer. On success it receives
+ * the count; zero means every atom is free.
+ * @param[in] context Borrowed non-NULL context handle.
+ *
+ * @retval APO_STATUS_OK `*num_fixed_atoms` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT An output pointer, handle, or native
+ * object is NULL.
+ *
+ * @post On failure, `*num_fixed_atoms` is unchanged.
+ */
+APOCHARMM_C_API apo_status apo_charmm_context_get_num_fixed_atoms(
+    int *num_fixed_atoms, const apo_charmm_context *context);
+
+/**
  * @brief Returns the orthorhombic box volume.
  *
  * @param[out] volume Non-NULL output pointer receiving cubic angstroms.
@@ -950,6 +1006,26 @@ APOCHARMM_C_API apo_status apo_charmm_context_compute_temperature(
  */
 APOCHARMM_C_API apo_status apo_charmm_context_calculate_potential_energy(
     apo_charmm_context *context, const bool reset, const bool print);
+
+/**
+ * @brief Writes the current coordinates as a CHARMM extended coordinate card.
+ *
+ * See `CharmmContext::writeCoordinates` for the file layout.
+ *
+ * @param[in] context Borrowed non-NULL context handle.
+ * @param[in] path Borrowed non-NULL, nonempty, null-terminated output path. An
+ * existing file is overwritten.
+ *
+ * @retval APO_STATUS_OK The file was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is NULL, or
+ * `path` is NULL or empty.
+ * @retval APO_STATUS_NOT_INITIALIZED No PSF is attached or coordinates have
+ * not been set.
+ * @retval APO_STATUS_RUNTIME_ERROR The file could not be opened or written.
+ * @retval APO_STATUS_CUDA_ERROR The device-to-host copy failed.
+ */
+APOCHARMM_C_API apo_status apo_charmm_context_write_coordinates(
+    const apo_charmm_context *context, const char *path);
 
 #ifdef __cplusplus
 }

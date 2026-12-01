@@ -22,6 +22,7 @@ from .enums import (
     DistanceRestraintCondition,
     GeometricRestraintActivation,
     GeometricRestraintSelectionMode,
+    MinimizationExitReason,
     PeriodicBoundaryCondition,
     VdwType,
 )
@@ -47,6 +48,10 @@ from .cuda_langevin_piston_integrator import CudaLangevinPistonIntegrator
 from .cuda_langevin_thermostat_integrator import CudaLangevinThermostatIntegrator
 from .cuda_nose_hoover_integrator import CudaNoseHooverIntegrator
 
+from .cuda_minimizer import CudaMinimizer
+from .cuda_steepest_descent_minimizer import CudaSteepestDescentMinimizer
+from .cuda_abnr_minimizer import CudaABNRMinimizer
+
 from .subscriber import Subscriber
 from .dcd_subscriber import DcdSubscriber
 from .restart_subscriber import RestartSubscriber
@@ -66,6 +71,7 @@ __all__: list[str] = [
     "DistanceRestraintCondition",
     "GeometricRestraintActivation",
     "GeometricRestraintSelectionMode",
+    "MinimizationExitReason",
     "PeriodicBoundaryCondition",
     "VdwType",
     # Atom selection
@@ -89,6 +95,10 @@ __all__: list[str] = [
     "CudaLangevinPistonIntegrator",
     "CudaLangevinThermostatIntegrator",
     "CudaNoseHooverIntegrator",
+    # Minimizers
+    "CudaMinimizer",
+    "CudaSteepestDescentMinimizer",
+    "CudaABNRMinimizer",
     # Subscribers
     "Subscriber",
     "DcdSubscriber",

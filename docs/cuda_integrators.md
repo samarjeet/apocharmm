@@ -392,6 +392,15 @@ issued asynchronously on that stream. Context force calculations and explicit
 or device-wide synchronization. The separately allocated integrator memcpy
 stream is not used by the three inspected concrete implementations.
 
+Fixed atoms (see [CharmmContext](@ref charmm_context)) keep their positions.
+Before every propagation, an integrator zeroes their velocities and
+displacements and, when the context's fixed atoms changed since it last saw
+them, rebuilds its holonomic-constraint lists. With zero force and velocity the
+velocity Verlet, leapfrog, and Nose-Hoover updates leave them in place; the
+Langevin thermostat still draws their random numbers but does not move them.
+As in CHARMM, center-of-mass motion is never removed while any atom is fixed.
+The Langevin piston rejects fixed atoms.
+
 The Langevin thermostat advances its recorded RNG sequence position by four per
 propagated step because each per-atom Philox call consumes a `curand_normal4`
 group. The Langevin piston advances its position once per predictor-corrector

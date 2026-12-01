@@ -8,6 +8,7 @@
 //
 // ENDLICENSE
 
+#include "AtomSelection.h"
 #include "CharmmContext.h"
 #include "CharmmCrd.h"
 #include "CharmmPSF.h"
@@ -819,4 +820,147 @@ TEST_CASE("CharmmContextParameterReplacementRebuildsAffectedForceBackends") {
   CHECK(forceManager->getBondedForcevalues() == bondedForceValues);
   CHECK(forceManager->getReciprocalForcevalues() == reciprocalForceValues);
   CHECK(forceManager->getDirectForcevalues() == directForceValues);
+}
+
+TEST_CASE("CharmmContextFixesAtoms") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "waterbox.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "waterbox.crd");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions({50.0, 50.0, 50.0});
+  ctx->setCoordinates(crd);
+
+  const int numAtoms = ctx->getNumAtoms();
+  const int numWaters = static_cast<int>(psf->getWaterMolecules().size());
+
+  CHECK(ctx->getNumFixedAtoms() == 0);
+  CHECK(ctx->getFixedAtoms().getNumSelected() == 0);
+  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 - 3 * numWaters);
+
+  AtomSelection firstWater(numAtoms);
+  for (int i = 0; i < 3; i++)
+    firstWater.set(i);
+
+  const std::uint64_t revision = ctx->getFixedAtomsRevision();
+  ctx->setFixedAtoms(firstWater);
+
+  const std::vector<int> expectedFixedAtoms = {0, 1, 2};
+  CHECK(ctx->getNumFixedAtoms() == 3);
+  CHECK(ctx->getFixedAtoms().getAtomIndices() == expectedFixedAtoms);
+  CHECK(ctx->getFixedAtomsRevision() > revision);
+
+  // Fixed atoms anchor the system, and the fixed water's constraints no longer
+  // count.
+  CHECK(ctx->getNumDegreesOfFreedom() ==
+        3 * (numAtoms - 3) - 3 * (numWaters - 1));
+
+  ctx->calculateForces(false, true, false);
+  std::vector<double> forceX(static_cast<std::size_t>(numAtoms));
+  std::vector<double> forceY(static_cast<std::size_t>(numAtoms));
+  std::vector<double> forceZ(static_cast<std::size_t>(numAtoms));
+  ctx->getForces()->getXYZ(forceX.data(), forceY.data(), forceZ.data());
+  for (std::size_t i = 0; i < 3; i++) {
+    CHECK(forceX[i] == 0.0);
+    CHECK(forceY[i] == 0.0);
+    CHECK(forceZ[i] == 0.0);
+  }
+  CHECK((forceX[3] != 0.0 || forceY[3] != 0.0 || forceZ[3] != 0.0));
+
+  ctx->setRandomSeed(314159);
+  ctx->assignVelocitiesAtTemperature(300.0);
+  const std::vector<double4> velocities =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+  for (std::size_t i = 0; i < 3; i++) {
+    CHECK(velocities[i].x == 0.0);
+    CHECK(velocities[i].y == 0.0);
+    CHECK(velocities[i].z == 0.0);
+  }
+  CHECK((velocities[3].x != 0.0 || velocities[3].y != 0.0 ||
+         velocities[3].z != 0.0));
+
+  apo_test::CheckApoCharmmError(
+      [&]() { ctx->setFixedAtoms(AtomSelection(numAtoms + 1)); },
+      ApoCharmmErrorCode::InvalidArgument,
+      "Fixed-atom selection size mismatch; expected " +
+          std::to_string(numAtoms) + " atoms, observed " +
+          std::to_string(numAtoms + 1));
+
+  // An empty selection frees every atom.
+  ctx->setFixedAtoms(AtomSelection(numAtoms));
+  CHECK(ctx->getNumFixedAtoms() == 0);
+  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 - 3 * numWaters);
+}
+
+TEST_CASE("CharmmContextStartsFromThePsfFixedAtoms") {
+  const std::filesystem::path psfPath = "tmp_charmm_context_fixed_atoms.psf";
+
+  // Give the sodium the IMOVE value of a fixed atom.
+  std::string psfText =
+      apo_test::ReadTextFile(apo_test::GetDataDir() / "nacl_pair.psf");
+  const std::string freeSodium = "22.9898           0";
+  const std::size_t position = psfText.find(freeSodium);
+  REQUIRE(position != std::string::npos);
+  psfText.replace(position, freeSodium.size(), "22.9898           1");
+  apo_test::WriteTextFile(psfPath, psfText);
+
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf = std::make_shared<CharmmPSF>(psfPath);
+  apo_test::RemoveIfExists(psfPath);
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+
+  CHECK(ctx->getNumFixedAtoms() == 1);
+  CHECK(ctx->getFixedAtoms().contains(0) == true);
+  CHECK(ctx->getFixedAtoms().contains(1) == false);
+}
+
+TEST_CASE("CharmmContextWritesExtendedCoordinateCards") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+
+  const std::filesystem::path path = "tmp_charmm_context_coordinates.crd";
+  apo_test::RemoveIfExists(path);
+
+  apo_test::CheckApoCharmmError(
+      [&]() { ctx->writeCoordinates(path); },
+      ApoCharmmErrorCode::NotInitialized,
+      "Coordinates must be set before they are written");
+  apo_test::CheckApoCharmmError([&]() { ctx->writeCoordinates(""); },
+                                ApoCharmmErrorCode::InvalidArgument,
+                                "Coordinate file path must not be empty");
+
+  ctx->setCoordinates(crd);
+  ctx->writeCoordinates(path);
+
+  CHECK(apo_test::ReadTextFile(path) ==
+        "* GENERATED BY APOCHARMM\n"
+        "*\n"
+        "         2  EXT\n"
+        "         1         1  SOD       SOD             0.0000000000"
+        "        0.0000000000        0.0000000000  NACL      1       "
+        "        0.0000000000\n"
+        "         2         2  CLA       CLA             2.8200000000"
+        "        2.8200000000        2.8200000000  NACL      2       "
+        "        0.0000000000\n");
+
+  // CharmmCrd reads the file back.
+  CharmmCrd written(path);
+  REQUIRE(written.getNumAtoms() == 2);
+  CHECK(written.getCoordinatesDP()[1].x == 2.82);
+  CHECK(written.getCoordinatesDP()[1].y == 2.82);
+  CHECK(written.getCoordinatesDP()[1].z == 2.82);
+
+  apo_test::RemoveIfExists(path);
 }
