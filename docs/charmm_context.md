@@ -78,14 +78,21 @@ the force manager's weak backlink.
 The two principal construction paths are:
 
 1. A PSF and parameter set. The context creates its own `ForceManager`, imports
-   PSF charges and masses, and waits for valid box dimensions before
-   force-manager initialization.
-2. An existing `ForceManager`. The context imports any PSF, parameters, box,
-   and periodic-boundary state already present. A complete uninitialized
-   manager is initialized during construction.
+   PSF charges, masses, and fixed atoms, and waits for valid box dimensions
+   before force-manager initialization.
+2. An existing `ForceManager`. The context imports any PSF already present,
+   with its charges, masses, and fixed atoms, as well as the parameters, box,
+   and periodic-boundary state. A complete uninitialized manager is
+   initialized during construction.
 
 Native C++ also exposes a default constructor for incremental setup. The C ABI
 and Python wrapper do not expose that path.
+
+Holonomic constraints are on by default: all three constructors enable them,
+and the copy constructor keeps the source's setting. To run without them, call
+`useHolonomicConstraints(false)` once the context has a PSF and a force
+manager, and before attaching an integrator, which reads the setting when it
+is attached.
 
 The force manager is considered complete when all of the following are present:
 

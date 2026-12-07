@@ -75,6 +75,13 @@ public:
    * Scalar energy and tensor bookkeeping containers are allocated with their
    * implementation-defined initial sizes.
    *
+   * Holonomic constraints are enabled, as in the PSF/parameter and
+   * ForceManager constructors. Once the force manager is initialized, the
+   * degree-of-freedom count subtracts them, and integrators and minimizers
+   * apply them. To run without them, call `useHolonomicConstraints(false)`
+   * after a PSF and a force manager are attached and before an integrator is
+   * attached.
+   *
    * @post The context cannot perform force calculations until a PSF,
    * parameters, force manager, valid box, and coordinates have been supplied.
    *
@@ -111,11 +118,13 @@ public:
   /**
    * @brief Constructs a context from an existing ForceManager.
    *
-   * The context retains shared ownership of `fm` and imports any PSF,
-   * parameters, periodic-boundary condition, and box already stored by the
-   * manager. When the imported state is complete and the manager is not already
-   * initialized, construction initializes the manager and computes the
-   * constrained degree-of-freedom count.
+   * The context retains shared ownership of `fm` and imports any PSF, with its
+   * charges, masses, and fixed atoms, as well as the parameters,
+   * periodic-boundary condition, and box already stored by the manager.
+   * Holonomic constraints are enabled, as in the default and PSF/parameter
+   * constructors. When the imported state is complete, construction
+   * initializes the manager if needed and computes the constrained
+   * degree-of-freedom count.
    *
    * An incomplete force manager is accepted. Operations requiring initialized
    * force storage continue to report a not-initialized error until the missing
