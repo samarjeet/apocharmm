@@ -458,6 +458,41 @@ TEST_CASE("CharmmContextConstructsFromPsfAndParameters") {
         static_cast<std::size_t>(psf->getNumAtoms()));
 }
 
+TEST_CASE("CharmmContextConstructorsEnableHolonomicConstraints") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "waterbox.psf");
+  const std::vector<double> boxDimensions = {50.0, 50.0, 50.0};
+
+  const int numAtoms = psf->getNumAtoms();
+  const int numWaters = static_cast<int>(psf->getWaterMolecules().size());
+  const int numDegreesOfFreedom = 3 * numAtoms - 3 * numWaters;
+
+  auto psfContext = std::make_shared<CharmmContext>(psf, prm);
+  psfContext->setBoxDimensions(boxDimensions);
+
+  auto fm = std::make_shared<ForceManager>(psf, prm);
+  fm->setBoxDimensions(boxDimensions);
+  auto fmContext = std::make_shared<CharmmContext>(fm);
+
+  auto stagedContext = std::make_shared<CharmmContext>();
+  stagedContext->setPsf(psf);
+  stagedContext->setPrm(prm);
+  stagedContext->setBoxDimensions(boxDimensions);
+  stagedContext->setForceManager(std::make_shared<ForceManager>());
+
+  // Every constructor enables the constraints, so each context subtracts the
+  // three constraints of every water.
+  CHECK(psfContext->usingHolonomicConstraints() == true);
+  CHECK(fmContext->usingHolonomicConstraints() == true);
+  CHECK(stagedContext->usingHolonomicConstraints() == true);
+
+  CHECK(psfContext->getNumDegreesOfFreedom() == numDegreesOfFreedom);
+  CHECK(fmContext->getNumDegreesOfFreedom() == numDegreesOfFreedom);
+  CHECK(stagedContext->getNumDegreesOfFreedom() == numDegreesOfFreedom);
+}
+
 TEST_CASE("CharmmContextForwardsForceManagerConfiguration") {
   auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
                                                 "toppar_water_ions.str");
@@ -898,6 +933,18 @@ TEST_CASE("CharmmContextStartsFromThePsfFixedAtoms") {
   CHECK(ctx->getNumFixedAtoms() == 1);
   CHECK(ctx->getFixedAtoms().contains(0) == true);
   CHECK(ctx->getFixedAtoms().contains(1) == false);
+  CHECK(ctx->getNumDegreesOfFreedom() == 3);
+
+  // A context built from a ForceManager starts from the same fixed atoms and
+  // degree-of-freedom count.
+  auto fm = std::make_shared<ForceManager>(psf, prm);
+  fm->setBoxDimensions(BOX_DIMENSIONS);
+  auto fmContext = std::make_shared<CharmmContext>(fm);
+
+  CHECK(fmContext->getNumFixedAtoms() == 1);
+  CHECK(fmContext->getFixedAtoms().contains(0) == true);
+  CHECK(fmContext->getFixedAtoms().contains(1) == false);
+  CHECK(fmContext->getNumDegreesOfFreedom() == 3);
 }
 
 TEST_CASE("CharmmContextWritesExtendedCoordinateCards") {

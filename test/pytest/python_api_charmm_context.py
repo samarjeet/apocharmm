@@ -725,6 +725,8 @@ def check_holonomic_constraints(
 
     water_psf = apo.CharmmPsf(water_psf_path)
     context = apo.CharmmContext(water_psf, parameters)
+    force_manager: apo.ForceManager | None = None
+    force_manager_context: apo.CharmmContext | None = None
 
     try:
         apo_test.assert_equal(
@@ -758,7 +760,21 @@ def check_holonomic_constraints(
             context.getNumDegreesOfFreedom(),
             6,
         )
+
+        # A context built from a ForceManager enables the constraints too.
+        force_manager = apo.ForceManager(water_psf, parameters)
+        force_manager.setBoxDimensions(BOX_DIMENSIONS)
+        force_manager_context = apo.CharmmContext(force_manager)
+        apo_test.assert_equal(
+            "water CharmmContext(force_manager) constrained degrees of freedom",
+            force_manager_context.getNumDegreesOfFreedom(),
+            6,
+        )
     finally:
+        if force_manager_context is not None:
+            force_manager_context.close()
+        if force_manager is not None:
+            force_manager.close()
         context.close()
         water_psf.close()
 

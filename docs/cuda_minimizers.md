@@ -257,10 +257,9 @@ list once, and rebuilds the list for the final coordinates at the end. Because
 the list is rebuilt before every evaluation, every evaluation uses a current
 list.
 
-A context that initializes its own force manager, as `CharmmContext(psf,
-parameters)` does, turns holonomic constraints on, so minimized water stays
-rigid. Call `useHolonomicConstraints(false)` on the context before minimizing
-to minimize without constraints.
+Holonomic constraints are on by default in every `CharmmContext`, so minimized
+water stays rigid. Call `useHolonomicConstraints(false)` on the context before
+minimizing to minimize without constraints.
 
 Steepest descent leaves the context at the lowest energy it evaluated, while
 its final table shows the last evaluation.

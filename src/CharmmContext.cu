@@ -95,8 +95,8 @@ CharmmContext::CharmmContext(void)
       m_VelocitiesInverseMasses(), m_EnergyTableEvaluationCount(0),
       m_PreviousPrintedPotentialEnergy(0.0),
       m_HasPreviousPrintedPotentialEnergy(false),
-      m_UsingHolonomicConstraints(false), m_FixedAtomFlags(),
-      m_NumFixedAtoms(0), m_FixedAtomsRevision(0) {}
+      m_UsingHolonomicConstraints(true), m_FixedAtomFlags(), m_NumFixedAtoms(0),
+      m_FixedAtomsRevision(0) {}
 
 CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
                              std::shared_ptr<CharmmParameters> prm)
@@ -145,13 +145,6 @@ CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
   this->requireForceManager();
 
   this->syncStateFromForceManager();
-
-  if (!m_ForceManager->isInitialized() &&
-      this->hasCompleteForceManagerState()) {
-    m_ForceManager->initialize();
-    this->syncStateFromForceManager();
-    this->useHolonomicConstraints(true);
-  }
 
   std::random_device rd{};
   m_RandomSeed = rd();
@@ -1589,6 +1582,7 @@ void CharmmContext::syncForceManagerFromState(void) {
       if (needToInitializeAtoms) {
         this->setCharges(psf->getCharges());
         this->setMasses(psf->getMasses());
+        this->setFixedAtomFlags(psf->getFixedAtomFlags());
       }
     }
   }
