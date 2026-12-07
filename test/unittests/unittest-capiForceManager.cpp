@@ -709,10 +709,12 @@ TEST_CASE("CapiForceManagerCopiesAggregateOutputs") {
   REQUIRE(apo_force_manager_set_box_dimensions(
               forceManager.get(), boxDimensions, 3) == APO_STATUS_OK);
 
-  // CharmmContext normally selects the GPU and caches its launch limits in its
+  // CharmmContext caches the launch limits of the current device in its
   // constructor. This test drives the ForceManager directly, so it does the
   // same first.
-  std::vector<int> devices;
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  std::vector<int> devices = {device};
   start_gpu(1, 1, 0, devices);
 
   ForceManager &manager = *forceManager->object;

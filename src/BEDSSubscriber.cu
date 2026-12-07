@@ -26,6 +26,8 @@ BEDSSubscriber::BEDSSubscriber(const std::string &fileName,
   m_NumFramesWritten = 0;
 }
 
+bool BEDSSubscriber::needsEnergies(void) const { return true; }
+
 void BEDSSubscriber::update(void) {
   auto fm = m_CharmmContext->getForceManager();
   auto bridgeEDSForceManager = std::dynamic_pointer_cast<BEDSForceManager>(fm);

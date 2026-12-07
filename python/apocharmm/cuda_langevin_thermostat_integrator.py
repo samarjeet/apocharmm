@@ -13,6 +13,7 @@ from ._lib import lib
 from ._validation import require_c_uint64
 from .error import configure_status_function
 from .cuda_integrator import CudaIntegrator
+from .cuda_leap_frog_integrator import CudaLeapFrogIntegrator
 
 _prototypes_initialized: bool = False
 
@@ -33,12 +34,6 @@ def _initialize_prototypes() -> None:
     lib().apo_cuda_langevin_thermostat_integrator_destroy.restype = None
 
     configure_status_function(
-        lib().apo_cuda_langevin_thermostat_integrator_set_reference_temperature,
-        [ctypes.c_void_p, ctypes.c_double],
-        "CudaLangevinThermostatIntegrator.setReferenceTemperature(temperature)",
-    )
-
-    configure_status_function(
         lib().apo_cuda_langevin_thermostat_integrator_set_thermostat_friction,
         [ctypes.c_void_p, ctypes.c_double],
         "CudaLangevinThermostatIntegrator.setThermostatFriction(friction)",
@@ -48,18 +43,6 @@ def _initialize_prototypes() -> None:
         lib().apo_cuda_langevin_thermostat_integrator_set_thermostat_rng_seed,
         [ctypes.c_void_p, ctypes.c_uint64],
         "CudaLangevinThermostatIntegrator.setThermostatRngSeed(seed)",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_thermostat_integrator_reset_average_temperature,
-        [ctypes.c_void_p],
-        "CudaLangevinThermostatIntegrator.resetAverageTemperature()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_thermostat_integrator_get_reference_temperature,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinThermostatIntegrator.getReferenceTemperature()",
     )
 
     configure_status_function(
@@ -75,18 +58,6 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_thermostat_integrator_get_average_temperature,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinThermostatIntegrator.getAverageTemperature()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinThermostatIntegrator.getInstantaneousTemperature()",
-    )
-
-    configure_status_function(
         lib().apo_cuda_langevin_thermostat_integrator_as_cuda_integrator,
         [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p],
         "CudaLangevinThermostatIntegrator base-integrator conversion",
@@ -97,13 +68,14 @@ def _initialize_prototypes() -> None:
     return
 
 
-class CudaLangevinThermostatIntegrator(CudaIntegrator):
+class CudaLangevinThermostatIntegrator(CudaLeapFrogIntegrator):
     """
     @brief Provides stochastic Langevin temperature control.
 
     The wrapper owns a concrete thermostat C handle. Native state includes one
-    Philox generator per context atom and two kinetic and temperature
-    estimators.
+    Philox generator per context atom. The temperature, pressure, frequency,
+    and propagation methods are inherited from `CudaIntegrator` through
+    `CudaLeapFrogIntegrator`.
 
     @anchor python_cuda_langevin_thermostat_integrator
     @see cuda_integrators
@@ -125,7 +97,9 @@ class CudaLangevinThermostatIntegrator(CudaIntegrator):
         concrete or base-view handle.
         """
         _initialize_prototypes()
-        super().__init__()
+        # The leapfrog constructor would create a leapfrog handle, and this
+        # class creates its own.
+        CudaIntegrator.__init__(self)
 
         handle: ctypes.c_void_p = ctypes.c_void_p()
         c_time_step: ctypes.c_double = ctypes.c_double(time_step)
@@ -156,27 +130,6 @@ class CudaLangevinThermostatIntegrator(CudaIntegrator):
 
         return
 
-    def setReferenceTemperature(self, temperature: float) -> None:
-        """
-        @brief Sets the thermostat reference temperature.
-
-        @param[in] temperature Value converted to C `double`, in kelvin. It must
-        be finite and non-negative.
-        @return `None`.
-        @throws TypeError If conversion fails.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation or execution fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature: ctypes.c_double = ctypes.c_double(temperature)
-
-        lib().apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-            self.handle, c_temperature
-        )
-
-        return
-
     def setThermostatFriction(self, friction: float) -> None:
         """
         @brief Sets the thermostat friction coefficient.
@@ -189,8 +142,8 @@ class CudaLangevinThermostatIntegrator(CudaIntegrator):
         @throws ApoCharmmError With native status
         `APO_STATUS_INVALID_ARGUMENT`, `APO_STATUS_CUDA_ERROR`, or
         `APO_STATUS_RUNTIME_ERROR`.
-        @note Before the first propagation request, changing friction after
-        context attachment reruns native concrete initialization.
+        @note Before the first completed step, changing friction after context
+        attachment reruns `initialize()`.
         """
         _initialize_prototypes()
 
@@ -228,40 +181,6 @@ class CudaLangevinThermostatIntegrator(CudaIntegrator):
 
         return
 
-    def resetAverageTemperature(self) -> None:
-        """
-        @brief Resets both running-temperature values and their sample count.
-
-        @return `None`.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation or device reset fails.
-        """
-        _initialize_prototypes()
-
-        lib().apo_cuda_langevin_thermostat_integrator_reset_average_temperature(
-            self.handle
-        )
-
-        return
-
-    def getReferenceTemperature(self) -> float:
-        """
-        @brief Returns the reference temperature.
-
-        @return A new Python `float` in kelvin.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation or output fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_cuda_langevin_thermostat_integrator_get_reference_temperature(
-            ctypes.byref(c_temperature), self.handle
-        )
-
-        return float(c_temperature.value)
-
     def getThermostatFriction(self) -> float:
         """
         @brief Returns the thermostat friction coefficient.
@@ -297,47 +216,3 @@ class CudaLangevinThermostatIntegrator(CudaIntegrator):
         )
 
         return int(c_seed.value)
-
-    def getAverageTemperature(self) -> float:
-        """
-        @brief Returns the three-point running-average temperature.
-
-        @return A new Python `float` containing native estimator element 0 in
-        kelvin.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_CUDA_ERROR` for transfer failure,
-        `APO_STATUS_RUNTIME_ERROR` for an invalid native array shape, or another
-        documented native status.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_cuda_langevin_thermostat_integrator_get_average_temperature(
-            ctypes.byref(c_temperature), self.handle
-        )
-
-        return float(c_temperature.value)
-
-    def getInstantaneousTemperature(self) -> float:
-        """
-        @brief Returns the instantaneous three-point temperature.
-
-        @return A new Python `float` in kelvin, derived from kinetic-energy
-        element 0.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_NOT_INITIALIZED` before context attachment,
-        `APO_STATUS_CUDA_ERROR` for transfer failure, or
-        `APO_STATUS_RUNTIME_ERROR` for an invalid native array shape.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature(
-            ctypes.byref(c_temperature), self.handle
-        )
-
-        return float(c_temperature.value)

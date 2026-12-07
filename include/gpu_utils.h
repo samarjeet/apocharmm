@@ -539,6 +539,93 @@ BlockReduceSum(T (&values)[NumValues],
   return;
 }
 
+/**
+ * @brief Reduces each thread's tensor across one block and stores the block's
+ * sums.
+ *
+ * Thread zero of each block writes component `c` of the block sum to
+ * `partialSums[c * gridDim.x + blockIdx.x]`, the component-major layout that
+ * `FinalizeTensorPartialSumsKernel` reads.
+ *
+ * @tparam blockSize Number of threads in the block; it must equal `blockDim.x`.
+ * @tparam numComponents Positive number of tensor components.
+ * @param[out] partialSums Device array with `numComponents * gridDim.x`
+ * elements.
+ * @param[in,out] tensor This thread's components; the reduction overwrites
+ * them.
+ *
+ * @pre Every thread of the block calls this function.
+ */
+template <int blockSize, int numComponents>
+__device__ __forceinline__ void
+StoreTensorPartialSums(double *__restrict__ partialSums,
+                       double (&tensor)[numComponents]) {
+  __shared__ BlockReduceSumStorage<double, blockSize, numComponents> cache;
+
+  BlockReduceSum<double, blockSize, numComponents>(tensor, cache);
+
+  if (threadIdx.x == 0) {
+#pragma unroll
+    for (int i = 0; i < numComponents; i++)
+      partialSums[i * gridDim.x + blockIdx.x] = tensor[i];
+  }
+
+  return;
+}
+
+/**
+ * @brief Sums component-major block partial sums into one tensor.
+ *
+ * Thread `t` visits partial-sum indices congruent to `t` modulo `blockSize`
+ * in increasing order, loading up to two per iteration. The components are
+ * then reduced together across the block, and thread zero overwrites every
+ * output component.
+ *
+ * @tparam blockSize Number of threads in the block; it must equal `blockDim.x`.
+ * @tparam numComponents Positive number of tensor components.
+ * @param[out] tensor Device array of `numComponents` elements.
+ * @param[in] tensorPartialSums Component-major device array of
+ * `numComponents * numPartialSums` elements, as `StoreTensorPartialSums`
+ * writes them.
+ * @param[in] numPartialSums Positive number of blocks of the first pass.
+ *
+ * @pre The kernel is launched with exactly one block.
+ */
+template <int blockSize, int numComponents>
+__global__ static void
+FinalizeTensorPartialSumsKernel(double *__restrict__ tensor,
+                                const double *__restrict__ tensorPartialSums,
+                                const int numPartialSums) {
+  static_assert(numComponents > 0, "numComponents must be greater than zero");
+
+  double values[numComponents] = {};
+
+  for (int i = threadIdx.x; i < numPartialSums; i += 2 * blockSize) {
+#pragma unroll
+    for (int j = 0; j < numComponents; j++)
+      values[j] += tensorPartialSums[j * numPartialSums + i];
+
+    const int j = i + blockSize;
+    if (j < numPartialSums) {
+#pragma unroll
+      for (int k = 0; k < numComponents; k++)
+        values[k] += tensorPartialSums[k * numPartialSums + j];
+    }
+  }
+
+  __shared__ BlockReduceSumStorage<double, blockSize, numComponents> cache;
+
+  BlockReduceSum<double, blockSize, numComponents>(values, cache);
+
+  if (threadIdx.x == 0) {
+#pragma unroll
+    for (int i = 0; i < numComponents; i++)
+      tensor[i] = values[i];
+  }
+
+  return;
+}
+
 template <typename T> __device__ __forceinline__ T BlockReduceSum(T value) {
   __shared__ T cache[32];
   const unsigned int lane = threadIdx.x % warpSize;

@@ -306,6 +306,12 @@ CHARMM energy term that its type names (`harm`, `resd`, `hmcm`, or `geo` for the
 restraints) and every other subscribed force as `user`, so the CHARMM energy
 tables print restraints in CHARMM's lines.
 
+`anchorsSystem()` reports whether a subscribed force holds the system in place.
+A force type takes part through an optional `anchorsSystem()` method, which
+`HarmonicRestraintForce` provides, and a composite manager also asks its
+children. While it returns `true`, the integrators remove no center-of-mass
+motion.
+
 `getPotentialEnergies()` is a legacy host-side sum. It currently omits
 subscribed-force energies and is not equivalent to the aggregate energy
 produced by an energy-requesting force calculation.

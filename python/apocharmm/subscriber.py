@@ -107,18 +107,21 @@ class Subscriber(_ApoObject):
         @brief Sets the native reporting interval.
 
         The value must be a Python `int` that fits a signed 32-bit C `int`;
-        booleans are rejected. Configure the interval before subscription
-        because the native integrator caches it when attaching the subscriber.
+        booleans are rejected. An attached integrator reads the interval
+        whenever it checks its schedule, so a change takes effect at its next
+        step.
 
         @param[in] report_frequency Positive, dimensionless number of propagated
-        steps between scheduled updates.
+        steps between scheduled updates; a restart writer also accepts zero,
+        which writes only at the end of each propagation call.
         @return `None`.
         @throws TypeError If `report_frequency` is not an `int` or is a `bool`.
         @throws ValueError If the value is outside the signed 32-bit C `int`
         range.
         @throws RuntimeError If the concrete wrapper has been closed.
         @throws ApoCharmmError With native status
-        `APO_STATUS_INVALID_ARGUMENT` if the converted value is not positive, or
+        `APO_STATUS_INVALID_ARGUMENT` if the converted value is not positive
+        (negative for a restart writer), or
         `APO_STATUS_RUNTIME_ERROR` if an unexpected native exception occurs.
 
         @post A native validation failure leaves the previous frequency
@@ -140,7 +143,8 @@ class Subscriber(_ApoObject):
         """
         @brief Returns the native reporting interval.
 
-        @return A positive, dimensionless Python `int`.
+        @return A non-negative, dimensionless Python `int`; only a restart writer
+        reports zero.
         @throws RuntimeError If the concrete wrapper has been closed.
         @throws ApoCharmmError With native status
         `APO_STATUS_INVALID_ARGUMENT` if the base view is rejected, or

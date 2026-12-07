@@ -12,6 +12,7 @@
 
 #include "ApoCharmmError.h"
 #include "Crystal.h"
+#include "TimerProfile.h"
 #include "str_utils.h"
 
 #include <array>
@@ -26,6 +27,8 @@ namespace apo {
 
 RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
                                 const int expectedAtoms) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   APOCHARMM_REQUIRE(expectedAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Restart loading requires a nonempty initialized context");
 
@@ -56,11 +59,15 @@ RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
                     "Supported restart versions are 24 or greater in " +
                         context);
 
+  // LDYNA is 1 for the leapfrog layout and -1 for the velocity Verlet layout.
+  // Each integrator checks that it can use the layout of the file.
   snapshot.dynamicsType =
       apo::parse_fixed_width_int(line, 10, 6, "LDYNA", context);
-  APOCHARMM_REQUIRE(
-      snapshot.dynamicsType == 1, ApoCharmmErrorCode::NotImplemented,
-      "Only ordinary leapfrog (LDYNA=1) restarts are supported in " + context);
+  APOCHARMM_REQUIRE(snapshot.dynamicsType == 1 || snapshot.dynamicsType == -1,
+                    ApoCharmmErrorCode::NotImplemented,
+                    "Only leapfrog (LDYNA=1) and velocity Verlet (LDYNA=-1) "
+                    "restarts are supported in " +
+                        context);
 
   snapshot.crystalLabel =
       apo::get_fixed_width_field(line, 18, 4, "CRYSTAL", context);
@@ -301,7 +308,9 @@ RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
                                      "EPRSA,EPRS2A", context);
 
   // Per-atom records, (3D22.15) each. CHARMM's call site passes the current
-  // coordinates as XOLD and the previous leapfrog displacement as X.
+  // coordinates as XOLD and, as X, the displacement into them for the leapfrog
+  // layout or the coordinates before the last step for the velocity Verlet
+  // layout.
   const std::size_t numAtoms = static_cast<std::size_t>(snapshot.numAtoms);
 
   apo::get_expected_line(lineNumber, input, " !XOLD, YOLD, ZOLD", context);
@@ -342,14 +351,16 @@ RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
                       "Malformed APOCHARMM RNG descriptor in " + context);
 
     descriptor >> std::ws;
-    APOCHARMM_REQUIRE(
-        descriptor.eof() && footerVersion == 1 &&
-            ((snapshot.nativeKind == "NOSE_HOOVER" && algorithm == "NONE") ||
-             ((snapshot.nativeKind == "LANGEVIN_PISTON" ||
-               snapshot.nativeKind == "LANGEVIN_THERMOSTAT") &&
-              algorithm == "PHILOX4_32_10")),
-        ApoCharmmErrorCode::NotImplemented,
-        "Unsupported APOCHARMM RNG descriptor in " + context);
+    APOCHARMM_REQUIRE(descriptor.eof() && footerVersion == 1 &&
+                          (((snapshot.nativeKind == "NOSE_HOOVER" ||
+                             snapshot.nativeKind == "LEAPFROG" ||
+                             snapshot.nativeKind == "VELOCITY_VERLET") &&
+                            algorithm == "NONE") ||
+                           ((snapshot.nativeKind == "LANGEVIN_PISTON" ||
+                             snapshot.nativeKind == "LANGEVIN_THERMOSTAT") &&
+                            algorithm == "PHILOX4_32_10")),
+                      ApoCharmmErrorCode::NotImplemented,
+                      "Unsupported APOCHARMM RNG descriptor in " + context);
 
     apo::get_line(line, lineNumber, input, "APOCHARMM RNG seed", context);
     snapshot.rngSeed = apo::parse_ull(line, "native RNG seed", context);
@@ -375,8 +386,8 @@ RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
       "APOCHARMM RNG footer requires the APO header marker in " + context);
 
   // A foreign file with JHSTRT=0 is accepted: CHARMM resumes it through its
-  // two-step start (IGVOPT=2), and the integrators regenerate the previous
-  // displacement instead of using the !X, Y, Z block.
+  // two-step start (IGVOPT=2), and the integrators repeat their start-up from
+  // its coordinates and velocities instead of using the !X, Y, Z block.
 
   return snapshot;
 }

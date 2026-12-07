@@ -64,6 +64,11 @@ class CharmmContext;
  * it, or with a name that `ForceManager::getEnergyComponents()` does not
  * report, the energy is user energy, reported as `user`.
  *
+ * Optional `anchorsSystem()` returning a value convertible to `bool` reports
+ * whether the force holds the system in place, as an absolute positional
+ * restraint with a nonzero constant does; the integrators then keep the
+ * center-of-mass motion. Without it, the view reports `false`.
+ *
  * `ForceManager` preserves the pointee lifetime while a force is subscribed by
  * retaining a shared owner in its parallel subscription state.
  *
@@ -99,6 +104,10 @@ public:
         supportsPBC_impl{[](void *force, const PBC pbc) -> bool {
           ForceType *ptr = static_cast<ForceType *>(force);
           return ForceView::queryPBCSupport(ptr, pbc, 0);
+        }},
+        anchorsSystem_impl{[](void *force) -> bool {
+          ForceType *ptr = static_cast<ForceType *>(force);
+          return ForceView::queryAnchorsSystem(ptr, 0);
         }},
         initialize_impl{[](void *force, const int numAtoms,
                            const std::vector<double> &boxDimensions) -> void {
@@ -146,6 +155,16 @@ public:
   bool supportsPBC(const PBC pbc) const {
     return this->supportsPBC_impl(m_Force, pbc);
   }
+
+  /**
+   * @brief Reports whether the viewed force holds the system in place.
+   *
+   * @return The value returned by `ForceType::anchorsSystem()` when that
+   * expression is well-formed and convertible to `bool`; otherwise `false`.
+   *
+   * @pre The borrowed force pointer remains valid.
+   */
+  bool anchorsSystem(void) const { return this->anchorsSystem_impl(m_Force); }
 
   /**
    * @brief Initializes the viewed force for an atom count and periodic box.
@@ -287,6 +306,24 @@ private:
   }
 
   /**
+   * @brief Invokes a concrete force's optional anchoring query.
+   *
+   * The `int` overload participates only when `force->anchorsSystem()` is
+   * well-formed and convertible to `bool`. The `long int` overload reports
+   * that a force without the query does not hold the system in place.
+   */
+  template <typename ForceType>
+  static auto queryAnchorsSystem(ForceType *force, int)
+      -> decltype(static_cast<bool>(force->anchorsSystem())) {
+    return static_cast<bool>(force->anchorsSystem());
+  }
+
+  template <typename ForceType>
+  static bool queryAnchorsSystem(ForceType *, long int) {
+    return false;
+  }
+
+  /**
    * @brief Reads a concrete force's optional CHARMM energy-term name.
    *
    * The `int` overload participates only when `ForceType::energyTerm` converts
@@ -318,6 +355,7 @@ private:
    * to an object of the exact `ForceType` used by the constructor.
    */
   bool (*supportsPBC_impl)(void *force, const PBC pbc);
+  bool (*anchorsSystem_impl)(void *force);
   void (*initialize_impl)(void *force, const int numAtoms,
                           const std::vector<double> &boxDimensions);
   void (*clear_impl)(void *force, const bool calcEnergy, const bool calcVirial);
@@ -1222,6 +1260,19 @@ public:
    * @return `false` for the base `ForceManager`.
    */
   virtual bool isComposite(void) const;
+
+  /**
+   * @brief Reports whether a subscribed force holds the system in place.
+   *
+   * An absolute positional restraint with a nonzero constant, such as an
+   * active `HarmonicRestraintForce`, ties the system to fixed positions. The
+   * integrators then keep the center-of-mass motion and its degrees of
+   * freedom.
+   *
+   * @return `true` when any subscribed force reports that it anchors the
+   * system (see `ForceView::anchorsSystem()`).
+   */
+  virtual bool anchorsSystem(void) const;
 
   /**
    * @brief Returns read-only child-manager storage.

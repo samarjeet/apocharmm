@@ -25,6 +25,8 @@ EDSSubscriber::EDSSubscriber(const std::string &fileName, int reportFrequency)
   m_NumFramesWritten = 0;
 }
 
+bool EDSSubscriber::needsEnergies(void) const { return true; }
+
 void EDSSubscriber::update(void) {
   // We need to access the potential energy for all members of the CompositeFM
   auto fm = m_CharmmContext->getForceManager();

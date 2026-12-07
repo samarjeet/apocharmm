@@ -51,26 +51,6 @@ extern "C" void apo_cuda_langevin_thermostat_integrator_destroy(
 }
 
 extern "C" apo_status
-apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-    apo_cuda_langevin_thermostat_integrator *integrator,
-    const double temperature) {
-  const char *function_name =
-      "apo_cuda_langevin_thermostat_integrator_set_reference_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
-                                    apo_cuda_langevin_thermostat_integrator>(
-            integrator, function_name, "CudaLangevinThermostatIntegrator"));
-
-        integrator->object->setReferenceTemperature(temperature);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
 apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
     apo_cuda_langevin_thermostat_integrator *integrator,
     const double friction) {
@@ -103,48 +83,6 @@ apo_cuda_langevin_thermostat_integrator_set_thermostat_rng_seed(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 
         integrator->object->setThermostatRngSeed(seed);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_langevin_thermostat_integrator_reset_average_temperature(
-    apo_cuda_langevin_thermostat_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_langevin_thermostat_integrator_reset_average_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
-                                    apo_cuda_langevin_thermostat_integrator>(
-            integrator, function_name, "CudaLangevinThermostatIntegrator"));
-
-        integrator->object->resetAverageTemperature();
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_langevin_thermostat_integrator_get_reference_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_langevin_thermostat_integrator_get_reference_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
-                                    apo_cuda_langevin_thermostat_integrator>(
-            integrator, function_name, "CudaLangevinThermostatIntegrator"));
-
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
-
-        *temperature = integrator->object->getReferenceTemperature();
 
         return APO_STATUS_OK;
       },
@@ -190,62 +128,6 @@ apo_cuda_langevin_thermostat_integrator_get_thermostat_rng_seed(
             seed, function_name, "seed"));
 
         *seed = integrator->object->getThermostatRngSeed();
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_langevin_thermostat_integrator_get_average_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_langevin_thermostat_integrator_get_average_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
-                                    apo_cuda_langevin_thermostat_integrator>(
-            integrator, function_name, "CudaLangevinThermostatIntegrator"));
-
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
-
-        CudaContainer<double> &average_temperature =
-            integrator->object->getAverageTemperature();
-
-        if (average_temperature.size() != 2) {
-          return apocharmm_c::set_last_error(
-              APO_STATUS_RUNTIME_ERROR, function_name,
-              "Average temperature does not contain exactly 2 elements");
-        }
-
-        average_temperature.transferToHost();
-        *temperature = average_temperature[0];
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
-                                    apo_cuda_langevin_thermostat_integrator>(
-            integrator, function_name, "CudaLangevinThermostatIntegrator"));
-
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
-
-        *temperature = integrator->object->getInstantaneousTemperature();
 
         return APO_STATUS_OK;
       },

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "PDB.h"
+#include "TimerProfile.h"
 
 PDB::PDB(const std::string &fileName) { this->readPDBFile(fileName); }
 
@@ -57,6 +58,8 @@ static std::vector<std::string> split(std::string line) {
 }
 
 void PDB::readPDBFile(const std::string &fileName) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   // nelecting lines that do not contain ATOM as the first word
   std::string line;
   std::ifstream pdbFile(fileName);

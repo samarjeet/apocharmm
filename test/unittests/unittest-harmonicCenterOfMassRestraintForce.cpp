@@ -846,7 +846,7 @@ TEST_CASE("HarmonicCenterOfMassRestraintForceCanBeSubscribedToForceManager") {
 
   CHECK_NOTHROW(integrator->propagate(1));
 
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
+  apo_test::CheckFiniteTemperature(integrator->getInstantaneousTemperature());
 
   CHECK_NOTHROW(fm->unsubscribe(restraint));
   apo_test::CheckApoCharmmError(

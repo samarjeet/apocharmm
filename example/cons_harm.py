@@ -36,6 +36,7 @@ def main(argc, argv):
 
     # Setup integrator
     integrator = apo.CudaLangevinThermostatIntegrator(time_step)
+    integrator.setReferenceTemperature(temperature)
     integrator.setThermostatFriction(1.0)
     integrator.setThermostatRngSeed(random_seed)
     integrator.setCharmmContext(ctx)

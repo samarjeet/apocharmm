@@ -306,6 +306,25 @@ TEST_CASE("CapiCudaMinimizerMinimize") {
   CHECK(apo_cuda_minimizer_minimize(&reason, base, 5) == APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_STEP_LIMIT);
 
+  // Only the completed call counts; the failed ones above add nothing.
+  double wallTime = 0.0;
+  double totalWallTime = 0.0;
+  REQUIRE(apo_cuda_minimizer_get_minimization_wall_time(&wallTime, base) ==
+          APO_STATUS_OK);
+  REQUIRE(apo_cuda_minimizer_get_total_minimization_wall_time(
+              &totalWallTime, base) == APO_STATUS_OK);
+  CHECK(wallTime > 0.0);
+  CHECK(totalWallTime == wallTime);
+  apo_test::CheckStatusAndDiagnostic(
+      apo_cuda_minimizer_get_minimization_wall_time(nullptr, base),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_cuda_minimizer_get_minimization_wall_time: wall_time is NULL");
+  apo_test::CheckStatusAndDiagnostic(
+      apo_cuda_minimizer_get_total_minimization_wall_time(&wallTime, nullptr),
+      APO_STATUS_INVALID_ARGUMENT,
+      "apo_cuda_minimizer_get_total_minimization_wall_time: CudaMinimizer is "
+      "NULL");
+
   CHECK(apo_cuda_minimizer_set_step_tolerance(base, 1.0) == APO_STATUS_OK);
   CHECK(apo_cuda_minimizer_minimize(&reason, base, 5) == APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_STEP_TOLERANCE);

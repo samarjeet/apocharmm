@@ -26,25 +26,26 @@ def run0(
     psf = apo.CharmmPsf("test/data/waterbox.psf")
     crd = apo.CharmmCrd("test/data/waterbox.crd")
 
-    # Setup the ForceManager
-    fm = apo.ForceManager(psf, prm)
-    fm.setBoxDimensions(box_dims)
-
     # Setup the CharmmContext
-    ctx = apo.CharmmContext(fm)
+    ctx = apo.CharmmContext(psf, prm)
     ctx.setCrystalType(apo.CrystalType.CUBIC)
+    ctx.setBoxDimensions(box_dims)
     ctx.setCoordinates(crd)
     ctx.setRandomSeed(random_seed)
     ctx.assignVelocitiesAtTemperature(temperature)
     ctx.useHolonomicConstraints(use_holonomic_constraints)
 
-    # Setup the integrator
+    # Setup the integrator. Dynamics with particle-mesh Ewald needs the
+    # center-of-mass removal, here every 1000 steps, and the thermostat mass is
+    # the estimate, 0.2 times the total mass.
     integrator = apo.CudaNoseHooverIntegrator(time_step)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(ctx)
     integrator.setReferenceTemperature(temperature)
+    integrator.setThermostatMass(integrator.estimateThermostatMass())
 
     # Create a DCD and restart file subscriber
-    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover_0.dcd")
+    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover_0.dcd", 1000)
     rst = apo.RestartSubscriber("tmp_nvt_nose_hoover_0.rst", num_steps)
 
     # Subscribe the DCD and restart subscribers to the integrator
@@ -76,23 +77,24 @@ def run1(
     psf = apo.CharmmPsf("test/data/waterbox.psf")
     crd = apo.CharmmCrd("test/data/waterbox.crd")
 
-    # Setup the ForceManager
-    fm = apo.ForceManager(psf, prm)
-    fm.setBoxDimensions(box_dims)
-
     # Setup the CharmmContext
-    ctx = apo.CharmmContext(fm)
+    ctx = apo.CharmmContext(psf, prm)
     ctx.setCrystalType(apo.CrystalType.CUBIC)
+    ctx.setBoxDimensions(box_dims)
     ctx.setCoordinates(crd)
     ctx.useHolonomicConstraints(use_holonomic_constraints)
 
-    # Setup the integrator
+    # Setup the integrator. The restart file holds the state of the heat bath
+    # but not its mass or the reference temperature.
     integrator = apo.CudaNoseHooverIntegrator(time_step)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(ctx)
+    integrator.setReferenceTemperature(temperature)
+    integrator.setThermostatMass(integrator.estimateThermostatMass())
     integrator.initializeFromRestartFile("tmp_nvt_nose_hoover_0.rst")
 
     # Create a DCD and restart file subscriber
-    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover_1.dcd")
+    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover_1.dcd", 1000)
     rst = apo.RestartSubscriber("tmp_nvt_nose_hoover_1.rst", num_steps)
 
     # Subscribe the DCD and restart subscribers to the integrator

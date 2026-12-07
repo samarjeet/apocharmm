@@ -62,12 +62,13 @@ def create_integrator(context: apo.CharmmContext) -> apo.CudaLangevinPistonInteg
     integrator = apo.CudaLangevinPistonIntegrator(TIME_STEP)
     integrator.useNoseHooverThermostat(True)
     integrator.setReferenceTemperature(REFERENCE_TEMPERATURE)
-    integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS)
-    integrator.setReferencePressure(REFERENCE_PRESSURE_TENSOR)
-    integrator.setLangevinPistonFrictionSeed(LANGEVIN_PISTON_SEED)
+    integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS)
+    integrator.setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR)
+    integrator.setPistonRngSeed(LANGEVIN_PISTON_SEED)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(context)
-    integrator.setLangevinPistonMass(LANGEVIN_PISTON_MASS)
-    integrator.setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION)
+    integrator.setPistonMass(LANGEVIN_PISTON_MASS)
+    integrator.setPistonFriction(LANGEVIN_PISTON_FRICTION)
     return integrator
 
 
@@ -84,8 +85,8 @@ def check_setters_and_getters() -> None:
         TOLERANCE,
     )
     apo_test.assert_close(
-        "CudaLangevinPistonIntegrator.getNoseHooverPistonMass",
-        integrator.getNoseHooverPistonMass(),
+        "CudaLangevinPistonIntegrator.getThermostatMass",
+        integrator.getThermostatMass(),
         NOSE_HOOVER_PISTON_MASS,
         TOLERANCE,
     )
@@ -101,15 +102,95 @@ def check_setters_and_getters() -> None:
         apo.CrystalType.CUBIC,
     )
     apo_test.assert_sequence_close(
-        "CudaLangevinPistonIntegrator.getLangevinPistonMass",
-        integrator.getLangevinPistonMass(),
+        "CudaLangevinPistonIntegrator.getPistonMass",
+        integrator.getPistonMass(),
         LANGEVIN_PISTON_MASS,
         TOLERANCE,
     )
     apo_test.assert_equal(
-        "CudaLangevinPistonIntegrator.getLangevinPistonFrictionSeed",
-        integrator.getLangevinPistonFrictionSeed(),
+        "CudaLangevinPistonIntegrator.getPistonRngSeed",
+        integrator.getPistonRngSeed(),
         LANGEVIN_PISTON_SEED,
+    )
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.getPistonFriction",
+        integrator.getPistonFriction(),
+        LANGEVIN_PISTON_FRICTION,
+        TOLERANCE,
+    )
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.usingNoseHooverThermostat",
+        integrator.usingNoseHooverThermostat(),
+        True,
+    )
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.getThermostatPosition",
+        integrator.getThermostatPosition(),
+        0.0,
+        TOLERANCE,
+    )
+
+    # The surface tension is off by default, with two surfaces.
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.usingConstantSurfaceTension default",
+        integrator.usingConstantSurfaceTension(),
+        False,
+    )
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.getSurfaceTension default",
+        integrator.getSurfaceTension(),
+        0.0,
+        TOLERANCE,
+    )
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.getNumSurfaces default",
+        integrator.getNumSurfaces(),
+        2,
+    )
+    integrator.useConstantSurfaceTension(True)
+    integrator.setSurfaceTension(12.5)
+    integrator.setNumSurfaces(1)
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.usingConstantSurfaceTension",
+        integrator.usingConstantSurfaceTension(),
+        True,
+    )
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.getSurfaceTension",
+        integrator.getSurfaceTension(),
+        12.5,
+        TOLERANCE,
+    )
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.getNumSurfaces",
+        integrator.getNumSurfaces(),
+        1,
+    )
+
+    # No step has computed the extended-system energies.
+    for label, value in [
+        ("getCrystalTotalEnergy", integrator.getCrystalTotalEnergy()),
+        ("getCrystalPotentialEnergy", integrator.getCrystalPotentialEnergy()),
+        ("getCrystalTemperature", integrator.getCrystalTemperature()),
+    ]:
+        apo_test.assert_close(
+            f"CudaLangevinPistonIntegrator.{label} before a step",
+            value,
+            0.0,
+            TOLERANCE,
+        )
+
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.estimatePistonMass",
+        integrator.estimatePistonMass(),
+        0.02 * (22.9898 + 35.45),
+        1.0e-4,
+    )
+    apo_test.assert_close(
+        "CudaLangevinPistonIntegrator.estimateThermostatMass",
+        integrator.estimateThermostatMass(),
+        0.2 * (22.9898 + 35.45),
+        1.0e-4,
     )
 
     integrator.resetAverages()
@@ -120,17 +201,19 @@ def check_setters_and_getters() -> None:
         0.0,
         TOLERANCE,
     )
-    apo_test.assert_nested_sequence_close(
+    apo_test.expect_apo_error(
         "CudaLangevinPistonIntegrator.getAveragePressureTensor after reset",
-        integrator.getAveragePressureTensor(),
-        [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
-        TOLERANCE,
+        lambda: integrator.getAveragePressureTensor(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "No pressure has been averaged since the averages were last reset",
+        "CudaIntegrator.getAveragePressureTensor()",
     )
-    apo_test.assert_close(
+    apo_test.expect_apo_error(
         "CudaLangevinPistonIntegrator.getAveragePressureScalar after reset",
-        integrator.getAveragePressureScalar(),
-        0.0,
-        TOLERANCE,
+        lambda: integrator.getAveragePressureScalar(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "No pressure has been averaged since the averages were last reset",
+        "CudaIntegrator.getAveragePressureScalar()",
     )
 
     integrator.close()
@@ -160,26 +243,28 @@ def check_validation() -> None:
     integrator = apo.CudaLangevinPistonIntegrator(TIME_STEP)
 
     apo_test.expect_apo_error(
-        "setReferencePressure rejects wrong row length",
-        lambda: integrator.setReferencePressure(
+        "setReferencePressureTensor rejects wrong row length",
+        lambda: integrator.setReferencePressureTensor(
             [[1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         ),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "pressure_tensor must contain exactly 9 elements",
-        "CudaLangevinPistonIntegrator.setReferencePressure(pressure_tensor)",
+        "CudaLangevinPistonIntegrator.setReferencePressureTensor(pressure_tensor)",
     )
 
     apo_test.expect_apo_error(
-        "setReferencePressure rejects wrong flattened length",
-        lambda: integrator.setReferencePressure([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        "setReferencePressureTensor rejects wrong flattened length",
+        lambda: integrator.setReferencePressureTensor(
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        ),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "pressure_tensor must contain exactly 9 elements",
-        "CudaLangevinPistonIntegrator.setReferencePressure(pressure_tensor)",
+        "CudaLangevinPistonIntegrator.setReferencePressureTensor(pressure_tensor)",
     )
 
     apo_test.expect_apo_error(
-        "setReferencePressure rejects non-finite entries",
-        lambda: integrator.setReferencePressure(
+        "setReferencePressureTensor rejects non-finite entries",
+        lambda: integrator.setReferencePressureTensor(
             [
                 [1.0, 0.0, 0.0],
                 [0.0, float("inf"), 0.0],
@@ -188,7 +273,7 @@ def check_validation() -> None:
         ),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Reference pressure tensor values must be finite; non-finite value at index 4",
-        "CudaLangevinPistonIntegrator.setReferencePressure(pressure_tensor)",
+        "CudaLangevinPistonIntegrator.setReferencePressureTensor(pressure_tensor)",
     )
 
     apo_test.expect_apo_error(
@@ -196,31 +281,31 @@ def check_validation() -> None:
         lambda: integrator.setReferenceTemperature(-1.0),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Reference temperature must be non-negative; observed -1.000000",
-        "CudaLangevinPistonIntegrator.setReferenceTemperature(temperature)",
+        "CudaIntegrator.setReferenceTemperature(temperature)",
     )
 
     apo_test.expect_apo_error(
-        "setNoseHooverPistonMass rejects negative mass",
-        lambda: integrator.setNoseHooverPistonMass(-1.0),
+        "setThermostatMass rejects negative mass",
+        lambda: integrator.setThermostatMass(-1.0),
         apo.APO_STATUS_INVALID_ARGUMENT,
-        "Nose-Hoover piston mass must be non-negative; observed -1.000000",
-        "CudaLangevinPistonIntegrator.setNoseHooverPistonMass(mass)",
+        "Thermostat mass must be non-negative; observed -1.000000",
+        "CudaLangevinPistonIntegrator.setThermostatMass(mass)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonMass rejects missing crystal type",
-        lambda: integrator.setLangevinPistonMass([1.0]),
+        "setPistonMass rejects missing crystal type",
+        lambda: integrator.setPistonMass([1.0]),
         apo.APO_STATUS_NOT_INITIALIZED,
         "Attach a CharmmContext with a crystal type before setting the Langevin piston mass",
-        "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
+        "CudaLangevinPistonIntegrator.setPistonMass(mass)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonFriction rejects missing context",
-        lambda: integrator.setLangevinPistonFriction(1.0),
+        "setPistonFriction rejects missing context",
+        lambda: integrator.setPistonFriction(1.0),
         apo.APO_STATUS_NOT_INITIALIZED,
         "Attach a CharmmContext with a crystal type before setting the Langevin piston friction",
-        "CudaLangevinPistonIntegrator.setLangevinPistonFriction(friction)",
+        "CudaLangevinPistonIntegrator.setPistonFriction(friction)",
     )
 
     apo_test.expect_apo_error(
@@ -228,56 +313,86 @@ def check_validation() -> None:
         lambda: integrator.getInstantaneousTemperature(),
         apo.APO_STATUS_NOT_INITIALIZED,
         "CharmmContext must be set before computing instantaneous temperature",
-        "CudaLangevinPistonIntegrator.getInstantaneousTemperature()",
+        "CudaIntegrator.getInstantaneousTemperature()",
+    )
+
+    apo_test.expect_apo_error(
+        "estimatePistonMass rejects missing context",
+        lambda: integrator.estimatePistonMass(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "CharmmContext must be set before estimating the Langevin piston mass",
+        "CudaLangevinPistonIntegrator.estimatePistonMass()",
     )
 
     apo_test.expect_exception(
-        "setLangevinPistonFrictionSeed rejects negative seed",
+        "setPistonRngSeed rejects negative seed",
         ValueError,
-        lambda: integrator.setLangevinPistonFrictionSeed(-1),
+        lambda: integrator.setPistonRngSeed(-1),
+    )
+
+    apo_test.expect_apo_error(
+        "setSurfaceTension rejects infinite tension",
+        lambda: integrator.setSurfaceTension(float("inf")),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Surface tension must be finite; observed inf",
+        "CudaLangevinPistonIntegrator.setSurfaceTension(surface_tension)",
+    )
+
+    apo_test.expect_apo_error(
+        "setNumSurfaces rejects zero",
+        lambda: integrator.setNumSurfaces(0),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Number of surfaces must be positive; observed 0",
+        "CudaLangevinPistonIntegrator.setNumSurfaces(num_surfaces)",
+    )
+
+    apo_test.expect_exception(
+        "setNumSurfaces rejects a bool",
+        TypeError,
+        lambda: integrator.setNumSurfaces(True),
     )
 
     configured_context = create_context()
     integrator.setCharmmContext(configured_context)
 
     apo_test.expect_apo_error(
-        "setLangevinPistonMass rejects wrong length for cubic crystal",
-        lambda: integrator.setLangevinPistonMass([1.0, 2.0]),
+        "setPistonMass rejects wrong length for cubic crystal",
+        lambda: integrator.setPistonMass([1.0, 2.0]),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Langevin piston mass must contain 1 element(s); observed 2",
-        "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
+        "CudaLangevinPistonIntegrator.setPistonMass(mass)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonMass rejects negative mass",
-        lambda: integrator.setLangevinPistonMass([-1.0]),
+        "setPistonMass rejects negative mass",
+        lambda: integrator.setPistonMass([-1.0]),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Langevin piston mass values must be non-negative; observed -1.000000 at index 0",
-        "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
+        "CudaLangevinPistonIntegrator.setPistonMass(mass)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonMass rejects infinite mass",
-        lambda: integrator.setLangevinPistonMass([float("inf")]),
+        "setPistonMass rejects infinite mass",
+        lambda: integrator.setPistonMass([float("inf")]),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Langevin piston mass values must be finite; non-finite value at index 0",
-        "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
+        "CudaLangevinPistonIntegrator.setPistonMass(mass)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonFriction rejects negative friction",
-        lambda: integrator.setLangevinPistonFriction(-1.0),
+        "setPistonFriction rejects negative friction",
+        lambda: integrator.setPistonFriction(-1.0),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Langevin piston friction must be non-negative; observed -1.000000",
-        "CudaLangevinPistonIntegrator.setLangevinPistonFriction(friction)",
+        "CudaLangevinPistonIntegrator.setPistonFriction(friction)",
     )
 
     apo_test.expect_apo_error(
-        "setLangevinPistonFriction rejects infinite friction",
-        lambda: integrator.setLangevinPistonFriction(float("inf")),
+        "setPistonFriction rejects infinite friction",
+        lambda: integrator.setPistonFriction(float("inf")),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Langevin piston friction must be finite; observed",
-        "CudaLangevinPistonIntegrator.setLangevinPistonFriction(friction)",
+        "CudaLangevinPistonIntegrator.setPistonFriction(friction)",
     )
 
     missing_crystal_integrator = apo.CudaLangevinPistonIntegrator(TIME_STEP)
@@ -312,15 +427,16 @@ def check_crystal_phase_change() -> None:
             "CudaIntegrator.initialize()",
         )
 
+        integrator.setRemoveCenterOfMassFrequency(1000)
         integrator.setCharmmContext(context)
-        integrator.setLangevinPistonMass(LANGEVIN_PISTON_MASS)
-        integrator.setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION)
+        integrator.setPistonMass(LANGEVIN_PISTON_MASS)
+        integrator.setPistonFriction(LANGEVIN_PISTON_FRICTION)
         integrator.propagate(1)
 
         context.setCrystalType(apo.CrystalType.CUBIC)
         apo_test.assert_sequence_close(
             "unchanged selection preserves usable piston masses",
-            integrator.getLangevinPistonMass(),
+            integrator.getPistonMass(),
             LANGEVIN_PISTON_MASS,
             TOLERANCE,
         )
@@ -339,18 +455,18 @@ def check_crystal_phase_change() -> None:
         for label, operation, function in [
             (
                 "stale piston mass getter",
-                integrator.getLangevinPistonMass,
-                "CudaLangevinPistonIntegrator.getLangevinPistonMass()",
+                integrator.getPistonMass,
+                "CudaLangevinPistonIntegrator.getPistonMass()",
             ),
             (
                 "stale piston mass setter",
-                lambda: integrator.setLangevinPistonMass(orth_masses),
-                "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
+                lambda: integrator.setPistonMass(orth_masses),
+                "CudaLangevinPistonIntegrator.setPistonMass(mass)",
             ),
             (
                 "stale piston friction setter",
-                lambda: integrator.setLangevinPistonFriction(6.0),
-                "CudaLangevinPistonIntegrator.setLangevinPistonFriction(friction)",
+                lambda: integrator.setPistonFriction(6.0),
+                "CudaLangevinPistonIntegrator.setPistonFriction(friction)",
             ),
             (
                 "stale propagation",
@@ -372,14 +488,14 @@ def check_crystal_phase_change() -> None:
         integrator.initialize()
         apo_test.assert_equal(
             "ORTH allocates three piston masses",
-            len(integrator.getLangevinPistonMass()),
+            len(integrator.getPistonMass()),
             3,
         )
-        integrator.setLangevinPistonMass(orth_masses)
+        integrator.setPistonMass(orth_masses)
         integrator.initialize()
         apo_test.assert_sequence_close(
             "same-type initialize preserves masses",
-            integrator.getLangevinPistonMass(),
+            integrator.getPistonMass(),
             orth_masses,
             TOLERANCE,
         )
@@ -389,7 +505,7 @@ def check_crystal_phase_change() -> None:
             "unequal ORTH box rejects reverse change to CUBIC",
             lambda: context.setCrystalType(apo.CrystalType.CUBIC),
             apo.APO_STATUS_INVALID_ARGUMENT,
-            "Box dimensions are incompatible with the crystal type",
+            "Box dimensions (50.000000, 51.000000, 52.000000) are incompatible with the cubic (X == Y == Z) crystal type",
             "CharmmContext.setCrystalType(crystal_type)",
         )
         apo_test.assert_equal(
@@ -399,7 +515,7 @@ def check_crystal_phase_change() -> None:
         )
         apo_test.assert_sequence_close(
             "failed change leaves piston state usable",
-            integrator.getLangevinPistonMass(),
+            integrator.getPistonMass(),
             orth_masses,
             TOLERANCE,
         )
@@ -427,8 +543,34 @@ def check_short_propagation() -> None:
 
     final_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
+    # The integrator removes the three net translations.
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.getNumDegreesOfFreedom",
+        integrator.getNumDegreesOfFreedom(),
+        ctx.getNumDegreesOfFreedom() - 3,
+    )
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.getIntegratorName",
+        integrator.getIntegratorName(),
+        "CudaLangevinPistonIntegrator",
+    )
+
+    # The only completed call makes up the total.
+    wall_time: float = integrator.getPropagationWallTime()
+    if not wall_time > 0.0:
+        raise AssertionError(f"wall time is not positive: {wall_time}")
+    apo_test.assert_equal(
+        "CudaLangevinPistonIntegrator.getTotalPropagationWallTime",
+        integrator.getTotalPropagationWallTime(),
+        wall_time,
+    )
+    apo_test.assert_finite_scalar(
+        "CudaLangevinPistonIntegrator.getCrystalTotalEnergy",
+        integrator.getCrystalTotalEnergy(),
+    )
     apo_test.assert_finite_temperature(
-        "CharmmContext.computeTemperature", ctx.computeTemperature()
+        "CudaLangevinPistonIntegrator.getCrystalTemperature",
+        integrator.getCrystalTemperature(),
     )
     apo_test.assert_finite_temperature(
         "CudaLangevinPistonIntegrator.getInstantaneousTemperature",
@@ -494,14 +636,14 @@ def check_deterministic_trajectories() -> None:
     )
     apo_test.assert_sequence_close(
         "deterministic initial Langevin piston mass",
-        integrator1.getLangevinPistonMass(),
-        integrator2.getLangevinPistonMass(),
+        integrator1.getPistonMass(),
+        integrator2.getPistonMass(),
         DETERMINISTIC_TOLERANCE,
     )
     apo_test.assert_equal(
         "deterministic initial Langevin piston seed",
-        integrator1.getLangevinPistonFrictionSeed(),
-        integrator2.getLangevinPistonFrictionSeed(),
+        integrator1.getPistonRngSeed(),
+        integrator2.getPistonRngSeed(),
     )
 
     initial_coordinates_charges1: list[list[float]] = ctx1.getCoordinatesCharges()

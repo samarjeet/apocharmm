@@ -32,7 +32,7 @@ namespace apo {
 struct RestartSnapshot {
   // Header record (A4,2I6,2X,A4,2X,A4)
   int version = 0;                  // `VERNUM` (52 for the reference CHARMM)
-  int dynamicsType = 0;             //`LDYNA` (1 is ordinary leapfrog)
+  int dynamicsType = 0;             //`LDYNA` (1 leapfrog, -1 velocity Verlet)
   std::string crystalLabel;         // `XTLTYP` (CUBI, TETR, or ORTH)
   CRYSTAL crystal = CRYSTAL::UNSET; // `XTLTYP` (mapped to enum)
   std::vector<std::string> titles;  // Title lines after `!NTITLE` (as written)
@@ -80,8 +80,9 @@ struct RestartSnapshot {
   std::vector<std::array<double, 3>>
       coordinates; // `!XOLD, YOLD, ZOLD` (current coordinates)
   std::vector<std::array<double, 3>> velocities; // `!VX, VY, VZ`
-  std::vector<std::array<double, 3>>
-      deltas; // `!X, Y, Z` (previous leapfrog displacement)
+  // `!X, Y, Z`: the displacement into the current coordinates (LDYNA=1) or the
+  // coordinates before the last step (LDYNA=-1)
+  std::vector<std::array<double, 3>> deltas;
 
   // apoCHARMM RNG extension, present when the header carries the APO marker.
   // CHARMM's own RNG counts and seeds on the metadata record are validated but

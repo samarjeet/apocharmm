@@ -52,13 +52,49 @@ def create_integrator() -> apo.CudaNoseHooverIntegrator:
     integrator = apo.CudaNoseHooverIntegrator(TIME_STEP)
     integrator.setTimeStep(TIME_STEP)
     integrator.setReferenceTemperature(REFERENCE_TEMPERATURE)
-    integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS)
-    integrator.useOldTemperature(False)
+    integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS)
+    integrator.useLegacyTemperature(False)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     return integrator
 
 
 def check_setters_and_getters() -> None:
     print("Checking CudaNoseHooverIntegrator setters/getters...")
+
+    # The defaults: 298.15 K, a heat bath of mass 100 at rest, and no
+    # extended-system energies before a step.
+    default_integrator = apo.CudaNoseHooverIntegrator(TIME_STEP)
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator default reference temperature",
+        default_integrator.getReferenceTemperature(),
+        298.15,
+        TOLERANCE,
+    )
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator default thermostat mass",
+        default_integrator.getThermostatMass(),
+        100.0,
+        TOLERANCE,
+    )
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator default thermostat position",
+        default_integrator.getThermostatPosition(),
+        0.0,
+        TOLERANCE,
+    )
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator default crystal total energy",
+        default_integrator.getCrystalTotalEnergy(),
+        0.0,
+        TOLERANCE,
+    )
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator default crystal potential energy",
+        default_integrator.getCrystalPotentialEnergy(),
+        0.0,
+        TOLERANCE,
+    )
+    default_integrator.close()
 
     integrator = create_integrator()
 
@@ -69,13 +105,13 @@ def check_setters_and_getters() -> None:
         TOLERANCE,
     )
     apo_test.assert_close(
-        "CudaNoseHooverIntegrator.getNoseHooverPistonMass",
-        integrator.getNoseHooverPistonMass(),
+        "CudaNoseHooverIntegrator.getThermostatMass",
+        integrator.getThermostatMass(),
         NOSE_HOOVER_PISTON_MASS,
         TOLERANCE,
     )
 
-    integrator.resetAverageTemperature()
+    integrator.resetAverages()
     apo_test.assert_close(
         "CudaNoseHooverIntegrator.getAverageTemperature after reset",
         integrator.getAverageTemperature(),
@@ -117,9 +153,23 @@ def check_validation() -> None:
         apo.ApoCharmmError,
         lambda: integrator.initializeFromRestartFile("missing.rst"),
     )
+    apo_test.expect_apo_error(
+        "CudaNoseHooverIntegrator.estimateThermostatMass rejects missing CharmmContext",
+        lambda: integrator.estimateThermostatMass(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "CharmmContext must be set before estimating the thermostat mass",
+        "CudaNoseHooverIntegrator.estimateThermostatMass()",
+    )
 
     ctx = create_context()
     integrator.setCharmmContext(ctx)
+
+    apo_test.assert_close(
+        "CudaNoseHooverIntegrator.estimateThermostatMass",
+        integrator.estimateThermostatMass(),
+        0.2 * (22.9898 + 35.45),
+        1.0e-4,
+    )
 
     apo_test.expect_apo_error(
         "CudaNoseHooverIntegrator.setCharmmContext rejects second context",
@@ -128,6 +178,17 @@ def check_validation() -> None:
         "A CharmmContext object was already set for this CudaIntegrator.",
         "CudaIntegrator.setCharmmContext(context)",
     )
+
+    integrator.setRemoveCenterOfMassFrequency(0)
+    apo_test.expect_apo_error(
+        "CudaNoseHooverIntegrator.propagate requires center-of-mass removal",
+        lambda: integrator.propagate(1),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "Dynamics with particle-mesh Ewald needs a positive center-of-mass "
+        "removal frequency",
+        "CudaIntegrator.propagate(num_steps)",
+    )
+    integrator.setRemoveCenterOfMassFrequency(1000)
     apo_test.expect_exception(
         "CudaNoseHooverIntegrator.initializeFromRestartFile rejects missing restart file",
         apo.ApoCharmmError,
@@ -146,7 +207,7 @@ def check_short_propagation() -> None:
     integrator = create_integrator()
 
     integrator.setCharmmContext(ctx)
-    integrator.resetAverageTemperature()
+    integrator.resetAverages()
 
     initial_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
@@ -154,8 +215,34 @@ def check_short_propagation() -> None:
 
     final_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
-    apo_test.assert_finite_temperature(
-        "CharmmContext.computeTemperature", ctx.computeTemperature()
+    # The integrator removes the three net translations.
+    apo_test.assert_equal(
+        "CudaNoseHooverIntegrator.getNumDegreesOfFreedom",
+        integrator.getNumDegreesOfFreedom(),
+        ctx.getNumDegreesOfFreedom() - 3,
+    )
+    apo_test.assert_equal(
+        "CudaNoseHooverIntegrator.getIntegratorName",
+        integrator.getIntegratorName(),
+        "CudaNoseHooverIntegrator",
+    )
+
+    # The only completed call makes up the total.
+    wall_time: float = integrator.getPropagationWallTime()
+    if not wall_time > 0.0:
+        raise AssertionError(f"wall time is not positive: {wall_time}")
+    apo_test.assert_equal(
+        "CudaNoseHooverIntegrator.getTotalPropagationWallTime",
+        integrator.getTotalPropagationWallTime(),
+        wall_time,
+    )
+    apo_test.assert_finite_scalar(
+        "CudaNoseHooverIntegrator.getThermostatPosition",
+        integrator.getThermostatPosition(),
+    )
+    apo_test.assert_finite_scalar(
+        "CudaNoseHooverIntegrator.getCrystalTotalEnergy",
+        integrator.getCrystalTotalEnergy(),
     )
     apo_test.assert_finite_temperature(
         "CudaNoseHooverIntegrator.getInstantaneousTemperature",
@@ -201,8 +288,8 @@ def check_deterministic_trajectories() -> None:
     )
     apo_test.assert_close(
         "deterministic initial piston mass",
-        integrator1.getNoseHooverPistonMass(),
-        integrator2.getNoseHooverPistonMass(),
+        integrator1.getThermostatMass(),
+        integrator2.getThermostatMass(),
         DETERMINISTIC_TOLERANCE,
     )
 

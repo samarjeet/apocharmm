@@ -186,29 +186,31 @@ TEST_CASE("CharmmContextRejectsInvalidPeriodicBoundaryConditions") {
 TEST_CASE("CharmmContextRejectsInvalidStagedBoxDimensions") {
   CharmmContext ctx;
 
+  const std::string message =
+      "Box dimensions must contain exactly 3 finite positive values; observed ";
+
   apo_test::CheckApoCharmmError(
       [&ctx](void) { ctx.setBoxDimensions({40.0, 40.0}); },
-      ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions must contain exactly 3 finite positive values");
+      ApoCharmmErrorCode::InvalidArgument, message + "(40.000000, 40.000000)");
   apo_test::CheckApoCharmmError(
       [&ctx](void) { ctx.setBoxDimensions({40.0, 40.0, 40.0, 40.0}); },
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions must contain exactly 3 finite positive values");
+      message + "(40.000000, 40.000000, 40.000000, 40.000000)");
   apo_test::CheckApoCharmmError(
       [&ctx](void) { ctx.setBoxDimensions({40.0, 0.0, 40.0}); },
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions must contain exactly 3 finite positive values");
+      message + "(40.000000, 0.000000, 40.000000)");
   apo_test::CheckApoCharmmError(
       [&ctx](void) { ctx.setBoxDimensions({40.0, -1.0, 40.0}); },
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions must contain exactly 3 finite positive values");
+      message + "(40.000000, -1.000000, 40.000000)");
 
   for (const double value : {std::numeric_limits<double>::infinity(),
                              std::numeric_limits<double>::quiet_NaN()}) {
     apo_test::CheckApoCharmmError(
         [&ctx, value](void) { ctx.setBoxDimensions({40.0, value, 40.0}); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions must contain exactly 3 finite positive values");
+        message + "(40.000000, " + std::to_string(value) + ", 40.000000)");
   }
 }
 
@@ -236,7 +238,8 @@ TEST_CASE("CharmmContextOwnsExplicitCrystalType") {
   apo_test::CheckApoCharmmError(
       [&context](void) { context.requireCrystalBox(); },
       ApoCharmmErrorCode::NotInitialized,
-      "Crystal box requires exactly 3 finite positive dimensions");
+      "Crystal box requires exactly 3 finite positive dimensions; observed "
+      "none");
 
   context.setBoxDimensions({40.0, 40.0, 40.0});
   CHECK_NOTHROW(context.requireCrystalBox());
@@ -249,7 +252,9 @@ TEST_CASE("CharmmContextOwnsExplicitCrystalType") {
   apo_test::CheckApoCharmmError(
       [&context](void) { context.setCrystalType(CRYSTAL::CUBIC); },
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
+      "Box dimensions (40.000000, 41.000000, 42.000000) are incompatible with "
+      "the "
+      "cubic (X == Y == Z) crystal type");
   CHECK(context.getCrystalType() == CRYSTAL::ORTHORHOMBIC);
   CHECK((context.getBoxDimensions() == std::vector<double>{40.0, 41.0, 42.0}));
   apo_test::CheckApoCharmmError(
@@ -276,7 +281,8 @@ TEST_CASE("CharmmContextValidatesCrystalBoxCompatibility") {
     apo_test::CheckApoCharmmError(
         [&context](void) { context.setCrystalType(CRYSTAL::CUBIC); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions (40.000000, 41.000000, 42.000000) are incompatible "
+        "with the cubic (X == Y == Z) crystal type");
     CHECK(context.getCrystalType() == CRYSTAL::UNSET);
     context.setCrystalType(CRYSTAL::ORTHORHOMBIC);
     CHECK_NOTHROW(context.requireCrystalBox());
@@ -287,17 +293,23 @@ TEST_CASE("CharmmContextValidatesCrystalBoxCompatibility") {
       CharmmContext context;
       context.setCrystalType(type);
       context.setBoxDimensions({40.0, 40.0, 40.0});
+      const std::string crystal = (type == CRYSTAL::CUBIC)
+                                      ? "cubic (X == Y == Z)"
+                                      : "tetragonal (X == Y)";
       apo_test::CheckApoCharmmError(
           [&context]() { context.setBoxDimensions({40.0, 41.0, 40.0}); },
           ApoCharmmErrorCode::InvalidArgument,
-          "Box dimensions are incompatible with the crystal type");
+          "Box dimensions (40.000000, 41.000000, 40.000000) are incompatible "
+          "with the " +
+              crystal + " crystal type");
       CHECK((context.getBoxDimensions() ==
              std::vector<double>{40.0, 40.0, 40.0}));
       if (type == CRYSTAL::CUBIC) {
         apo_test::CheckApoCharmmError(
             [&context]() { context.setBoxDimensions({40.0, 40.0, 42.0}); },
             ApoCharmmErrorCode::InvalidArgument,
-            "Box dimensions are incompatible with the crystal type");
+            "Box dimensions (40.000000, 40.000000, 42.000000) are incompatible "
+            "with the cubic (X == Y == Z) crystal type");
       } else {
         context.setBoxDimensions({40.0, 40.0, 42.0});
         CHECK_NOTHROW(context.requireCrystalBox());
@@ -313,12 +325,16 @@ TEST_CASE("CharmmContextValidatesCrystalBoxCompatibility") {
     apo_test::CheckApoCharmmError(
         [&context]() { context.requireCrystalBox(); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions (40.000000, 41.000000, 40.000000) are incompatible "
+        "with the cubic (X == Y == Z) crystal type");
     context.getBoxDimensions()[1] = std::numeric_limits<double>::infinity();
     apo_test::CheckApoCharmmError(
         [&context]() { context.requireCrystalBox(); },
         ApoCharmmErrorCode::NotInitialized,
-        "Crystal box requires exactly 3 finite positive dimensions");
+        "Crystal box requires exactly 3 finite positive dimensions; observed "
+        "(40.000000, " +
+            std::to_string(std::numeric_limits<double>::infinity()) +
+            ", 40.000000)");
   }
 
   SECTION("UnconfiguredManagerCanBeStaged") {
@@ -338,7 +354,8 @@ TEST_CASE("CharmmContextValidatesCrystalBoxCompatibility") {
     apo_test::CheckApoCharmmError(
         [&context, &manager]() { context.setForceManager(manager); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions (40.000000, 41.000000, 42.000000) are incompatible "
+        "with the cubic (X == Y == Z) crystal type");
     CHECK(context.getForceManager() == nullptr);
     CHECK(context.getCrystalType() == CRYSTAL::CUBIC);
   }
@@ -688,42 +705,6 @@ TEST_CASE("CharmmContextEnergyTableTracksPrintedEvaluations") {
   CHECK(secondGradientRms >= 0.0);
 }
 
-TEST_CASE("CharmmContextKineticEnergyReductionIsDeterministic") {
-  const auto checkKineticEnergy = [](const int numAtoms) {
-    CharmmContext context;
-    context.setNumAtoms(numAtoms);
-
-    std::vector<double4> velocitiesInverseMasses(
-        static_cast<std::size_t>(numAtoms));
-
-    for (double4 &velocityInverseMass : velocitiesInverseMasses) {
-      velocityInverseMass.x = 1.0;
-      velocityInverseMass.y = 2.0;
-      velocityInverseMass.z = 3.0;
-      velocityInverseMass.w = 0.5;
-    }
-
-    context.setVelocitiesInverseMasses(velocitiesInverseMasses);
-
-    const double expectedKineticEnergy = 14.0 * static_cast<double>(numAtoms);
-    const double firstKineticEnergy = context.getKineticEnergy();
-
-    REQUIRE(firstKineticEnergy == expectedKineticEnergy);
-
-    for (int repetition = 0; repetition < 8; repetition++)
-      CHECK(context.getKineticEnergy() == firstKineticEnergy);
-  };
-
-  SECTION("SingleFirstPassBlock") { checkKineticEnergy(17); }
-
-  SECTION("MultipleFinalPassIterations") {
-    // With 256 threads and two atoms per thread, this produces 257
-    // first-pass block sums. The final pass must therefore load the
-    // partial-sum element at index 256.
-    checkKineticEnergy(131073);
-  }
-}
-
 TEST_CASE("CharmmContextParameterReplacementRebuildsAffectedForceBackends") {
   auto originalParameters = std::make_shared<CharmmParameters>(
       apo_test::GetTopparDir() / "toppar_water_ions.str");
@@ -837,9 +818,10 @@ TEST_CASE("CharmmContextFixesAtoms") {
   const int numAtoms = ctx->getNumAtoms();
   const int numWaters = static_cast<int>(psf->getWaterMolecules().size());
 
+  // The context removes no global motion; the integrators do.
   CHECK(ctx->getNumFixedAtoms() == 0);
   CHECK(ctx->getFixedAtoms().getNumSelected() == 0);
-  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 - 3 * numWaters);
+  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 * numWaters);
 
   AtomSelection firstWater(numAtoms);
   for (int i = 0; i < 3; i++)
@@ -853,8 +835,7 @@ TEST_CASE("CharmmContextFixesAtoms") {
   CHECK(ctx->getFixedAtoms().getAtomIndices() == expectedFixedAtoms);
   CHECK(ctx->getFixedAtomsRevision() > revision);
 
-  // Fixed atoms anchor the system, and the fixed water's constraints no longer
-  // count.
+  // The fixed water's degrees of freedom and constraints no longer count.
   CHECK(ctx->getNumDegreesOfFreedom() ==
         3 * (numAtoms - 3) - 3 * (numWaters - 1));
 
@@ -892,7 +873,7 @@ TEST_CASE("CharmmContextFixesAtoms") {
   // An empty selection frees every atom.
   ctx->setFixedAtoms(AtomSelection(numAtoms));
   CHECK(ctx->getNumFixedAtoms() == 0);
-  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 - 3 * numWaters);
+  CHECK(ctx->getNumDegreesOfFreedom() == 3 * numAtoms - 3 * numWaters);
 }
 
 TEST_CASE("CharmmContextStartsFromThePsfFixedAtoms") {

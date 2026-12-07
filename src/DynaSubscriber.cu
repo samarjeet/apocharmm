@@ -15,15 +15,16 @@
 #include "Crystal.h"
 #include "CudaContainer.h"
 #include "CudaLangevinPistonIntegrator.h"
-#include "CudaLangevinThermostatIntegrator.h"
 #include "CudaLeapFrogIntegrator.h"
 #include "CudaNoseHooverIntegrator.h"
 #include "CudaVelocityVerletIntegrator.h"
-#include "CudaVerletIntegrator.h"
 #include "EnergyTable.h"
 #include "ForceManager.h"
+#include "cuda_utils.h"
+#include "gpu_utils.h"
 #include "str_utils.h"
 
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -49,6 +50,10 @@ DynaSubscriber::DynaSubscriber(const std::filesystem::path &filePath,
                                const int reportFrequency)
     : Subscriber(filePath, reportFrequency) {}
 
+bool DynaSubscriber::needsEnergies(void) const { return true; }
+
+bool DynaSubscriber::needsPressure(void) const { return true; }
+
 void DynaSubscriber::update(void) {
   this->writeBlock();
   return;
@@ -62,6 +67,27 @@ void DynaSubscriber::onPropagationStart(const unsigned long long int startStep,
   // An empty origin marks a new run.
   if (!m_StartStep.has_value())
     this->writeBlock();
+
+  return;
+}
+
+template <int blockSize>
+__global__ static void
+SquaredForcePartialSumsKernel(double *__restrict__ squaredForcePartialSums,
+                              const double *__restrict__ forces,
+                              const int forceStride, const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  double sum[1] = {0.0};
+  for (int i = index; i < numAtoms; i += stride) {
+    const double fx = forces[0 * forceStride + i];
+    const double fy = forces[1 * forceStride + i];
+    const double fz = forces[2 * forceStride + i];
+    sum[0] += fx * fx + fy * fy + fz * fz;
+  }
+
+  StoreTensorPartialSums<blockSize, 1>(squaredForcePartialSums, sum);
 
   return;
 }
@@ -83,24 +109,23 @@ void DynaSubscriber::writeBlock(void) {
   std::ostream &output =
       toStandardOutput ? std::cout : static_cast<std::ostream &>(m_FileStream);
 
-  // These integrators compute the energies and the virial in each step that
+  // These integrators compute the energies and the pressure in each step that
   // ends on a report, so a block never shows stale values.
+  const bool velocityVerlet =
+      (std::dynamic_pointer_cast<CudaVelocityVerletIntegrator>(m_Integrator) !=
+       nullptr);
+  APOCHARMM_REQUIRE(
+      velocityVerlet || std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(
+                            m_Integrator) != nullptr,
+      ApoCharmmErrorCode::NotImplemented,
+      "DynaSubscriber supports only CudaLeapFrogIntegrator, the integrators "
+      "derived from it (CudaLangevinThermostatIntegrator, "
+      "CudaNoseHooverIntegrator, and CudaLangevinPistonIntegrator), and "
+      "CudaVelocityVerletIntegrator");
   const std::shared_ptr<CudaLangevinPistonIntegrator> piston =
       std::dynamic_pointer_cast<CudaLangevinPistonIntegrator>(m_Integrator);
-  APOCHARMM_REQUIRE(
-      piston != nullptr ||
-          std::dynamic_pointer_cast<CudaLangevinThermostatIntegrator>(
-              m_Integrator) != nullptr ||
-          std::dynamic_pointer_cast<CudaNoseHooverIntegrator>(m_Integrator) !=
-              nullptr ||
-          std::dynamic_pointer_cast<CudaVelocityVerletIntegrator>(
-              m_Integrator) != nullptr ||
-          std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(m_Integrator) !=
-              nullptr,
-      ApoCharmmErrorCode::NotImplemented,
-      "DynaSubscriber supports only CudaLangevinThermostatIntegrator, "
-      "CudaNoseHooverIntegrator, CudaLangevinPistonIntegrator, "
-      "CudaVelocityVerletIntegrator, and CudaLeapFrogIntegrator");
+  const std::shared_ptr<CudaNoseHooverIntegrator> noseHoover =
+      std::dynamic_pointer_cast<CudaNoseHooverIntegrator>(m_Integrator);
 
   CudaContainer<double> &potentialEnergy =
       m_CharmmContext->getPotentialEnergy();
@@ -110,7 +135,7 @@ void DynaSubscriber::writeBlock(void) {
                     ApoCharmmErrorCode::NotImplemented,
                     "DynaSubscriber does not support composite ForceManagers");
 
-  // CHARMM's constant-pressure dynamics also prints the crystal parameters.
+  // With the piston, a block also has the crystal parameters.
   std::string_view crystal;
   if (piston != nullptr) {
     switch (m_CharmmContext->getCrystalType()) {
@@ -133,39 +158,75 @@ void DynaSubscriber::writeBlock(void) {
   const unsigned long long int completedSteps = m_Integrator->getTotNumSteps();
   const bool startsRun = !m_StartStep.has_value();
 
-  // The integrator has not computed the energies of a run's starting
-  // coordinates.
-  if (startsRun)
-    m_CharmmContext->calculateForces(false, true, true);
-
+  // When propagate() starts a run, the integrator has computed the state the
+  // run starts from. A manual update() reports the latest values the integrator
+  // holds.
   potentialEnergy.transferToHost(cudaStreamLegacy);
 
-  // getVirial() sums the virial on the host, so its host values are current.
-  const CudaContainer<double> &virial = m_CharmmContext->getVirial();
+  // The internal virial of the step's pressure, holonomic constraints included.
+  const CudaContainer<double> &virial = m_Integrator->getInternalVirial();
+
+  // The root mean square of the force components.
+  const int numAtoms = m_CharmmContext->getNumAtoms();
+  constexpr int numThreads = 256;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+  CudaContainer<double> squaredForcePartialSums(numBlocks);
+  CudaContainer<double> squaredForceSum(1);
+  cudaCheckLaunch(SquaredForcePartialSumsKernel<numThreads>
+                  <<<numBlocks, numThreads>>>(
+                      squaredForcePartialSums.getDeviceArray().data(),
+                      m_CharmmContext->getForces()->xyz(),
+                      m_CharmmContext->getForceStride(), numAtoms));
+  cudaCheckLaunch(
+      FinalizeTensorPartialSumsKernel<numThreads, 1><<<1, numThreads>>>(
+          squaredForceSum.getDeviceArray().data(),
+          squaredForcePartialSums.getDeviceArray().data(), numBlocks));
+  squaredForceSum.transferToHost(cudaStreamLegacy);
+
+  // The kinetic energy of the estimator that the integrator reports.
+  const CudaContainer<double> &kineticEnergies =
+      m_Integrator->getKineticEnergyEstimators();
 
   apo::EnergyProperties properties;
-  properties.kineticEnergy = m_CharmmContext->getKineticEnergy();
+  properties.kineticEnergy =
+      kineticEnergies[m_Integrator->usingLegacyTemperature() ? 1 : 0];
   properties.potentialEnergy = potentialEnergy[0];
   properties.totalEnergy =
       properties.potentialEnergy + properties.kineticEnergy;
-  properties.temperature = m_CharmmContext->computeTemperature();
+  properties.temperature = m_Integrator->getInstantaneousTemperature();
+  // CHARMM divides by three times the number of free atoms for velocity Verlet
+  // and by the degrees of freedom for the leapfrog integrators. Fixed atoms
+  // have no force in either case.
+  const double numComponents =
+      velocityVerlet
+          ? 3.0 * static_cast<double>(numAtoms -
+                                      m_CharmmContext->getNumFixedAtoms())
+          : static_cast<double>(m_Integrator->getNumDegreesOfFreedom());
+  properties.gradientRms = (numComponents > 0.0)
+                               ? std::sqrt(squaredForceSum[0] / numComponents)
+                               : 0.0;
+  properties.hfcTotalEnergy =
+      m_Integrator->getHighFrequencyCorrectedTotalEnergy();
+  properties.hfcKineticEnergy =
+      m_Integrator->getHighFrequencyCorrectedKineticEnergy();
+  properties.hfcCorrection = m_Integrator->getHighFrequencyCorrection();
   properties.internalVirial = (virial[0] + virial[4] + virial[8]) / 3.0;
   properties.virialKineticEnergy =
       -1.5 * (properties.internalVirial + properties.externalVirial);
   properties.volume = m_CharmmContext->getVolume();
+  properties.internalPressure =
+      m_Integrator->getInstantaneousPressureScalar()[0];
 
-  std::vector<double> pressureTensor;
+  const CudaContainer<double> &pressureTensor =
+      m_Integrator->getInstantaneousPressureTensor();
   if (piston != nullptr) {
-    const CudaContainer<double> &pressureScalar =
-        piston->getInstantaneousPressureScalar();
-    pressureScalar.transferToHost(cudaStreamLegacy);
-    properties.internalPressure = pressureScalar[0];
-    properties.surfaceTension = piston->getInstantaneousSurfaceTension();
-
-    const CudaContainer<double> &pressure =
-        piston->getInstantaneousPressureTensor();
-    pressure.transferToHost(cudaStreamLegacy);
-    pressureTensor = pressure.getHostArray();
+    properties.surfaceTension = m_Integrator->getInstantaneousSurfaceTension();
+    properties.crystalTotalEnergy = piston->getCrystalTotalEnergy();
+    properties.crystalPotentialEnergy = piston->getCrystalPotentialEnergy();
+    properties.crystalTemperature = piston->getCrystalTemperature();
+  } else if (noseHoover != nullptr) {
+    properties.crystalTotalEnergy = noseHoover->getCrystalTotalEnergy();
+    properties.crystalPotentialEnergy = noseHoover->getCrystalPotentialEnergy();
   }
 
   const unsigned long long int runStart = m_StartStep.value_or(completedSteps);

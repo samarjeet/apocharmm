@@ -268,6 +268,16 @@ std::shared_ptr<cudaStream_t> HarmonicRestraintForce<AT, CT>::getStream(void) {
 }
 
 template <typename AT, typename CT>
+bool HarmonicRestraintForce<AT, CT>::anchorsSystem(void) const {
+  for (int i = 0; i < m_NumAtoms; i++) {
+    if (m_ForceConstants[i] * m_Masses[i] != 0.0)
+      return true;
+  }
+
+  return false;
+}
+
+template <typename AT, typename CT>
 void HarmonicRestraintForce<AT, CT>::initialize(
     const int numAtoms, const std::vector<double> &boxDimensions) {
   APOCHARMM_REQUIRE(m_NumAtoms == numAtoms, ApoCharmmErrorCode::InvalidArgument,

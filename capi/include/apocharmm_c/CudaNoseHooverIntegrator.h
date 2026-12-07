@@ -34,7 +34,9 @@ extern "C" {
  * release it with @ref apo_cuda_nose_hoover_integrator_destroy. The embedded
  * base view returned by
  * @ref apo_cuda_nose_hoover_integrator_as_cuda_integrator is borrowed and
- * remains valid only until this concrete handle is destroyed.
+ * remains valid only until this concrete handle is destroyed. The temperature,
+ * pressure, frequency, and propagation functions take that base view; see
+ * @ref c_apo_cuda_integrator.
  *
  * Status calls clear the current thread's diagnostic at entry. On failure,
  * call @ref apo_last_error immediately on the same thread.
@@ -75,26 +77,11 @@ APOCHARMM_C_API void apo_cuda_nose_hoover_integrator_destroy(
     apo_cuda_nose_hoover_integrator *integrator);
 
 /**
- * @brief Sets the Nose-Hoover reference temperature.
- *
- * @param[in] integrator Borrowed live handle.
- * @param[in] temperature Finite non-negative temperature in kelvin.
- *
- * @retval APO_STATUS_OK The temperature was updated.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`, or
- * `temperature` is non-finite or negative.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_set_reference_temperature(
-    apo_cuda_nose_hoover_integrator *integrator, const double temperature);
-
-/**
  * @brief Sets the scalar Nose-Hoover coupling mass.
  *
  * @param[in] integrator Borrowed live handle.
- * @param[in] mass Finite non-negative native coupling-mass value. Its exact
- * dimensional convention is not established by the repository.
+ * @param[in] mass Finite non-negative coupling mass in kcal/mol times AKMA
+ * time squared; 100 by default, and zero turns the coupling off.
  *
  * @retval APO_STATUS_OK The scalar was copied into native storage.
  * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`, or
@@ -102,115 +89,108 @@ apo_cuda_nose_hoover_integrator_set_reference_temperature(
  * @retval APO_STATUS_CUDA_ERROR The scalar could not be copied to device
  * storage.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- *
- * @warning Zero is accepted, but active propagation divides by this value.
  */
-APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass(
+APOCHARMM_C_API apo_status apo_cuda_nose_hoover_integrator_set_thermostat_mass(
     apo_cuda_nose_hoover_integrator *integrator, const double mass);
-
-/**
- * @brief Selects the native old-temperature estimator.
- *
- * @param[in] integrator Borrowed live handle.
- * @param[in] flag `true` selects element 1 for native thermostat feedback and
- * instantaneous temperature; `false` selects element 0.
- *
- * @retval APO_STATUS_OK The selector was updated.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- */
-APOCHARMM_C_API apo_status apo_cuda_nose_hoover_integrator_use_old_temperature(
-    apo_cuda_nose_hoover_integrator *integrator, const bool flag);
-
-/**
- * @brief Resets both running-temperature values and their sample count.
- *
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK The averages were reset.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`.
- * @retval APO_STATUS_CUDA_ERROR The device array could not be reset.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_reset_average_temperature(
-    apo_cuda_nose_hoover_integrator *integrator);
-
-/**
- * @brief Returns the Nose-Hoover reference temperature.
- *
- * @param[out] temperature Non-`NULL` output receiving kelvin on success.
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output
- * pointer is `NULL`.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- *
- * @post On failure, a valid output location retains its previous contents.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_get_reference_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator);
 
 /**
  * @brief Returns the scalar Nose-Hoover coupling mass.
  *
- * @param[out] mass Non-`NULL` output receiving the native scalar on success.
+ * @param[out] mass Non-`NULL` output receiving the coupling mass in kcal/mol
+ * times AKMA time squared.
  * @param[in] integrator Borrowed live handle.
  *
  * @retval APO_STATUS_OK `*mass` was written.
  * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output
  * pointer is `NULL`.
+ * @retval APO_STATUS_CUDA_ERROR The scalar could not be transferred.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
  *
  * @post On failure, a valid output location retains its previous contents.
  */
-APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass(
+APOCHARMM_C_API apo_status apo_cuda_nose_hoover_integrator_get_thermostat_mass(
     double *mass, const apo_cuda_nose_hoover_integrator *integrator);
 
 /**
- * @brief Returns one running-temperature estimator.
+ * @brief Returns the position of the extended variable.
  *
- * @param[out] temperature Non-`NULL` output receiving kelvin on success.
+ * @param[out] position Non-`NULL` output receiving the
+ * dimensionless position.
  * @param[in] integrator Borrowed live handle.
  *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output
- * pointer is `NULL`.
- * @retval APO_STATUS_CUDA_ERROR The two-element average container could not be
- * transferred to the host.
+ * @retval APO_STATUS_OK `*position` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
+ * `NULL`.
+ * @retval APO_STATUS_CUDA_ERROR The value could not be transferred.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
  *
- * @post On failure, a valid output location retains its previous contents.
- * @note Returns element 1, the on-step estimator, when old-temperature mode is
- * enabled and element 0, the three-point estimator, otherwise, as the native
- * instantaneous-temperature selector does.
+ * @post On failure, a valid output retains its previous contents.
  */
 APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_get_average_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator);
+apo_cuda_nose_hoover_integrator_get_thermostat_position(
+    double *position, const apo_cuda_nose_hoover_integrator *integrator);
 
 /**
- * @brief Returns the native selected instantaneous temperature.
+ * @brief Returns the conserved energy of the extended system.
  *
- * @param[out] temperature Non-`NULL` output receiving kelvin on success.
+ * @param[out] energy Non-`NULL` output receiving the
+ * potential and corrected on-step kinetic energies of the atoms plus the
+ * potential and kinetic energies of the heat bath, in kcal/mol, of the
+ * latest step that computed the energies; zero before such a step.
  * @param[in] integrator Borrowed live handle.
  *
- * @retval APO_STATUS_OK `*temperature` was written.
+ * @retval APO_STATUS_OK `*energy` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
+ * `NULL`.
+ * @retval APO_STATUS_CUDA_ERROR The value could not be transferred.
+ * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
+ *
+ * @post On failure, a valid output retains its previous contents.
+ */
+APOCHARMM_C_API apo_status
+apo_cuda_nose_hoover_integrator_get_crystal_total_energy(
+    double *energy, const apo_cuda_nose_hoover_integrator *integrator);
+
+/**
+ * @brief Returns the potential energy of the heat bath.
+ *
+ * @param[out] energy Non-`NULL` output receiving `2 K_ref`
+ * times the position of the extended variable at the latest step, in
+ * kcal/mol, where `K_ref` is the reference kinetic energy.
+ * @param[in] integrator Borrowed live handle.
+ *
+ * @retval APO_STATUS_OK `*energy` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
+ * `NULL`.
+ * @retval APO_STATUS_CUDA_ERROR The value could not be transferred.
+ * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
+ *
+ * @post On failure, a valid output retains its previous contents.
+ */
+APOCHARMM_C_API apo_status
+apo_cuda_nose_hoover_integrator_get_crystal_potential_energy(
+    double *energy, const apo_cuda_nose_hoover_integrator *integrator);
+
+/**
+ * @brief Estimates a commonly used Nose-Hoover coupling mass.
+ *
+ * @param[out] mass Non-`NULL` output receiving `0.2` times the sum of the
+ * context atom masses.
+ * @param[in] integrator Borrowed live handle.
+ *
+ * @retval APO_STATUS_OK `*mass` was written.
  * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output
  * pointer is `NULL`.
  * @retval APO_STATUS_NOT_INITIALIZED No context is attached.
- * @retval APO_STATUS_CUDA_ERROR Kinetic energy could not be transferred.
+ * @retval APO_STATUS_CUDA_ERROR The masses could not be copied to the host.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
  *
+ * @post The coupling mass is unchanged.
  * @post On failure, a valid output location retains its previous contents.
  */
 APOCHARMM_C_API apo_status
-apo_cuda_nose_hoover_integrator_get_instantaneous_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator);
+apo_cuda_nose_hoover_integrator_estimate_thermostat_mass(
+    double *mass, const apo_cuda_nose_hoover_integrator *integrator);
 
 /**
  * @brief Returns the borrowed embedded base-integrator view.

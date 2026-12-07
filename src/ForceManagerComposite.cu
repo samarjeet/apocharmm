@@ -255,6 +255,18 @@ CudaContainer<double> &ForceManagerComposite::getVirial(void) {
 
 bool ForceManagerComposite::isComposite(void) const { return true; }
 
+bool ForceManagerComposite::anchorsSystem(void) const {
+  if (ForceManager::anchorsSystem())
+    return true;
+
+  for (const std::shared_ptr<ForceManager> &child : m_Children) {
+    if (child->anchorsSystem())
+      return true;
+  }
+
+  return false;
+}
+
 float ForceManagerComposite::getLambda(void) const { return m_Lambda; }
 
 int ForceManagerComposite::getCompositeSize(void) const {

@@ -16,7 +16,9 @@
 #include "Crystal.h"
 #include "CudaLangevinPistonIntegrator.h"
 #include "CudaLangevinThermostatIntegrator.h"
+#include "CudaLeapFrogIntegrator.h"
 #include "CudaNoseHooverIntegrator.h"
+#include "CudaVelocityVerletIntegrator.h"
 #include "DcdSubscriber.h"
 #include "str_utils.h"
 
@@ -34,14 +36,34 @@
 #include <string_view>
 #include <vector>
 
-RestartSubscriber::RestartSubscriber(void) : Subscriber() {}
+RestartSubscriber::RestartSubscriber(void) : Subscriber(), m_LastWrittenStep() {
+  this->setReportFrequency(0);
+}
 
 RestartSubscriber::RestartSubscriber(const std::filesystem::path &filePath)
-    : Subscriber(filePath) {}
+    : Subscriber(filePath), m_LastWrittenStep() {
+  this->setReportFrequency(0);
+}
 
+// The base constructor with a frequency would reject zero, so the frequency is
+// validated here, before the file is opened.
 RestartSubscriber::RestartSubscriber(const std::filesystem::path &filePath,
                                      const int reportFrequency)
-    : Subscriber(filePath, reportFrequency) {}
+    : Subscriber(), m_LastWrittenStep() {
+  this->setReportFrequency(reportFrequency);
+  this->setFilePath(filePath);
+  this->openFile();
+}
+
+void RestartSubscriber::setReportFrequency(const int reportFrequency) {
+  APOCHARMM_REQUIRE(reportFrequency >= 0, ApoCharmmErrorCode::InvalidArgument,
+                    "Restart report frequency must be non-negative; observed " +
+                        std::to_string(reportFrequency));
+
+  m_ReportFrequency = reportFrequency;
+
+  return;
+}
 
 void RestartSubscriber::update(void) {
   APOCHARMM_REQUIRE(!m_FilePath.empty(), ApoCharmmErrorCode::NotInitialized,
@@ -54,17 +76,26 @@ void RestartSubscriber::update(void) {
   APOCHARMM_REQUIRE(m_Integrator != nullptr, ApoCharmmErrorCode::NotInitialized,
                     "RestartSubscriber requires an integrator before update");
 
+  // A restart file records leapfrog state, with the displacement into the
+  // current coordinates, or velocity Verlet state, with the coordinates before
+  // the last step.
+  auto leapfrog =
+      std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(m_Integrator);
+  auto velocityVerlet =
+      std::dynamic_pointer_cast<CudaVelocityVerletIntegrator>(m_Integrator);
+  APOCHARMM_REQUIRE(
+      leapfrog != nullptr || velocityVerlet != nullptr,
+      ApoCharmmErrorCode::NotImplemented,
+      "RestartSubscriber supports only CudaLeapFrogIntegrator, the integrators "
+      "derived from it (CudaLangevinThermostatIntegrator, "
+      "CudaNoseHooverIntegrator, and CudaLangevinPistonIntegrator), and "
+      "CudaVelocityVerletIntegrator");
+
   auto nh = std::dynamic_pointer_cast<CudaNoseHooverIntegrator>(m_Integrator);
   auto lp =
       std::dynamic_pointer_cast<CudaLangevinPistonIntegrator>(m_Integrator);
   auto lt =
       std::dynamic_pointer_cast<CudaLangevinThermostatIntegrator>(m_Integrator);
-
-  APOCHARMM_REQUIRE(
-      nh != nullptr || lp != nullptr || lt != nullptr,
-      ApoCharmmErrorCode::NotImplemented,
-      "RestartSubscriber supports only CudaNoseHooverIntegrator, "
-      "CudaLangevinPistonIntegrator, and CudaLangevinThermostatIntegrator");
 
   APOCHARMM_REQUIRE(m_Integrator->getCharmmContext() != nullptr,
                     ApoCharmmErrorCode::NotInitialized,
@@ -79,7 +110,7 @@ void RestartSubscriber::update(void) {
 
   const std::vector<double> &box = m_CharmmContext->getBoxDimensions();
   const int natom = m_CharmmContext->getNumAtoms();
-  const int ndegf = m_CharmmContext->getNumDegreesOfFreedom();
+  const int ndegf = m_Integrator->getNumDegreesOfFreedom();
   const unsigned long long int completed = m_Integrator->getTotNumSteps();
   APOCHARMM_REQUIRE(
       natom > 0 && ndegf > 0, ApoCharmmErrorCode::NotInitialized,
@@ -114,71 +145,72 @@ void RestartSubscriber::update(void) {
   }
 
   // NSAVC is the coordinate-saving interval of the attached DCD output, or zero
-  // when no trajectory is written. The integrator's cached interval is the one
-  // it actually schedules
-  const auto &subscribers = m_Integrator->getSubscribers();
-  const auto &frequencies = m_Integrator->getReportFreqList();
-  APOCHARMM_REQUIRE(subscribers.size() == frequencies.size(),
-                    ApoCharmmErrorCode::Runtime,
-                    "Integrator subscriber and frequency lists do not match");
-
+  // when no trajectory is written. The integrator schedules each subscriber
+  // with the subscriber's own frequency.
   int nsavc = 0;
-  for (std::size_t i = 0; i < subscribers.size(); i++) {
-    if (!std::dynamic_pointer_cast<DcdSubscriber>(subscribers[i]))
+  for (const auto &subscriber : m_Integrator->getSubscribers()) {
+    if (!std::dynamic_pointer_cast<DcdSubscriber>(subscriber))
       continue;
-    APOCHARMM_REQUIRE(nsavc == 0 || nsavc == frequencies[i],
+    APOCHARMM_REQUIRE(nsavc == 0 || nsavc == subscriber->getReportFrequency(),
                       ApoCharmmErrorCode::NotImplemented,
                       "A CHARMM restart cannot encode multiple coordinate "
                       "saving frequencies");
-    nsavc = frequencies[i];
+    nsavc = subscriber->getReportFrequency();
   }
 
   std::array<double, 6> hdot{};
+  double pnh = 0.0;
   double pnhv = 0.0;
   double pnhf = 0.0;
-  std::string_view nativeKind = "NOSE_HOOVER";
+  std::string_view nativeKind = "LEAPFROG";
   std::string_view rngKind = "NONE";
   std::uint64_t rngSeed = 0;
   std::string rngState;
   if (nh) {
-    auto &velocity = nh->getNoseHooverPistonVelocity();
-    auto &force = nh->getNoseHooverPistonForce();
-    APOCHARMM_REQUIRE(velocity.size() == 1 && force.size() == 1,
+    const auto &position = nh->getThermostatPosition();
+    const auto &velocity = nh->getThermostatVelocity();
+    const auto &force = nh->getThermostatForce();
+    APOCHARMM_REQUIRE(position.size() == 1 && velocity.size() == 1 &&
+                          force.size() == 1,
                       ApoCharmmErrorCode::NotInitialized,
                       "Nose-Hoover restart state has invalid dimensions");
-    velocity.transferToHost();
-    force.transferToHost();
+    pnh = position[0];
     pnhv = velocity[0];
     pnhf = force[0];
+    nativeKind = "NOSE_HOOVER";
   } else if (lp) {
-    auto &velocity = lp->getNoseHooverPistonVelocity();
-    auto &force = lp->getNoseHooverPistonForce();
-    auto &delta = lp->getLangevinPistonDeltaPosition();
-    APOCHARMM_REQUIRE(velocity.size() == 1 && force.size() == 1 &&
+    const auto &position = lp->getThermostatPosition();
+    const auto &velocity = lp->getThermostatVelocity();
+    const auto &force = lp->getThermostatForce();
+    const auto &delta = lp->getPistonDelta();
+    APOCHARMM_REQUIRE(position.size() == 1 && velocity.size() == 1 &&
+                          force.size() == 1 &&
                           delta.size() == pistonDegreesOfFreedom,
                       ApoCharmmErrorCode::NotInitialized,
                       "Langevin-piston restart state has invalid dimensions");
-    velocity.transferToHost();
-    force.transferToHost();
-    delta.transferToHost();
+    pnh = position[0];
     pnhv = velocity[0];
     pnhf = force[0];
     for (std::size_t i = 0; i < pistonDegreesOfFreedom; i++)
       hdot[i] = delta[i];
     nativeKind = "LANGEVIN_PISTON";
     rngKind = "PHILOX4_32_10";
-    rngSeed = lp->getLangevinPistonFrictionSeed();
+    rngSeed = lp->getPistonRngSeed();
     rngState = lp->getRngStates();
   } else if (lt) {
     nativeKind = "LANGEVIN_THERMOSTAT";
     rngKind = "PHILOX4_32_10";
     rngSeed = lt->getThermostatRngSeed();
     rngState = lt->getRngStates();
+  } else if (velocityVerlet) {
+    nativeKind = "VELOCITY_VERLET";
   }
 
   auto &coordinates = m_CharmmContext->getCoordinatesChargesDP();
   auto &velocities = m_CharmmContext->getVelocitiesInverseMasses();
-  auto &deltas = m_Integrator->getCoordsDeltaPrevious();
+  const auto &deltas = (velocityVerlet != nullptr)
+                           ? velocityVerlet->getCoordsDelta()
+                           : leapfrog->getCoordsDeltaOld();
   APOCHARMM_REQUIRE(coordinates.size() == static_cast<std::size_t>(natom) &&
                         velocities.size() == static_cast<std::size_t>(natom) &&
                         deltas.size() == static_cast<std::size_t>(natom),
@@ -186,14 +218,11 @@ void RestartSubscriber::update(void) {
                     "Restart per-atom state does not match NATOM");
   coordinates.transferToHost();
   velocities.transferToHost();
-  deltas.transferToHost();
 
-  // JHSTRT counts the steps in CHARMM's running temperature average selects its
-  // two-step start when zero. An evolved snapshot starts a one-sample window
-  // without requesting that initialization
-  const int jhstrt = (completed == 0) ? 0 : 1;
-  const double avetem =
-      (completed == 0) ? 0.0 : m_CharmmContext->computeTemperature();
+  // JHSTRT counts the steps in the running temperature average AVETEM. A zero
+  // JHSTRT makes CHARMM start its integrator again when it reads the file.
+  const int jhstrt = m_Integrator->getAverageTemperatureWindowSize();
+  const double avetem = m_Integrator->getAverageTemperature();
   constexpr std::size_t width = 22;
   constexpr int precision = 15;
   constexpr std::size_t lenenp = 96;
@@ -201,8 +230,7 @@ void RestartSubscriber::update(void) {
   constexpr std::size_t lenenv = 50;
   constexpr double fmark = -999.0;
   const std::array<double, 6> xtlabc{box[0], 0.0, box[1], 0.0, 0.0, box[2]};
-  // PNH=0 resets the thermal-piston reference-energy origin
-  const std::array<double, 3> thermostat{0.0, pnhv, pnhf};
+  const std::array<double, 3> thermostat{pnh, pnhv, pnhf};
   const std::array<double, 3> fit{0.0, 0.0, avetem}; // FITA, FITP, AVETEM
   // (EPROP(I),EPRPP(I),EPRP2P(I),I=1,LENENP): CHARMM recomputes the previous
   // energies it finds set to FMARK (PEPR, KEPR2, XTLPEP, XTLKEP, XTLKP2)
@@ -216,18 +244,24 @@ void RestartSubscriber::update(void) {
   std::ostringstream output;
   output.imbue(std::locale::classic());
 
-  // Header (A4,2I6,2X,A4,2X,A4): REST, VERNUM, LDYNA, XTLTYP, NSED. READYN
+  // Header (A4,2I6,2X,A4,2X,A4): REST, VERNUM, LDYNA, XTLTYP, NSED. LDYNA is 1
+  // for the leapfrog layout and -1 for the velocity Verlet layout. READYN
   // reads at most one further A4 (the DHDGB field at offsets 28-31), so the
   // marker at offsets 32-34 is never consumed by CHARMM; it tells apoCHARMM
   // readers that the trailing RNG extension must be present
   output << "REST" << std::setw(6) << charmm::constants::vernum << std::setw(6)
-         << 1 << "  " << crystal << "          " << "APO" << '\n'
+         << ((velocityVerlet != nullptr) ? -1 : 1) << "  " << crystal
+         << "          " << "APO" << '\n'
          << '\n';
   output << std::setw(8) << 2 << " !NTITLE followed by title\n";
   output << std::left << std::setw(80)
          << "* APOCHARMM RESTART FILE; DIAGNOSTIC HISTORY RESET" << '\n'
          << std::setw(80)
-         << "* LEAPFROG STATE; RESEED WHEN SWITCHING RANDOM NUMBER GENERATORS"
+         << ((velocityVerlet != nullptr)
+                 ? "* VELOCITY VERLET STATE; RESEED WHEN SWITCHING RANDOM "
+                   "NUMBER GENERATORS"
+                 : "* LEAPFROG STATE; RESEED WHEN SWITCHING RANDOM NUMBER "
+                   "GENERATORS")
          << '\n'
          << std::right << '\n';
 
@@ -278,7 +312,8 @@ void RestartSubscriber::update(void) {
                                         width, precision);
 
   // Per-atom records, (3D22.15) each. WRIDYN's call site passes the current
-  // coordinates as XOLD and the previous leapfrog displacement as X
+  // coordinates as XOLD and, as X, the leapfrog displacement into them or the
+  // velocity Verlet coordinates before the last step
   output << "\n !XOLD, YOLD, ZOLD\n";
   for (int i = 0; i < natom; i++) {
     const std::array<double, 3> row{coordinates[i].x, coordinates[i].y,
@@ -297,7 +332,11 @@ void RestartSubscriber::update(void) {
 
   output << "\n !X, Y, Z\n";
   for (int i = 0; i < natom; i++) {
-    const std::array<double, 3> row{deltas[i].x, deltas[i].y, deltas[i].z};
+    std::array<double, 3> row{deltas[i].x, deltas[i].y, deltas[i].z};
+    if (velocityVerlet != nullptr) {
+      row = {coordinates[i].x - deltas[i].x, coordinates[i].y - deltas[i].y,
+             coordinates[i].z - deltas[i].z};
+    }
     apo::write_fixed_width_fortran_values(output, row.data(), row.size(), 3,
                                           width, precision);
   }
@@ -314,6 +353,29 @@ void RestartSubscriber::update(void) {
   m_FileStream.close();
   APOCHARMM_REQUIRE(!m_FileStream.fail(), ApoCharmmErrorCode::Runtime,
                     "Failed to write restart file: " + m_FilePath.string());
+
+  m_LastWrittenStep = completed;
+
+  return;
+}
+
+void RestartSubscriber::onPropagationStart(
+    const unsigned long long int startStep, const int numSteps) {
+  static_cast<void>(startStep);
+  static_cast<void>(numSteps);
+
+  // The periodic writes count the completed steps, whatever step the run starts
+  // from.
+  m_StartStep = 0;
+
+  return;
+}
+
+void RestartSubscriber::onPropagationEnd(void) {
+  if (m_LastWrittenStep == m_Integrator->getTotNumSteps())
+    return;
+
+  this->update();
 
   return;
 }

@@ -72,6 +72,18 @@ def check_settings() -> None:
             0.0,
             0.0,
         )
+        apo_test.assert_close(
+            "CudaMinimizer.getMinimizationWallTime default",
+            minimizer.getMinimizationWallTime(),
+            0.0,
+            0.0,
+        )
+        apo_test.assert_close(
+            "CudaMinimizer.getTotalMinimizationWallTime default",
+            minimizer.getTotalMinimizationWallTime(),
+            0.0,
+            0.0,
+        )
 
         minimizer.setStepSize(0.05)
         minimizer.setPrintFrequency(0)
@@ -194,6 +206,15 @@ def check_minimization(output_path: Path) -> None:
             apo.MinimizationExitReason.STEP_LIMIT,
         )
 
+        first_wall_time: float = minimizer.getMinimizationWallTime()
+        if not first_wall_time > 0.0:
+            raise AssertionError(f"wall time is not positive: {first_wall_time}")
+        apo_test.assert_equal(
+            "CudaMinimizer.getTotalMinimizationWallTime after one call",
+            minimizer.getTotalMinimizationWallTime(),
+            first_wall_time,
+        )
+
         final_energy: float = compute_energy(ctx)
         if not final_energy < initial_energy:
             raise AssertionError(
@@ -215,6 +236,12 @@ def check_minimization(output_path: Path) -> None:
             "CudaMinimizer.minimize exit reason with a large gradient tolerance",
             minimizer.minimize(NUM_STEPS),
             apo.MinimizationExitReason.GRADIENT_TOLERANCE,
+        )
+        apo_test.assert_close(
+            "CudaMinimizer.getTotalMinimizationWallTime after two calls",
+            minimizer.getTotalMinimizationWallTime(),
+            first_wall_time + minimizer.getMinimizationWallTime(),
+            TOLERANCE,
         )
 
         minimizer.setOutputFile(None)

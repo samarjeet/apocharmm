@@ -83,8 +83,85 @@ def check_setters_and_getters() -> None:
         THERMOSTAT_SEED,
         TOLERANCE,
     )
+    apo_test.assert_equal(
+        "CudaIntegrator.getNonbondedListUpdateFrequency default",
+        integrator.getNonbondedListUpdateFrequency(),
+        -1,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getImageUpdateFrequency default",
+        integrator.getImageUpdateFrequency(),
+        50,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getRemoveCenterOfMassFrequency default",
+        integrator.getRemoveCenterOfMassFrequency(),
+        0,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getPressureFrequency default",
+        integrator.getPressureFrequency(),
+        0,
+    )
+    apo_test.assert_close(
+        "CudaIntegrator.getEnergyChangeTolerance default",
+        integrator.getEnergyChangeTolerance(),
+        0.0,
+        TOLERANCE,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getNumDegreesOfFreedom before attachment",
+        integrator.getNumDegreesOfFreedom(),
+        0,
+    )
 
-    integrator.resetAverageTemperature()
+    integrator.setNonbondedListUpdateFrequency(5)
+    integrator.setImageUpdateFrequency(25)
+    integrator.setRemoveCenterOfMassFrequency(100)
+    integrator.setPressureFrequency(4)
+    integrator.setEnergyChangeTolerance(2.5)
+
+    apo_test.assert_equal(
+        "CudaIntegrator.getNonbondedListUpdateFrequency",
+        integrator.getNonbondedListUpdateFrequency(),
+        5,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getImageUpdateFrequency",
+        integrator.getImageUpdateFrequency(),
+        25,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getRemoveCenterOfMassFrequency",
+        integrator.getRemoveCenterOfMassFrequency(),
+        100,
+    )
+    apo_test.assert_close(
+        "CudaIntegrator.getEnergyChangeTolerance",
+        integrator.getEnergyChangeTolerance(),
+        2.5,
+        TOLERANCE,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.getPressureFrequency",
+        integrator.getPressureFrequency(),
+        4,
+    )
+    apo_test.assert_equal(
+        "CudaIntegrator.usingLegacyTemperature default",
+        integrator.usingLegacyTemperature(),
+        False,
+    )
+
+    integrator.useLegacyTemperature(True)
+    apo_test.assert_equal(
+        "CudaIntegrator.usingLegacyTemperature",
+        integrator.usingLegacyTemperature(),
+        True,
+    )
+    integrator.useLegacyTemperature(False)
+
+    integrator.resetAverages()
     apo_test.assert_close(
         "CudaLangevinThermostatIntegrator.getAverageTemperature after reset",
         integrator.getAverageTemperature(),
@@ -115,14 +192,56 @@ def check_validation() -> None:
         lambda: integrator.setReferenceTemperature(float("inf")),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Reference temperature must be finite; observed inf",
-        "CudaLangevinThermostatIntegrator.setReferenceTemperature(temperature)",
+        "CudaIntegrator.setReferenceTemperature(temperature)",
     )
     apo_test.expect_apo_error(
         "CudaLangevinThermostatIntegrator.setReferenceTemperature rejects negative temperature",
         lambda: integrator.setReferenceTemperature(-1.0),
         apo.APO_STATUS_INVALID_ARGUMENT,
         "Reference temperature must be non-negative; observed -1.000000",
-        "CudaLangevinThermostatIntegrator.setReferenceTemperature(temperature)",
+        "CudaIntegrator.setReferenceTemperature(temperature)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setPressureFrequency rejects a negative frequency",
+        lambda: integrator.setPressureFrequency(-1),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Pressure frequency must be non-negative; observed -1",
+        "CudaIntegrator.setPressureFrequency(frequency)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setNonbondedListUpdateFrequency rejects zero",
+        lambda: integrator.setNonbondedListUpdateFrequency(0),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Nonbonded-list update frequency must be nonzero; observed 0",
+        "CudaIntegrator.setNonbondedListUpdateFrequency(frequency)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setImageUpdateFrequency rejects zero",
+        lambda: integrator.setImageUpdateFrequency(0),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Image update frequency must be nonzero; observed 0",
+        "CudaIntegrator.setImageUpdateFrequency(frequency)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setRemoveCenterOfMassFrequency rejects a negative frequency",
+        lambda: integrator.setRemoveCenterOfMassFrequency(-1),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Center-of-mass removal frequency must be non-negative; observed -1",
+        "CudaIntegrator.setRemoveCenterOfMassFrequency(frequency)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setEnergyChangeTolerance rejects infinite tolerance",
+        lambda: integrator.setEnergyChangeTolerance(float("inf")),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Energy-change tolerance must be finite; observed inf",
+        "CudaIntegrator.setEnergyChangeTolerance(tolerance)",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.setEnergyChangeTolerance rejects negative tolerance",
+        lambda: integrator.setEnergyChangeTolerance(-1.0),
+        apo.APO_STATUS_INVALID_ARGUMENT,
+        "Energy-change tolerance must be non-negative; observed -1.000000",
+        "CudaIntegrator.setEnergyChangeTolerance(tolerance)",
     )
     apo_test.expect_apo_error(
         "CudaLangevinThermostatIntegrator.setThermostatFriction rejects infinite friction",
@@ -143,7 +262,21 @@ def check_validation() -> None:
         lambda: integrator.getInstantaneousTemperature(),
         apo.APO_STATUS_NOT_INITIALIZED,
         "CharmmContext must be set before computing instantaneous temperature",
-        "CudaLangevinThermostatIntegrator.getInstantaneousTemperature()",
+        "CudaIntegrator.getInstantaneousTemperature()",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.getInstantaneousPressureScalar rejects a missing pressure",
+        lambda: integrator.getInstantaneousPressureScalar(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "No pressure has been computed since the integrator was last initialized",
+        "CudaIntegrator.getInstantaneousPressureScalar()",
+    )
+    apo_test.expect_apo_error(
+        "CudaLangevinThermostatIntegrator.getAveragePressureScalar rejects empty averages",
+        lambda: integrator.getAveragePressureScalar(),
+        apo.APO_STATUS_NOT_INITIALIZED,
+        "No pressure has been averaged since the averages were last reset",
+        "CudaIntegrator.getAveragePressureScalar()",
     )
     apo_test.expect_exception(
         "CudaLangevinThermostatIntegrator.setThermostatRngSeed rejects negative seed",
@@ -205,7 +338,8 @@ def check_short_propagation() -> None:
     integrator = create_integrator()
 
     integrator.setCharmmContext(ctx)
-    integrator.resetAverageTemperature()
+    integrator.resetAverages()
+    integrator.setPressureFrequency(1)
 
     initial_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
@@ -213,8 +347,30 @@ def check_short_propagation() -> None:
 
     final_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
-    apo_test.assert_finite_temperature(
-        "CharmmContext.computeTemperature", ctx.computeTemperature()
+    # Langevin dynamics removes no global motion.
+    apo_test.assert_equal(
+        "CudaLangevinThermostatIntegrator.getNumDegreesOfFreedom",
+        integrator.getNumDegreesOfFreedom(),
+        ctx.getNumDegreesOfFreedom(),
+    )
+    apo_test.assert_equal(
+        "CudaLangevinThermostatIntegrator.getIntegratorName",
+        integrator.getIntegratorName(),
+        "CudaLangevinThermostatIntegrator",
+    )
+
+    # The only completed call makes up the total.
+    wall_time: float = integrator.getPropagationWallTime()
+    if not wall_time > 0.0:
+        raise AssertionError(f"wall time is not positive: {wall_time}")
+    apo_test.assert_equal(
+        "CudaLangevinThermostatIntegrator.getTotalPropagationWallTime",
+        integrator.getTotalPropagationWallTime(),
+        wall_time,
+    )
+    apo_test.assert_finite_scalar(
+        "CudaLangevinThermostatIntegrator.getHighFrequencyCorrectedKineticEnergy",
+        integrator.getHighFrequencyCorrectedKineticEnergy(),
     )
     apo_test.assert_finite_temperature(
         "CudaLangevinThermostatIntegrator.getInstantaneousTemperature",
@@ -223,6 +379,14 @@ def check_short_propagation() -> None:
     apo_test.assert_finite_temperature(
         "CudaLangevinThermostatIntegrator.getAverageTemperature",
         integrator.getAverageTemperature(),
+    )
+    apo_test.assert_finite_nested_sequence(
+        "CudaLangevinThermostatIntegrator.getInstantaneousPressureTensor",
+        integrator.getInstantaneousPressureTensor(),
+    )
+    apo_test.assert_finite_scalar(
+        "CudaLangevinThermostatIntegrator.getAveragePressureScalar",
+        integrator.getAveragePressureScalar(),
     )
 
     if final_coordinates_charges[0][:3] == initial_coordinates_charges[0][:3]:

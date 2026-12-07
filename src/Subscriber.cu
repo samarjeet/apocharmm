@@ -75,6 +75,12 @@ void Subscriber::setIntegrator(std::shared_ptr<CudaIntegrator> integrator) {
   return;
 }
 
+void Subscriber::setStartStep(
+    const std::optional<unsigned long long int> startStep) {
+  m_StartStep = startStep;
+  return;
+}
+
 int Subscriber::getReportFrequency(void) const { return m_ReportFrequency; }
 
 const std::filesystem::path &Subscriber::getFilePath(void) const {
@@ -83,6 +89,15 @@ const std::filesystem::path &Subscriber::getFilePath(void) const {
 
 std::filesystem::path &Subscriber::getFilePath(void) { return m_FilePath; }
 
+const std::optional<unsigned long long int> &
+Subscriber::getStartStep(void) const {
+  return m_StartStep;
+}
+
+bool Subscriber::needsEnergies(void) const { return false; }
+
+bool Subscriber::needsPressure(void) const { return false; }
+
 void Subscriber::onPropagationStart(const unsigned long long int startStep,
                                     const int numSteps) {
   static_cast<void>(startStep);
@@ -90,16 +105,7 @@ void Subscriber::onPropagationStart(const unsigned long long int startStep,
   return;
 }
 
-const std::optional<unsigned long long int> &
-Subscriber::getStartStep(void) const {
-  return m_StartStep;
-}
-
-void Subscriber::setStartStep(
-    const std::optional<unsigned long long int> startStep) {
-  m_StartStep = startStep;
-  return;
-}
+void Subscriber::onPropagationEnd(void) { return; }
 
 void Subscriber::checkPath(const std::filesystem::path &filePath) {
   const std::filesystem::path parentPath = filePath.parent_path();

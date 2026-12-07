@@ -2,6 +2,10 @@ add_library(apocharmm_c SHARED
   # C ABI utility
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/Error.cpp
 
+  # Timing
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/Timer.cpp
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/TimerProfile.cpp
+
   # Atom selections
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/AtomReference.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/AtomSelection.cpp
@@ -24,9 +28,11 @@ add_library(apocharmm_c SHARED
 
   # Integrators
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaIntegrator.cpp
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaLeapFrogIntegrator.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaLangevinPistonIntegrator.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaLangevinThermostatIntegrator.cpp
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaNoseHooverIntegrator.cpp
+  ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaVelocityVerletIntegrator.cpp
 
   # Minimizers
   ${apoCHARMM_SOURCE_DIR}/capi/src/apocharmm_c/CudaMinimizer.cpp

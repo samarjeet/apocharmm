@@ -101,6 +101,29 @@ public:
    */
   void removeForceAlongHolonomicConstraints(void);
 
+  /**
+   * @brief Removes the velocity components along the holonomic constraints.
+   *
+   * Velocity Verlet calls this on its on-step velocities after each step's
+   * second half kick and at each run start, and on the velocities it kicks by
+   * half a step for its kinetic energies and its pressure. Each water and
+   * SHAKE group solves its constraints together: the velocities change along
+   * the group's bonds, in proportion to the inverse masses that the coordinate
+   * constraints use, until the relative velocity of every constrained pair is
+   * perpendicular to its bond at the current context coordinates. A group in
+   * which no squared bond length would change by more than 2e-10 of its
+   * constrained value in one time step keeps its velocities, so a second call
+   * changes nothing. Fixed atoms keep their velocities.
+   *
+   * @param[in,out] velocities Device records whose `x`, `y`, and `z`
+   * components are velocities in angstroms per AKMA time unit, one per context
+   * atom; `w` is not read.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
+   * fails.
+   */
+  void removeVelocityAlongHolonomicConstraints(double4 *velocities);
+
 private:
   void constrainWaterMolecules(const double4 *coordsRef);
   void constrainShakeAtoms(const double4 *coordsRef);

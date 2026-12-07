@@ -34,7 +34,9 @@ extern "C" {
  *
  * Destroy the handle with
  * @ref apo_cuda_langevin_thermostat_integrator_destroy. Its embedded base view
- * is borrowed and valid only while this concrete handle remains alive.
+ * is borrowed and valid only while this concrete handle remains alive. The
+ * temperature, pressure, frequency, and propagation functions take that base
+ * view; see @ref c_apo_cuda_integrator.
  *
  * Status calls clear the current thread's diagnostic at entry. On failure,
  * call @ref apo_last_error immediately on the same thread.
@@ -75,22 +77,6 @@ APOCHARMM_C_API void apo_cuda_langevin_thermostat_integrator_destroy(
     apo_cuda_langevin_thermostat_integrator *integrator);
 
 /**
- * @brief Sets the reference temperature.
- *
- * @param[in] integrator Borrowed live handle.
- * @param[in] temperature Finite non-negative temperature in kelvin.
- *
- * @retval APO_STATUS_OK The temperature was updated.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`, or
- * `temperature` is non-finite or negative.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-    apo_cuda_langevin_thermostat_integrator *integrator,
-    const double temperature);
-
-/**
  * @brief Sets the thermostat friction coefficient.
  *
  * @param[in] integrator Borrowed live handle.
@@ -105,8 +91,9 @@ apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
  * @retval APO_STATUS_RUNTIME_ERROR Host allocation or another unexpected C++
  * exception occurred.
  *
- * @note When a context is attached and no propagation request has been made,
- * the setter immediately reinitializes concrete state.
+ * @note When a context is attached and no step has been completed, the setter
+ * immediately reinitializes concrete state as
+ * @ref apo_cuda_integrator_initialize does and can also return its statuses.
  */
 APOCHARMM_C_API apo_status
 apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
@@ -129,38 +116,6 @@ apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
 APOCHARMM_C_API apo_status
 apo_cuda_langevin_thermostat_integrator_set_thermostat_rng_seed(
     apo_cuda_langevin_thermostat_integrator *integrator, const uint64_t seed);
-
-/**
- * @brief Resets both running-temperature values and their sample count.
- *
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK The averages were reset.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`.
- * @retval APO_STATUS_CUDA_ERROR The device average array could not be reset.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_langevin_thermostat_integrator_reset_average_temperature(
-    apo_cuda_langevin_thermostat_integrator *integrator);
-
-/**
- * @brief Returns the reference temperature.
- *
- * @param[out] temperature Non-`NULL` output receiving kelvin on success.
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
- * `NULL`.
- * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
- *
- * @post On failure, a valid output retains its previous contents.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_langevin_thermostat_integrator_get_reference_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator);
 
 /**
  * @brief Returns the thermostat friction coefficient.
@@ -196,47 +151,6 @@ apo_cuda_langevin_thermostat_integrator_get_thermostat_friction(
 APOCHARMM_C_API apo_status
 apo_cuda_langevin_thermostat_integrator_get_thermostat_rng_seed(
     uint64_t *seed, const apo_cuda_langevin_thermostat_integrator *integrator);
-
-/**
- * @brief Returns the three-point running-average temperature.
- *
- * @param[out] temperature Non-`NULL` output receiving element 0 in kelvin.
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
- * `NULL`.
- * @retval APO_STATUS_CUDA_ERROR The average array could not be transferred.
- * @retval APO_STATUS_RUNTIME_ERROR The native average array does not contain
- * exactly two elements, or another unexpected exception occurred.
- *
- * @post On failure, a valid output retains its previous contents.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_langevin_thermostat_integrator_get_average_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator);
-
-/**
- * @brief Returns the instantaneous three-point temperature.
- *
- * @param[out] temperature Non-`NULL` output receiving kelvin on success.
- * @param[in] integrator Borrowed live handle.
- *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
- * `NULL`.
- * @retval APO_STATUS_NOT_INITIALIZED No context is attached.
- * @retval APO_STATUS_CUDA_ERROR Kinetic energy could not be transferred.
- * @retval APO_STATUS_RUNTIME_ERROR The kinetic-energy array does not contain
- * exactly two elements, or another unexpected exception occurred.
- *
- * @post On failure, a valid output retains its previous contents.
- */
-APOCHARMM_C_API apo_status
-apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature(
-    double *temperature,
-    const apo_cuda_langevin_thermostat_integrator *integrator);
 
 /**
  * @brief Returns the borrowed embedded base-integrator view.

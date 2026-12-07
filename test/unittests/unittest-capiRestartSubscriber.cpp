@@ -66,10 +66,11 @@ TEST_CASE("CapiRestartSubscriberConstructionAndBaseConversion") {
     CHECK(baseSubscriber == &subscriber->base);
     CHECK(baseSubscriber->object == subscriber->object);
 
-    int reportFrequency = 0;
+    // Zero writes only at the end of each propagation.
+    int reportFrequency = -1;
     CHECK(apo_subscriber_get_report_frequency(&reportFrequency,
                                               baseSubscriber) == APO_STATUS_OK);
-    CHECK(reportFrequency == 1000);
+    CHECK(reportFrequency == 0);
     CHECK(std::string(apo_last_error()).empty() == true);
   }
 
@@ -144,23 +145,23 @@ TEST_CASE("CapiRestartSubscriberValidatesCreationArguments") {
 
   subscriber = &sentinel;
   CHECK_NOTHROW((status = apo_restart_subscriber_create_with_report_frequency(
-                     &subscriber, PATH, 0)));
-  apo_test::CheckNativeError(
-      status, APO_STATUS_INVALID_ARGUMENT, "InvalidArgument",
-      "apo_restart_subscriber_create_with_report_frequency",
-      "Subscriber report frequency must be positive; observed 0",
-      "src/Subscriber.cu", "setReportFrequency");
-  CHECK(subscriber == nullptr);
-
-  subscriber = &sentinel;
-  CHECK_NOTHROW((status = apo_restart_subscriber_create_with_report_frequency(
                      &subscriber, PATH, -1)));
   apo_test::CheckNativeError(
       status, APO_STATUS_INVALID_ARGUMENT, "InvalidArgument",
       "apo_restart_subscriber_create_with_report_frequency",
-      "Subscriber report frequency must be positive; observed -1",
-      "src/Subscriber.cu", "setReportFrequency");
+      "Restart report frequency must be non-negative; observed -1",
+      "src/RestartSubscriber.cu", "setReportFrequency");
   CHECK(subscriber == nullptr);
+
+  // Zero is accepted: the writer then writes only at the end of each
+  // propagation.
+  subscriber = nullptr;
+  CHECK(apo_restart_subscriber_create_with_report_frequency(
+            &subscriber, PATH, 0) == APO_STATUS_OK);
+  REQUIRE(subscriber != nullptr);
+  CHECK(subscriber->object->getReportFrequency() == 0);
+  apo_restart_subscriber_destroy(subscriber);
+  apo_test::RemoveIfExists(PATH);
 }
 
 TEST_CASE("CapiRestartSubscriberMapsNativeConstructionFailure") {

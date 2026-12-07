@@ -364,20 +364,6 @@ APOCHARMM_C_API apo_status apo_charmm_context_set_masses(
     apo_charmm_context *context, const double *masses, const size_t masses_len);
 
 /**
- * @brief Sets the stored target temperature.
- *
- * @param[in,out] context Borrowed non-NULL context handle.
- * @param[in] temperature Temperature in kelvin. It must be finite and
- * non-negative.
- *
- * @retval APO_STATUS_OK The stored temperature was updated.
- * @retval APO_STATUS_INVALID_ARGUMENT The context handle or native object is
- * NULL, or `temperature` is non-finite or negative.
- */
-APOCHARMM_C_API apo_status apo_charmm_context_set_temperature(
-    apo_charmm_context *context, const double temperature);
-
-/**
  * @brief Sets the periodic boundary condition.
  *
  * @param[in,out] context Borrowed non-NULL context handle.
@@ -634,10 +620,12 @@ APOCHARMM_C_API apo_status apo_charmm_context_get_num_atoms(
     int *num_atoms, const apo_charmm_context *context);
 
 /**
- * @brief Returns the current degree-of-freedom count.
+ * @brief Returns the degrees of freedom of the free atoms.
  *
- * @param[out] ndegf Non-NULL output pointer. On success it receives the
- * dimensionless count.
+ * @param[out] ndegf Non-NULL output pointer. On success it receives three
+ * per free atom minus the counted holonomic constraints. The count removes
+ * no global motion; @ref apo_cuda_integrator_get_num_degrees_of_freedom
+ * reports an integrator's count.
  * @param[in] context Borrowed non-NULL context handle.
  *
  * @retval APO_STATUS_OK `*ndegf` was written.
@@ -962,25 +950,6 @@ APOCHARMM_C_API apo_status apo_charmm_context_get_force_manager(
  */
 APOCHARMM_C_API apo_status apo_charmm_context_assign_velocities_at_temperature(
     apo_charmm_context *context, const double temperature);
-
-/**
- * @brief Computes the instantaneous kinetic temperature.
- *
- * @param[out] temperature Non-NULL output pointer receiving kelvin.
- * @param[in,out] context Borrowed non-NULL context handle. Kinetic-energy
- * bookkeeping and host mirrors can be updated.
- *
- * @retval APO_STATUS_OK `*temperature` was written.
- * @retval APO_STATUS_INVALID_ARGUMENT An output pointer or context is invalid.
- * @retval APO_STATUS_NOT_INITIALIZED Atom or velocity storage is inconsistent,
- * or the degree-of-freedom count is not positive.
- * @retval APO_STATUS_CUDA_ERROR Kinetic-energy clearing, launch,
- * synchronization, or transfer failed.
- *
- * @post On failure, `*temperature` is unchanged.
- */
-APOCHARMM_C_API apo_status apo_charmm_context_compute_temperature(
-    double *temperature, apo_charmm_context *context);
 
 /**
  * @brief Computes forces, potential energy, and virial.

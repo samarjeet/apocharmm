@@ -74,6 +74,8 @@ TEST_CASE("CudaSteepestDescentMinimizerDefaultsAndValidation") {
   CHECK(minimizer.getGradientTolerance() == 0.0);
   CHECK(minimizer.getStepTolerance() == 0.0);
   CHECK(minimizer.getOutputFile().empty());
+  CHECK(minimizer.getMinimizationWallTime() == 0.0);
+  CHECK(minimizer.getTotalMinimizationWallTime() == 0.0);
 
   apo_test::CheckApoCharmmError(
       [&]() { minimizer.setStepSize(0.0); },
@@ -184,6 +186,33 @@ TEST_CASE("CudaSteepestDescentMinimizerExitReasons") {
   minimizer.setStepTolerance(0.0);
   minimizer.setEnergyTolerance(0.0);
   CHECK(minimizer.minimize(10) == MinimizationExitReason::GRADIENT_TOLERANCE);
+}
+
+TEST_CASE("CudaMinimizerWallTimesCountCompletedCalls") {
+  auto ctx = CreateContext("nacl_pair.psf", "nacl_pair.cor");
+
+  CudaSteepestDescentMinimizer minimizer;
+  minimizer.setCharmmContext(ctx);
+  minimizer.setPrintFrequency(0);
+
+  minimizer.minimize(5);
+  const double firstWallTime = minimizer.getMinimizationWallTime();
+  CHECK(firstWallTime > 0.0);
+  CHECK(minimizer.getTotalMinimizationWallTime() == firstWallTime);
+
+  minimizer.minimize(5);
+  const double secondWallTime = minimizer.getMinimizationWallTime();
+  CHECK(secondWallTime > 0.0);
+  CHECK(minimizer.getTotalMinimizationWallTime() ==
+        Approx(firstWallTime + secondWallTime));
+
+  // A call that fails counts nothing.
+  apo_test::CheckApoCharmmError(
+      [&]() { minimizer.minimize(0); }, ApoCharmmErrorCode::InvalidArgument,
+      "Number of minimization steps must be positive; observed 0");
+  CHECK(minimizer.getMinimizationWallTime() == secondWallTime);
+  CHECK(minimizer.getTotalMinimizationWallTime() ==
+        Approx(firstWallTime + secondWallTime));
 }
 
 TEST_CASE("CudaSteepestDescentMinimizerKeepsFixedAtomsInPlace") {

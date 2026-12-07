@@ -2623,7 +2623,6 @@ TEST_CASE("DistanceRestraintForcePropagatesWithLangevinThermostat",
   CHECK(integrator->getTotNumSteps() ==
         static_cast<unsigned long long int>(INTEGRATION_PROPAGATION_STEPS));
 
-  apo_test::CheckFiniteTemperature(system.context->computeTemperature());
   apo_test::CheckFiniteTemperature(integrator->getInstantaneousTemperature());
 
   const std::vector<double4> finalCoordinates =

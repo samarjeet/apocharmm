@@ -406,6 +406,18 @@ public:
    */
   std::shared_ptr<cudaStream_t> getStream(void);
 
+  /**
+   * @brief Reports whether the restraint holds the system in place.
+   *
+   * An atom whose force constant and mass or weight have a nonzero product
+   * ties the system to absolute positions, so the integrators keep the
+   * center-of-mass motion and its degrees of freedom. The answer comes from
+   * the host parameter mirrors and needs no transfer.
+   *
+   * @return `true` when any atom has `k_i * m_i != 0`.
+   */
+  bool anchorsSystem(void) const;
+
 public:
   /**
    * @brief Validates manager state and stores current box dimensions.

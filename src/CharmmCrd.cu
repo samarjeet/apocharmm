@@ -11,6 +11,7 @@
 #include "CharmmCrd.h"
 
 #include "ApoCharmmError.h"
+#include "TimerProfile.h"
 #include "str_utils.h"
 
 #include <array>
@@ -29,6 +30,8 @@ CharmmCrd::CharmmCrd(const std::filesystem::path &filePath) : Coordinates() {
 }
 
 void CharmmCrd::readCharmmCrdFile(const std::filesystem::path &filePath) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   std::string fileData = "";
   apo::read_file_into_string(fileData, filePath);
 

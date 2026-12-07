@@ -155,7 +155,7 @@ def check_construction_and_default_state(
         apo_test.assert_equal(
             "CharmmContext.getNumDegreesOfFreedom default",
             context.getNumDegreesOfFreedom(),
-            3,
+            6,
         )
         apo_test.assert_equal(
             "CharmmContext.getPeriodicBoundaryCondition default",
@@ -498,7 +498,6 @@ def check_configuration_and_initialized_state(
     force_manager: apo.ForceManager | None = None
 
     try:
-        context.setTemperature(275.0)
         context.setKappa(0.45)
         context.setCutoff(9.0)
         context.setCtonnb(7.5)
@@ -536,7 +535,7 @@ def check_configuration_and_initialized_state(
         apo_test.assert_equal(
             "CharmmContext degrees of freedom without holonomic constraints",
             context.getNumDegreesOfFreedom(),
-            3,
+            6,
         )
 
         for vdw_type in (
@@ -676,11 +675,11 @@ def check_configuration_and_initialized_state(
     return
 
 
-def check_random_velocity_assignment_and_temperature(
+def check_random_velocity_assignment(
     parameters: apo.CharmmParameters,
     psf: apo.CharmmPsf,
 ) -> None:
-    print("Checking CharmmContext random velocity assignment and temperature...")
+    print("Checking CharmmContext random velocity assignment...")
 
     first = apo.CharmmContext(psf, parameters)
     second = apo.CharmmContext(psf, parameters)
@@ -711,64 +710,9 @@ def check_random_velocity_assignment_and_temperature(
             TOLERANCE,
         )
 
-        first_temperature: float = first.computeTemperature()
-        second_temperature: float = second.computeTemperature()
-        apo_test.assert_finite_temperature(
-            "CharmmContext first computed", first_temperature
-        )
-        apo_test.assert_finite_temperature(
-            "CharmmContext second computed", second_temperature
-        )
-        apo_test.assert_close(
-            "CharmmContext deterministic computed temperature",
-            first_temperature,
-            second_temperature,
-            TOLERANCE,
-        )
-
-        first.setVelocities(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
-        apo_test.assert_close(
-            "CharmmContext zero-velocity temperature",
-            first.computeTemperature(),
-            0.0,
-            TOLERANCE,
-        )
-        first.setTemperature(0.0)
     finally:
         first.close()
         second.close()
-
-    backend = apo.ForceManager(psf, parameters)
-    backend_context: apo.CharmmContext | None = None
-
-    try:
-        backend_context = apo.CharmmContext(backend)
-        apo_test.assert_equal(
-            "CharmmContext ForceManager-constructor degrees of freedom sentinel",
-            backend_context.getNumDegreesOfFreedom(),
-            -1,
-        )
-
-        apo_test.expect_apo_error(
-            "CharmmContext.computeTemperature rejects unset degrees of freedom",
-            backend_context.computeTemperature,
-            apo.APO_STATUS_NOT_INITIALIZED,
-            "Degrees of freedom must be initialized before computing temperature",
-            "CharmmContext.computeTemperature()",
-        )
-
-        backend_context.useHolonomicConstraints(False)
-        backend_context.setVelocities(((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
-        apo_test.assert_close(
-            "CharmmContext initialized degrees-of-freedom temperature",
-            backend_context.computeTemperature(),
-            0.0,
-            TOLERANCE,
-        )
-    finally:
-        if backend_context is not None:
-            backend_context.close()
-        backend.close()
 
     return
 
@@ -789,29 +733,30 @@ def check_holonomic_constraints(
         apo_test.assert_equal(
             "water CharmmContext constrained P1 degrees of freedom",
             context.getNumDegreesOfFreedom(),
-            3,
+            6,
         )
 
         context.useHolonomicConstraints(False)
         apo_test.assert_equal(
             "water CharmmContext unconstrained P1 degrees of freedom",
             context.getNumDegreesOfFreedom(),
-            6,
+            9,
         )
 
         context.useHolonomicConstraints(True)
         apo_test.assert_equal(
             "water CharmmContext re-enabled constraints",
             context.getNumDegreesOfFreedom(),
-            3,
+            6,
         )
 
+        # The count is the same under P21; only the integrators remove less.
         context.setPeriodicBoundaryCondition(apo.PeriodicBoundaryCondition.P21)
         context.useHolonomicConstraints(True)
         apo_test.assert_equal(
             "water CharmmContext constrained P21 degrees of freedom",
             context.getNumDegreesOfFreedom(),
-            5,
+            6,
         )
     finally:
         context.close()
@@ -1056,20 +1001,6 @@ def check_validation(
         )
 
         apo_test.expect_apo_error(
-            "CharmmContext.setTemperature rejects NaN",
-            lambda: context.setTemperature(math.nan),
-            apo.APO_STATUS_INVALID_ARGUMENT,
-            "Temperature must be finite and non-negative",
-            "CharmmContext.setTemperature(temperature)",
-        )
-        apo_test.expect_apo_error(
-            "CharmmContext.setTemperature rejects negative values",
-            lambda: context.setTemperature(-1.0),
-            apo.APO_STATUS_INVALID_ARGUMENT,
-            "Temperature must be finite and non-negative",
-            "CharmmContext.setTemperature(temperature)",
-        )
-        apo_test.expect_apo_error(
             "CharmmContext.assignVelocitiesAtTemperature rejects NaN",
             lambda: context.assignVelocitiesAtTemperature(math.nan),
             apo.APO_STATUS_INVALID_ARGUMENT,
@@ -1261,7 +1192,8 @@ def check_crystal_type(parameters: apo.CharmmParameters, psf: apo.CharmmPsf) -> 
             "unequal box rejects reverse change to CUBIC",
             lambda: context.setCrystalType(apo.CrystalType.CUBIC),
             apo.APO_STATUS_INVALID_ARGUMENT,
-            "Box dimensions are incompatible with the crystal type",
+            "Box dimensions (50.000000, 51.000000, 52.000000) are incompatible "
+            "with the cubic (X == Y == Z) crystal type",
             "CharmmContext.setCrystalType(crystal_type)",
         )
         apo_test.expect_apo_error(
@@ -1363,7 +1295,7 @@ def main(argc: int, argv: list[str]) -> int:
             missing_velocity_path,
         )
         check_configuration_and_initialized_state(parameters, psf, crd)
-        check_random_velocity_assignment_and_temperature(parameters, psf)
+        check_random_velocity_assignment(parameters, psf)
         check_holonomic_constraints(parameters, water_psf_path)
         check_fixed_atoms_and_coordinate_card(parameters, psf, crd, coordinate_path)
         check_validation(parameter_path, parameters, psf, water_psf_path)

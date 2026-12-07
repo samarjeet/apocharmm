@@ -73,19 +73,21 @@ class RestartSubscriber(Subscriber):
     native Philox state. Decimal serialization is not bitwise lossless.
 
     Energy/statistics history and the thermostat reference-energy origin are
-    explicitly reset. Supported imports use ordinary leapfrog state with CUBI,
-    TETR, or ORTH cells and default CHARMM energy-selection flags. Match
-    topology, timestep, constraints, potential, and thermostat/piston
-    configuration in both programs. Configure a new RNG seed before importing a
-    foreign restart; foreign RNG state is never interpreted as apoCHARMM Philox
-    state.
+    explicitly reset. Supported imports use CUBI, TETR, or ORTH cells and
+    default CHARMM energy-selection flags. The leapfrog integrators load
+    leapfrog files (`LDYNA=1`); the velocity Verlet integrator loads its own
+    files and CHARMM files of either layout. Match topology, timestep,
+    constraints, potential, and thermostat/piston configuration in both
+    programs. Configure a new RNG seed before importing a foreign restart;
+    foreign RNG state is never interpreted as apoCHARMM Philox state.
 
     Call `CharmmContext.setCrystalType()` before writing or loading a restart.
     The context's explicit crystal type supplies the output label and must
     match the label on import. Box lengths do not select or change that type.
 
-    Native updates support `CudaNoseHooverIntegrator`,
-    `CudaLangevinPistonIntegrator`, and `CudaLangevinThermostatIntegrator`.
+    Native updates support `CudaLeapFrogIntegrator`, the integrators derived
+    from it (`CudaLangevinThermostatIntegrator`, `CudaNoseHooverIntegrator`, and
+    `CudaLangevinPistonIntegrator`), and `CudaVelocityVerletIntegrator`.
     Device-backed state is copied to host, and each transfer synchronizes the
     current CUDA device.
 
@@ -114,17 +116,19 @@ class RestartSubscriber(Subscriber):
         `os.PathLike[str]`, and `os.PathLike[bytes]`. The original Python object
         is retained in `_path`, but native file access does not borrow it.
 
-        `report_frequency=None` selects the native default of 1000 steps. An
-        explicit ordinary Python `int` must fit a signed 32-bit C `int` and be
-        positive. Booleans are rejected.
+        `report_frequency=None` selects the native default of zero, which
+        writes only when a propagation call ends. An explicit ordinary Python
+        `int` must fit a signed 32-bit C `int` and be non-negative. Booleans
+        are rejected.
 
         @param[in] path Filesystem path to create or truncate. It must encode to
         a nonempty native path; when the path has a nonempty parent path, that
         parent path must exist. Encoded bytes are passed as a null-terminated C
         string, so an embedded null byte truncates the path observed by native
         code.
-        @param[in] report_frequency Optional positive, dimensionless number of
-        propagated steps between restart replacements.
+        @param[in] report_frequency Optional non-negative, dimensionless number
+        of propagated steps between restart replacements; a positive value
+        also writes whenever the completed-step count is a multiple of it.
         @throws TypeError If `path` is not accepted by `os.fsencode()`, or an
         explicit frequency is not an `int` or is a `bool`.
         @throws UnicodeEncodeError If the platform filesystem encoding cannot

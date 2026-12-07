@@ -11,6 +11,7 @@
 #include "ForceManager.h"
 
 #include "CharmmContext.h"
+#include "TimerProfile.h"
 #include "cuda_utils.h"
 #include "gpu_utils.h"
 
@@ -21,6 +22,8 @@
 #include <utility>
 
 ForceManager::ForceManager(void) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   m_Psf = nullptr;
   m_Prm = nullptr;
 
@@ -611,6 +614,15 @@ int ForceManager::getVdwType(void) const { return m_VdwType; }
 
 bool ForceManager::isComposite(void) const { return false; }
 
+bool ForceManager::anchorsSystem(void) const {
+  for (const ForceView &forceView : m_ForceViews) {
+    if (forceView.anchorsSystem())
+      return true;
+  }
+
+  return false;
+}
+
 const std::vector<std::shared_ptr<ForceManager>> &
 ForceManager::getChildren(void) const {
   return m_Children;
@@ -621,6 +633,8 @@ std::vector<std::shared_ptr<ForceManager>> &ForceManager::getChildren(void) {
 }
 
 void ForceManager::initialize(void) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   // Some sanity checks before starting
   APOCHARMM_REQUIRE(m_Psf != nullptr, ApoCharmmErrorCode::NotInitialized,
                     "CharmmPSF must be set before initializing ForceManager");

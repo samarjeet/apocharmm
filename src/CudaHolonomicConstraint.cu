@@ -145,13 +145,15 @@ void CudaHolonomicConstraint::handleHolonomicConstraints(
 }
 
 /**
- * @brief Loads one constraint group for the minimization kernels.
+ * @brief Loads one constraint group for the minimization kernels and the
+ * velocity projection.
  *
  * Groups below `numSettles` are the waters, whose three constraints have
  * SETTLE's bond lengths. The others are the SHAKE groups, whose constraints
  * join the heavy atom to each hydrogen. The constraints of a group are in the
- * order of its PSF bonds, the order in which CHARMM sweeps them. Each sweep
- * updates the coordinates in place, so the order affects the result.
+ * order of its PSF bonds, the order in which CHARMM sweeps them. Each sweep of
+ * the minimization kernels updates its values in place, so the order affects
+ * their result.
  *
  * @return The number of constraints; `numAtoms` receives the number of atoms.
  */
@@ -462,6 +464,143 @@ void CudaHolonomicConstraint::removeForceAlongHolonomicConstraints(void) {
   APOCHARMM_REQUIRE(
       m_IterationLimitExceeded[0] == 0, ApoCharmmErrorCode::Runtime,
       "Force resetting was not accomplished in 500 SHAKE iterations");
+
+  return;
+}
+
+//
+// Removes the velocity components along the constraints, one group per thread
+// like UnweightedShakeKernel. Each atom's velocity changes along the bonds of
+// its group in proportion to its inverse mass, and the group's constraints are
+// solved together: with the bond vectors r_c and the relative velocities v_c of
+// the constrained pairs, the multipliers solve sum_d A_cd mu_d = -r_c . v_c,
+// where A_cd is r_c . r_d times the inverse masses of the atoms that the two
+// bonds share, with a minus sign for an atom at opposite ends of them.
+//
+__global__ static void RemoveVelocityAlongConstraintsKernel(
+    double4 *__restrict__ velocities, const double4 *__restrict__ coords,
+    const int4 *__restrict__ settleAtoms, const int numSettles,
+    const int4 *__restrict__ shakeAtoms, const float4 *__restrict__ shakeParams,
+    const int numShakes, const double invMassO, const double invMassH,
+    const double rOHsq, const double rHHsq, const double timeStep) {
+  // A bond counts as satisfied while its squared length would change by less
+  // than 2e-10 of the constrained value in one time step, CHARMM's tolerance
+  // for this correction. The literal is single precision, as above.
+  constexpr double tolerance = 2.0 * static_cast<double>(1.0e-10f);
+
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  for (int group = index; group < numSettles + numShakes; group += stride) {
+    int atoms[4];
+    int2 pairs[3];
+    double lengthsSq[3];
+    int numAtoms = 0;
+    const int numConstraints = LoadConstraintGroup(
+        atoms, numAtoms, pairs, lengthsSq, group, settleAtoms, numSettles,
+        shakeAtoms, shakeParams, rOHsq, rHHsq);
+
+    // The inverse masses of the coordinate constraints: SETTLE's water masses,
+    // or those of the SHAKE group, which are zero for fixed atoms.
+    double weights[4];
+    if (group < numSettles) {
+      weights[0] = invMassO;
+      weights[1] = invMassH;
+      weights[2] = invMassH;
+    } else {
+      const float4 params = shakeParams[group - numSettles];
+      weights[0] = static_cast<double>(params.x);
+      for (int k = 1; k < numAtoms; k++)
+        weights[k] = static_cast<double>(params.w);
+    }
+
+    // The multipliers start as the right-hand sides.
+    double3 bonds[3];
+    double multipliers[3];
+    bool satisfied = true;
+    for (int c = 0; c < numConstraints; c++) {
+      const int i = atoms[pairs[c].x];
+      const int j = atoms[pairs[c].y];
+      bonds[c] =
+          make_double3(coords[i].x - coords[j].x, coords[i].y - coords[j].y,
+                       coords[i].z - coords[j].z);
+      multipliers[c] = -(bonds[c].x * (velocities[i].x - velocities[j].x) +
+                         bonds[c].y * (velocities[i].y - velocities[j].y) +
+                         bonds[c].z * (velocities[i].z - velocities[j].z));
+      satisfied = satisfied && fabs(2.0 * multipliers[c]) * timeStep <
+                                   lengthsSq[c] * tolerance;
+    }
+    if (satisfied)
+      continue;
+
+    double matrix[3][3];
+    for (int c = 0; c < numConstraints; c++) {
+      for (int d = 0; d < numConstraints; d++) {
+        double weight = 0.0;
+        if (pairs[c].x == pairs[d].x)
+          weight += weights[pairs[c].x];
+        if (pairs[c].x == pairs[d].y)
+          weight -= weights[pairs[c].x];
+        if (pairs[c].y == pairs[d].x)
+          weight -= weights[pairs[c].y];
+        if (pairs[c].y == pairs[d].y)
+          weight += weights[pairs[c].y];
+        matrix[c][d] =
+            weight * (bonds[c].x * bonds[d].x + bonds[c].y * bonds[d].y +
+                      bonds[c].z * bonds[d].z);
+      }
+    }
+
+    // Gaussian elimination without pivoting, which the symmetric positive
+    // definite matrix allows.
+    for (int k = 0; k < numConstraints; k++) {
+      for (int c = k + 1; c < numConstraints; c++) {
+        const double factor = matrix[c][k] / matrix[k][k];
+        for (int d = k; d < numConstraints; d++)
+          matrix[c][d] -= factor * matrix[k][d];
+        multipliers[c] -= factor * multipliers[k];
+      }
+    }
+    for (int k = numConstraints - 1; k >= 0; k--) {
+      for (int d = k + 1; d < numConstraints; d++)
+        multipliers[k] -= matrix[k][d] * multipliers[d];
+      multipliers[k] /= matrix[k][k];
+    }
+
+    for (int c = 0; c < numConstraints; c++) {
+      const int a = pairs[c].x;
+      const int b = pairs[c].y;
+      const double factorA = weights[a] * multipliers[c];
+      const double factorB = weights[b] * multipliers[c];
+      velocities[atoms[a]].x += factorA * bonds[c].x;
+      velocities[atoms[a]].y += factorA * bonds[c].y;
+      velocities[atoms[a]].z += factorA * bonds[c].z;
+      velocities[atoms[b]].x -= factorB * bonds[c].x;
+      velocities[atoms[b]].y -= factorB * bonds[c].y;
+      velocities[atoms[b]].z -= factorB * bonds[c].z;
+    }
+  }
+
+  return;
+}
+
+void CudaHolonomicConstraint::removeVelocityAlongHolonomicConstraints(
+    double4 *velocities) {
+  const int numSettles = static_cast<int>(m_SettleAtoms.size());
+  const int numShakes = static_cast<int>(m_ShakeAtoms.size());
+  if (numSettles + numShakes == 0)
+    return;
+
+  constexpr int numThreads = 128;
+  const int numBlocks = (numSettles + numShakes + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(RemoveVelocityAlongConstraintsKernel<<<numBlocks, numThreads,
+                                                         0, *m_Stream>>>(
+      velocities, m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
+      m_SettleAtoms.getDeviceArray().data(), numSettles,
+      m_ShakeAtoms.getDeviceArray().data(),
+      m_ShakeParams.getDeviceArray().data(), numShakes, 1.0 / this->mO,
+      1.0 / this->mH, this->rOHsq, this->rHHsq, m_TimeStep));
 
   return;
 }

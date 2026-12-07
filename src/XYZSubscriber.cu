@@ -16,6 +16,7 @@
 XYZSubscriber::XYZSubscriber(const std::string &fileName)
     : Subscriber(fileName) {
   m_NumFramesWritten = 0;
+  this->setReportFrequency(10);
 }
 
 XYZSubscriber::XYZSubscriber(const std::string &fileName,

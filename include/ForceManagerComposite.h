@@ -63,7 +63,7 @@ public:
   /** @brief The selector vector contains all 0 but one 1. The index of the 1
    * (true) value is the index of the child ForceManager to be used as a
    * "driver" for the simulation */
-  virtual void setSelectorVec(const std::vector<float> &lambda);
+  virtual void setSelectorVec(const std::vector<float> &lambdas);
 
   /**
    * @brief Add a ForceManager to the composite
@@ -131,6 +131,12 @@ public:
    * @return True
    */
   bool isComposite(void) const override;
+
+  /**
+   * @return True when a force subscribed to this manager or to a child
+   * manager holds the system in place.
+   */
+  bool anchorsSystem(void) const override;
 
   /**
    * @deprecated Seems only adapted for a ForceManagerComposite with two

@@ -100,6 +100,18 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
+        lib().apo_cuda_minimizer_get_minimization_wall_time,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaMinimizer.getMinimizationWallTime()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_minimizer_get_total_minimization_wall_time,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaMinimizer.getTotalMinimizationWallTime()",
+    )
+
+    configure_status_function(
         lib().apo_cuda_minimizer_minimize,
         [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p, ctypes.c_int],
         "CudaMinimizer.minimize(num_steps)",
@@ -463,6 +475,46 @@ class CudaMinimizer(_ApoObject):
         )
 
         return float(c_tolerance.value)
+
+    def getMinimizationWallTime(self) -> float:
+        """
+        @brief Returns the wall-clock time of the last completed minimization.
+
+        @return A new Python `float`: the seconds that the last completed
+        `minimize()` call took after its argument and readiness checks,
+        or zero before the first completed call.
+        @throws RuntimeError If the wrapper has been closed.
+        @throws ApoCharmmError If native validation or output fails.
+        """
+        _initialize_prototypes()
+
+        c_wall_time: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_minimizer_get_minimization_wall_time(
+            ctypes.byref(c_wall_time), self.minimizer_handle
+        )
+
+        return float(c_wall_time.value)
+
+    def getTotalMinimizationWallTime(self) -> float:
+        """
+        @brief Returns the wall-clock time of every completed minimization.
+
+        @return A new Python `float`: the sum of
+        `getMinimizationWallTime()` over the completed calls, in seconds;
+        a call that fails adds nothing.
+        @throws RuntimeError If the wrapper has been closed.
+        @throws ApoCharmmError If native validation or output fails.
+        """
+        _initialize_prototypes()
+
+        c_wall_time: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_minimizer_get_total_minimization_wall_time(
+            ctypes.byref(c_wall_time), self.minimizer_handle
+        )
+
+        return float(c_wall_time.value)
 
     def minimize(self, num_steps: int) -> MinimizationExitReason:
         """

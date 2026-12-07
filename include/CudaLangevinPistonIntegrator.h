@@ -10,13 +10,14 @@
 
 #pragma once
 
-#include "CudaIntegrator.h"
+#include "CudaLeapFrogIntegrator.h"
 
 #include "Crystal.h"
 #include "CudaContainer.h"
+#include "CudaLangevinPistonBarostat.h"
+#include "CudaNoseHooverThermostat.h"
 
 #include <cstdint>
-#include <curand_kernel.h>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -25,10 +26,27 @@
 /**
  * @brief Propagates pressure-controlled dynamics with a Langevin piston.
  *
- * The integrator maintains one to three crystal degrees of freedom, a
- * predictor-corrector pressure loop, optional Nose-Hoover temperature
- * coupling, one Philox RNG state per crystal degree of freedom, pressure
- * tensors, and running temperature and pressure averages.
+ * The integrator runs a predictor-corrector pressure loop with optional
+ * Nose-Hoover temperature coupling, which is off by default. Its
+ * @ref CudaLangevinPistonBarostat holds the one to three crystal degrees of
+ * freedom and one Philox RNG state per degree of freedom. The piston masses
+ * are zero until `setPistonMass()` sets them, which keeps the box at its
+ * starting size. The integrator computes the pressure in every step. That
+ * pressure, from the step's two half-step displacements before the piston
+ * corrects the new one, drives the piston and is the pressure the integrator
+ * reports and averages; the temperature it reports also comes from the
+ * uncorrected displacement.
+ *
+ * After the correction, a step computes the energies of the extended system:
+ * the potential energy of the piston, the reference pressure times the
+ * volume minus the target surface tension times the area of the cell, plus
+ * the potential energy of the heat bath, `2 K_ref` times its position; the
+ * temperature of the piston's kinetic energy; and the conserved total
+ * energy, the potential and corrected on-step kinetic energies of the atoms
+ * plus the potential and kinetic energies of the piston and the bath.
+ * Without the heat bath, the total also has a high-frequency correction from
+ * the kinetic energies of the atoms and the piston at the latest half steps
+ * and the potential energy of the step before.
  *
  * Select a supported @ref CRYSTAL on @ref CharmmContext before attaching it.
  * Attachment derives and allocates piston state from the context crystal.
@@ -40,140 +58,143 @@
  * Previously borrowed container aliases must not be used across this
  * transition.
  *
- * @warning Treat the class as non-copyable. It owns a raw device RNG-state
- * allocation in addition to base CUDA streams.
+ * Fixed atoms are rejected: the piston rescales every coordinate. A step
+ * whose piston produces a non-finite or non-positive box throws and reports
+ * the step, the box, the box the step started from, and the pressure.
+ *
+ * @warning Treat the class as non-copyable. Its barostat owns a raw device
+ * RNG-state allocation, in addition to the base CUDA stream.
  * @see cuda_integrators
  */
-class CudaLangevinPistonIntegrator : public CudaIntegrator {
+class CudaLangevinPistonIntegrator : public CudaLeapFrogIntegrator {
 public:
   /**
    * @brief Constructs an unattached Langevin-piston integrator.
    *
    * @param[in] timeStep Finite positive time step in picoseconds.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `timeStep` is non-finite or not
-   * positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `timeStep` is non-finite or not positive.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if stream or
-   * fixed-state allocation fails.
+   * state allocation fails.
    * @throws std::bad_alloc If host or stream-owner allocation fails.
    * @throws std::system_error If the platform random source used for the
    * initial seed fails.
    *
-   * @post Nose-Hoover temperature coupling is enabled, the reference
-   * temperature is 300 K, the reference pressure is the 3-by-3 identity tensor
-   * in atmospheres, no context is attached, the maximum predictor-corrector
-   * count is three, and running averages are zero.
+   * @post Nose-Hoover temperature coupling is disabled, its coupling mass is
+   * 100, the reference pressure is the 3-by-3 identity tensor in atmospheres,
+   * the surface tension is zero with two surfaces, no context is attached, and
+   * the maximum predictor-corrector count is three.
    */
   CudaLangevinPistonIntegrator(const double timeStep);
 
-  /**
-   * @brief Destroys the piston integrator and its RNG-state allocation.
-   *
-   * CUDA cleanup failures are discarded and no exception escapes.
-   */
-  ~CudaLangevinPistonIntegrator(void) noexcept override;
-
 public:
   /**
-   * @brief Enables or disables Nose-Hoover temperature coupling.
-   *
-   * @param[in] usingNoseHooverThermostat `true` includes the Nose-Hoover
-   * extended variable in predictor-corrector updates; `false` omits it.
-   */
-  void useNoseHooverThermostat(const bool usingNoseHooverThermostat);
-
-  /**
-   * @brief Sets the reference temperature.
+   * @brief Sets the reference temperature and updates the piston's random
+   * forces.
    *
    * @param[in] referenceTemperature Finite non-negative temperature in kelvin.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `referenceTemperature` is
-   * non-finite or negative.
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if a selected crystal has inconsistent
-   * piston state while friction factors are recomputed.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `referenceTemperature` is non-finite or negative.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if updated
    * stochastic factors cannot be transferred.
    *
    * @post When a crystal has been selected, piston-friction factors are
    * recomputed using the new temperature.
    */
-  void setReferenceTemperature(const double referenceTemperature);
+  void setReferenceTemperature(const double referenceTemperature) override;
+
+  /**
+   * @brief Enables or disables Nose-Hoover temperature coupling.
+   *
+   * @param[in] usingNoseHooverThermostat `true` includes the Nose-Hoover
+   * extended variable in predictor-corrector updates; `false`, the default,
+   * omits it and leaves its state unchanged.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  void useNoseHooverThermostat(const bool usingNoseHooverThermostat);
 
   /**
    * @brief Sets the scalar Nose-Hoover coupling mass.
    *
-   * @param[in] noseHooverPistonMass Finite non-negative native coupling-mass
-   * value. The repository does not establish its public dimensional
-   * convention.
+   * @param[in] mass Finite non-negative coupling mass `Q`; zero turns the
+   * coupling off, also while Nose-Hoover temperature coupling is enabled.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite or
-   * negative.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite or negative.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
-   *
-   * @warning Zero is currently accepted, but propagation divides by this value
-   * when Nose-Hoover temperature coupling is enabled.
    */
-  void setNoseHooverPistonMass(const double noseHooverPistonMass);
+  void setThermostatMass(const double mass);
 
   /**
-   * @brief Sets the current Nose-Hoover extended-variable velocity.
+   * @brief Sets the position of the Nose-Hoover extended variable.
    *
-   * @param[in] noseHooverPistonVelocity Finite native extended-state value.
+   * @param[in] position Finite dimensionless position.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if device
+   * update fails.
+   */
+  void setThermostatPosition(const double position);
+
+  /**
+   * @brief Sets the current velocity of the Nose-Hoover extended variable.
+   *
+   * @param[in] velocity Finite velocity in inverse AKMA time.
    *
    * @throws ApoCharmmError With code
    * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if device
    * update fails.
    */
-  void setNoseHooverPistonVelocity(const double noseHooverPistonVelocity);
+  void setThermostatVelocity(const double velocity);
 
   /**
-   * @brief Sets the previous Nose-Hoover extended-variable velocity.
+   * @brief Sets the previous velocity of the Nose-Hoover extended variable.
    *
-   * @param[in] noseHooverPistonVelocityPrevious Finite native previous-state
-   * value.
+   * @param[in] velocityOld Finite velocity in inverse AKMA time.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if device
    * update fails.
    */
-  void setNoseHooverPistonVelocityPrevious(
-      const double noseHooverPistonVelocityPrevious);
+  void setThermostatVelocityOld(const double velocityOld);
 
   /**
-   * @brief Sets the current Nose-Hoover velocity-increment state.
+   * @brief Sets the current velocity change of the Nose-Hoover extended
+   * variable.
    *
-   * @param[in] noseHooverPistonForce Finite native increment value.
+   * @param[in] force Finite change in inverse AKMA time.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if device
    * update fails.
    *
-   * @note The propagation kernel stores a velocity increment despite the
-   * historical “force” name.
+   * @note The value is a velocity change despite the historical "force" name.
    */
-  void setNoseHooverPistonForce(const double noseHooverPistonForce);
+  void setThermostatForce(const double force);
 
   /**
-   * @brief Sets the previous Nose-Hoover velocity-increment state.
+   * @brief Sets the previous velocity change of the Nose-Hoover extended
+   * variable.
    *
-   * @param[in] noseHooverPistonForcePrevious Finite native previous-increment
-   * value.
+   * @param[in] forceOld Finite change in inverse AKMA time.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if device
    * update fails.
    */
-  void
-  setNoseHooverPistonForcePrevious(const double noseHooverPistonForcePrevious);
+  void setThermostatForceOld(const double forceOld);
 
   /**
    * @brief Sets the number of piston predictor-corrector iterations.
@@ -181,8 +202,8 @@ public:
    * @param[in] maxPredictorCorrectorIterations Positive dimensionless
    * iteration count.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is not positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is not positive.
    *
    * @note One propagated step advances the recorded piston RNG sequence
    * position once per configured iteration.
@@ -191,19 +212,11 @@ public:
   setMaxPredictorCorrectorIterations(const int maxPredictorCorrectorIterations);
 
   /**
-   * @brief Selects the on-step temperature estimator.
-   *
-   * @param[in] usingOldTemperature `true` selects kinetic-energy element 1 for
-   * native feedback and instantaneous temperature; `false` selects element 0.
-   */
-  void useOldTemperature(const bool usingOldTemperature);
-
-  /**
    * @brief Sets the reference pressure tensor.
    *
-   * @param[in] referencePressure Borrowed vector containing exactly nine finite
-   * row-major values in atmospheres, ordered `xx`, `xy`, `xz`, `yx`, `yy`,
-   * `yz`, `zx`, `zy`, `zz`. Values are copied.
+   * @param[in] referencePressureTensor Borrowed vector containing exactly nine
+   * finite row-major values in atmospheres, ordered `xx`, `xy`, `xz`, `yx`,
+   * `yy`, `yz`, `zx`, `zy`, `zz`. Values are copied.
    *
    * @throws ApoCharmmError With code
    * `ApoCharmmErrorCode::InvalidArgument` if the vector does not contain
@@ -211,27 +224,63 @@ public:
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copied
    * tensor cannot be transferred to device storage.
    */
-  void setReferencePressure(const std::vector<double> &referencePressure);
+  void setReferencePressureTensor(
+      const std::vector<double> &referencePressureTensor);
 
   /**
    * @brief Enables or disables the constant-surface-tension branch.
    *
-   * @param[in] constantSurfaceTensionFlag `true` enables the branch and `false`
-   * disables it.
+   * With the branch on, every step first sets the `xx` and `yy` reference
+   * pressures to the `zz` reference pressure minus the target surface tension
+   * over the box height, and the piston then keeps the target tension. The
+   * target is `setSurfaceTension()` times `setNumSurfaces()`.
    *
-   * @warning The current public API has no target-surface-tension setter, and
-   * the target container is not initialized after allocation. Do not enable
-   * this mode until that implementation defect is corrected.
+   * @param[in] usingConstantSurfaceTension `true` enables the branch and
+   * `false` disables it.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
    */
-  void setConstantSurfaceTension(const bool constantSurfaceTensionFlag);
+  void useConstantSurfaceTension(const bool usingConstantSurfaceTension);
+
+  /**
+   * @brief Sets the surface tension of one interface.
+   *
+   * @param[in] surfaceTension Finite surface tension in dyne per centimeter;
+   * zero by default.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `surfaceTension` is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  void setSurfaceTension(const double surfaceTension);
+
+  /**
+   * @brief Sets the number of interfaces in the cell.
+   *
+   * @param[in] numSurfaces Positive number of surfaces; two by default, the
+   * two leaflets of a membrane in a periodic cell.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `numSurfaces` is not positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  void setNumSurfaces(const int numSurfaces);
 
   /**
    * @brief Sets the Langevin-piston masses.
    *
-   * @param[in] mass Borrowed values copied in crystal-degree-of-freedom order.
-   * The vector must have exactly the active degree-of-freedom count and every
-   * value must be finite and non-negative. The exact dimensional convention is
-   * not established by the repository.
+   * Each value is a mass per Cartesian axis: the mass of a degree of freedom
+   * is three times its value for a cubic cell, twice the first value and once
+   * the second for a tetragonal cell, and its value for an orthorhombic cell.
+   * The masses are zero until this call, which keeps the box at its starting
+   * size.
+   *
+   * @param[in] mass Borrowed values copied in crystal-degree-of-freedom order:
+   * one finite non-negative mass in atomic mass units per degree of freedom,
+   * one for a cubic, two for a tetragonal, and three for an orthorhombic cell.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if no
    * context with a supported crystal type has been attached.
@@ -240,10 +289,12 @@ public:
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if masses,
    * inverse masses, or derived friction factors cannot be transferred.
    *
-   * @post A zero mass stores an inverse mass of zero and disables motion of the
-   * corresponding piston degree of freedom.
+   * @post A zero mass stores an inverse mass of zero: the pressure and the
+   * random forces no longer act on that degree of freedom, and a displacement
+   * it already has shrinks by the friction factor every step or, without
+   * friction, keeps moving the box at a constant rate.
    */
-  void setLangevinPistonMass(const std::vector<double> &mass);
+  void setPistonMass(const std::vector<double> &mass);
 
   /**
    * @brief Sets the Langevin-piston RNG seed.
@@ -255,7 +306,7 @@ public:
    *
    * @post The existing sequence position is preserved.
    */
-  void setLangevinPistonFrictionSeed(const std::uint64_t seed);
+  void setPistonRngSeed(const std::uint64_t seed);
 
   /**
    * @brief Sets the piston RNG sequence position.
@@ -297,93 +348,119 @@ public:
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if stochastic
    * forcing factors cannot be transferred to device storage.
    */
-  void setLangevinPistonFriction(const double pgamma);
-
-  /**
-   * @brief Resets temperature and pressure running averages.
-   *
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if any running
-   * average cannot be reset on the device.
-   *
-   * @post The sample count, both temperature values, all nine pressure-tensor
-   * values, and the scalar pressure average are zero.
-   */
-  void resetAverages(void);
+  void setPistonFriction(const double pgamma);
 
 public:
-  /** @brief Returns the reference temperature.
-   * @return The stored temperature in kelvin.
+  /**
+   * @brief Returns the name of the integrator's class.
+   *
+   * @return `"CudaLangevinPistonIntegrator"`.
    */
-  double getReferenceTemperature(void) const;
+  const char *getIntegratorName(void) const override;
 
-  /** @brief Returns the native temperature-estimator selector.
-   * @return `true` for element 1 and `false` for element 0.
+  /**
+   * @brief Reports whether Nose-Hoover temperature coupling is enabled.
+   *
+   * @return `true` when the predictor-corrector updates include the heat bath.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
    */
-  bool usingOldTemperature(void) const;
+  bool usingNoseHooverThermostat(void) const;
 
-  /** @brief Returns the scalar Nose-Hoover coupling-mass container.
-   * @return Borrowed const alias to a one-element container.
+  /**
+   * @brief Returns the scalar Nose-Hoover coupling-mass container.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonMass(void) const;
+  const CudaContainer<double> &getThermostatMass(void) const;
 
-  /** @brief Returns the current Nose-Hoover velocity container.
-   * @return Borrowed const alias to a one-element container.
+  /**
+   * @brief Returns the position of the Nose-Hoover extended variable.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonVelocity(void) const;
+  const CudaContainer<double> &getThermostatPosition(void) const;
 
-  /** @brief Returns the previous Nose-Hoover velocity container.
-   * @return Borrowed const alias to a one-element container.
+  /**
+   * @brief Returns the current Nose-Hoover velocity container.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonVelocityPrevious(void) const;
+  const CudaContainer<double> &getThermostatVelocity(void) const;
 
-  /** @brief Returns the current Nose-Hoover increment container.
-   * @return Borrowed const alias to a one-element container.
+  /**
+   * @brief Returns the previous Nose-Hoover velocity container.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonForce(void) const;
+  const CudaContainer<double> &getThermostatVelocityOld(void) const;
 
-  /** @brief Returns the previous Nose-Hoover increment container.
-   * @return Borrowed const alias to a one-element container.
+  /**
+   * @brief Returns the current Nose-Hoover velocity-change container.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonForcePrevious(void) const;
+  const CudaContainer<double> &getThermostatForce(void) const;
 
-  /** @brief Returns the piston predictor-corrector iteration count.
+  /**
+   * @brief Returns the previous Nose-Hoover velocity-change container.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
+   */
+  const CudaContainer<double> &getThermostatForceOld(void) const;
+
+  /**
+   * @brief Returns the piston predictor-corrector iteration count.
+   *
    * @return A positive dimensionless count.
    */
   int getMaxPredictorCorrectorIterations(void) const;
 
   /**
-   * @brief Returns both kinetic-energy estimators.
-   *
-   * @return Borrowed const alias to a two-element container in kilocalories per
-   * mole. Element 0 is the three-point estimator and element 1 is the on-step
-   * estimator.
-   */
-  const CudaContainer<double> &getKineticEnergy(void) const;
-
-  /**
-   * @brief Returns both running-temperature estimators.
-   *
-   * @return Borrowed const alias to a two-element container in kelvin with the
-   * same estimator order as `getKineticEnergy()`.
-   */
-  const CudaContainer<double> &getAverageTemperature(void) const;
-
-  /**
-   * @brief Returns the declared old-temperature average container.
-   *
-   * @return A borrowed const container alias.
-   *
-   * @warning The current repository declares this function but provides no
-   * definition. ODR-use causes a link failure.
-   */
-  const CudaContainer<double> &getAverageOldTemperature(void) const;
-
-  /**
    * @brief Returns the reference pressure tensor.
    *
-   * @return Borrowed const alias to nine row-major values in atmospheres.
+   * @return Borrowed const alias to nine row-major values in atmospheres whose
+   * host values are refreshed from the device.
    */
   const CudaContainer<double> &getReferencePressureTensor(void) const;
+
+  /**
+   * @brief Reports whether the constant-surface-tension branch is enabled.
+   *
+   * @return `true` when the lateral reference pressures follow the normal
+   * one.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  bool usingConstantSurfaceTension(void) const;
+
+  /**
+   * @brief Returns the surface tension of one interface.
+   *
+   * @return The value in dyne per centimeter.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  double getSurfaceTension(void) const;
+
+  /**
+   * @brief Returns the number of interfaces in the cell.
+   *
+   * @return A positive count.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
+   */
+  int getNumSurfaces(void) const;
 
   /**
    * @brief Returns the attached context's authoritative crystal symmetry.
@@ -397,97 +474,85 @@ public:
   /**
    * @brief Returns the Langevin-piston mass array.
    *
-   * @return Borrowed const alias with one, two, or three values in active
-   * crystal-degree-of-freedom order, or an empty container before crystal
-   * configuration.
+   * @return Borrowed const alias with one, two, or three masses per Cartesian
+   * axis, as set, in active crystal-degree-of-freedom order, or an empty
+   * container before crystal configuration. Host values are refreshed from
+   * the device.
    */
-  const CudaContainer<double> &getLangevinPistonMass(void) const;
+  const CudaContainer<double> &getPistonMass(void) const;
 
-  /** @brief Returns on-step piston positions.
-   * @return Borrowed const alias to one, two, or three values in angstroms.
+  /**
+   * @brief Returns the Langevin-piston friction coefficient.
+   *
+   * @return The friction in inverse picoseconds.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * piston state no longer matches the context crystal type.
    */
-  const CudaContainer<double> &getLangevinPistonOnStepPosition(void) const;
+  double getPistonFriction(void) const;
 
-  /** @brief Returns half-step piston positions.
-   * @return Borrowed const alias to one, two, or three values in angstroms.
+  /**
+   * @brief Returns on-step piston positions.
+   *
+   * @return Borrowed const alias to one, two, or three values in angstroms
+   * whose host values are refreshed from the device.
    */
-  const CudaContainer<double> &getLangevinPistonHalfStepPosition(void) const;
+  const CudaContainer<double> &getPistonPosition(void) const;
+
+  /**
+   * @brief Returns half-step piston positions.
+   *
+   * @return Borrowed const alias to one, two, or three values in angstroms
+   * whose host values are refreshed from the device.
+   */
+  const CudaContainer<double> &getPistonPositionHalfStep(void) const;
 
   /**
    * @brief Returns on-step piston velocities.
    *
    * @return Borrowed const alias to one, two, or three values in angstroms per
-   * AKMA time.
+   * AKMA time whose host values are refreshed from the device.
    */
-  const CudaContainer<double> &getLangevinPistonOnStepVelocity(void) const;
+  const CudaContainer<double> &getPistonVelocity(void) const;
 
   /**
-   * @brief Returns half-step piston velocity storage.
+   * @brief Returns current piston position increments.
    *
-   * @return Borrowed const alias to one, two, or three values.
+   * @return Borrowed const alias to angstrom-valued increments whose host
+   * values are refreshed from the device.
+   */
+  const CudaContainer<double> &getPistonDelta(void) const;
+
+  /**
+   * @brief Returns previous piston position increments.
    *
-   * @warning The current propagation path allocates and zeroes this container
-   * but does not update it.
+   * @return Borrowed const alias to angstrom-valued increments whose host
+   * values are refreshed from the device.
    */
-  const CudaContainer<double> &getLangevinPistonHalfStepVelocity(void) const;
+  const CudaContainer<double> &getPistonDeltaOld(void) const;
 
-  /** @brief Returns current piston position increments.
-   * @return Borrowed const alias to angstrom-valued increments.
+  /**
+   * @brief Returns predicted piston position increments.
+   *
+   * @return Borrowed const alias to angstrom-valued increments whose host
+   * values are refreshed from the device.
    */
-  const CudaContainer<double> &getLangevinPistonDeltaPosition(void) const;
-
-  /** @brief Returns previous piston position increments.
-   * @return Borrowed const alias to angstrom-valued increments.
-   */
-  const CudaContainer<double> &
-  getLangevinPistonDeltaPositionPrevious(void) const;
-
-  /** @brief Returns predicted piston position increments.
-   * @return Borrowed const alias to angstrom-valued increments.
-   */
-  const CudaContainer<double> &
-  getLangevinPistonDeltaPositionPredicted(void) const;
+  const CudaContainer<double> &getPistonDeltaPredicted(void) const;
 
   /**
    * @brief Returns piston delta-pressure values.
    *
    * @return Borrowed const alias to one, two, or three values in atmospheres
-   * per angstrom.
+   * per angstrom whose host values are refreshed from the device.
    */
-  const CudaContainer<double> &getLangevinPistonDeltaPressure(void) const;
+  const CudaContainer<double> &getPistonPressureDifference(void) const;
 
   /**
-   * @brief Returns the instantaneous pressure tensor.
+   * @brief Returns the piston RNG seed.
    *
-   * @return Borrowed const alias to nine row-major values in atmospheres.
-   */
-  const CudaContainer<double> &getInstantaneousPressureTensor(void) const;
-
-  /**
-   * @brief Returns the instantaneous scalar pressure.
-   *
-   * @return Borrowed const alias to one value in atmospheres.
-   */
-  const CudaContainer<double> &getInstantaneousPressureScalar(void) const;
-
-  /**
-   * @brief Returns the running-average pressure tensor.
-   *
-   * @return Borrowed const alias to nine row-major values in atmospheres.
-   */
-  const CudaContainer<double> &getAveragePressureTensor(void) const;
-
-  /**
-   * @brief Returns the running-average scalar pressure.
-   *
-   * @return Borrowed const alias to one value in atmospheres.
-   */
-  const CudaContainer<double> &getAveragePressureScalar(void) const;
-
-  /** @brief Returns the piston RNG seed.
    * @return The dimensionless 64-bit seed.
    */
-  std::uint64_t getLangevinPistonFrictionSeed(void) const;
+  std::uint64_t getPistonRngSeed(void) const;
 
   /**
    * @brief Returns the recorded piston RNG sequence position.
@@ -503,232 +568,186 @@ public:
    * @return A newly allocated string containing the position and one Philox
    * state per active crystal degree of freedom.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if no crystal is configured or RNG
-   * state is absent.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if no
+   * crystal is configured or RNG state is absent.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if stream
    * synchronization or device-to-host copying fails.
    * @throws std::bad_alloc If host state or result allocation fails.
    */
   std::string getRngStates(void) const;
 
-  /** @brief Returns mutable Nose-Hoover coupling-mass storage.
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
+  /**
+   * @brief Returns the conserved energy of the extended system.
+   *
+   * @return The potential and corrected on-step kinetic energies of the atoms
+   * plus the potential and kinetic energies of the piston and the heat bath,
+   * with the high-frequency correction when the bath is off, in kcal/mol, of
+   * the latest step that computed it; zero before such a step.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
+   * fails.
    */
-  CudaContainer<double> &getNoseHooverPistonMass(void);
-
-  /** @brief Returns mutable current Nose-Hoover velocity storage.
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonVelocity(void);
-
-  /** @brief Returns mutable previous Nose-Hoover velocity storage.
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonVelocityPrevious(void);
-
-  /** @brief Returns mutable current Nose-Hoover increment storage.
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonForce(void);
-
-  /** @brief Returns mutable previous Nose-Hoover increment storage.
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonForcePrevious(void);
-
-  /** @brief Returns mutable two-estimator kinetic-energy storage.
-   * @return Borrowed mutable alias to the two-element container.
-   * @warning Preserve the estimator layout.
-   */
-  CudaContainer<double> &getKineticEnergy(void);
-
-  /** @brief Returns mutable two-estimator running-temperature storage.
-   * @return Borrowed mutable alias to the two-element container.
-   * @warning Preserve the estimator layout.
-   */
-  CudaContainer<double> &getAverageTemperature(void);
+  double getCrystalTotalEnergy(void) const;
 
   /**
-   * @brief Returns the declared mutable old-temperature average container.
+   * @brief Returns the potential energy of the piston and the heat bath.
    *
-   * @return A borrowed mutable container alias.
+   * @return The reference pressure times the volume, minus the target surface
+   * tension times the area of the cell, plus `2 K_ref` times the bath
+   * position, at the latest step, in kcal/mol.
    *
-   * @warning The current repository declares this function but provides no
-   * definition. ODR-use causes a link failure.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
+   * fails.
    */
-  CudaContainer<double> &getAverageOldTemperature(void);
+  double getCrystalPotentialEnergy(void) const;
 
   /**
-   * @brief Computes the selected instantaneous temperature.
+   * @brief Returns the temperature of the piston.
    *
-   * @return Kinetic-energy element 1 in kelvin when old-temperature mode is
-   * active, or element 0 in kelvin otherwise.
+   * @return Twice the kinetic energy of the piston's on-step velocities over
+   * Boltzmann's constant times the piston degrees of freedom, at the latest
+   * step, in kelvin.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if no context is attached.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if kinetic
-   * energy cannot be transferred to the host.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
+   * fails.
    */
-  double getInstantaneousTemperature(void);
-
-  /** @brief Returns mutable reference-pressure storage.
-   * @return Borrowed mutable alias to nine row-major atmosphere values.
-   * @warning Preserve the nine-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getReferencePressureTensor(void);
-
-  /** @brief Returns mutable Langevin-piston mass storage.
-   * @return Borrowed mutable alias in active crystal-degree-of-freedom order.
-   * @warning Preserve the active length and matching inverse-mass state.
-   */
-  CudaContainer<double> &getLangevinPistonMass(void);
-
-  /** @brief Returns mutable on-step piston-position storage.
-   * @return Borrowed mutable alias to angstrom-valued positions.
-   */
-  CudaContainer<double> &getLangevinPistonOnStepPosition(void);
-
-  /** @brief Returns mutable half-step piston-position storage.
-   * @return Borrowed mutable alias to angstrom-valued positions.
-   */
-  CudaContainer<double> &getLangevinPistonHalfStepPosition(void);
-
-  /** @brief Returns mutable on-step piston-velocity storage.
-   * @return Borrowed mutable alias to values in angstroms per AKMA time.
-   */
-  CudaContainer<double> &getLangevinPistonOnStepVelocity(void);
+  double getCrystalTemperature(void) const;
 
   /**
-   * @brief Returns mutable half-step piston-velocity storage.
+   * @brief Estimates a commonly used Nose-Hoover coupling mass.
    *
-   * @return Borrowed mutable alias to the allocated crystal-sized container.
-   * @warning The current propagation path does not update this container.
+   * @return `0.2` times the sum of the context atom masses.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * no context is attached.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the masses
+   * cannot be copied to the host.
    */
-  CudaContainer<double> &getLangevinPistonHalfStepVelocity(void);
-
-  /** @brief Returns mutable current piston-increment storage.
-   * @return Borrowed mutable alias to angstrom-valued increments.
-   */
-  CudaContainer<double> &getLangevinPistonDeltaPosition(void);
-
-  /** @brief Returns mutable previous piston-increment storage.
-   * @return Borrowed mutable alias to angstrom-valued increments.
-   */
-  CudaContainer<double> &getLangevinPistonDeltaPositionPrevious(void);
-
-  /** @brief Returns mutable predicted piston-increment storage.
-   * @return Borrowed mutable alias to angstrom-valued increments.
-   */
-  CudaContainer<double> &getLangevinPistonDeltaPositionPredicted(void);
-
-  /** @brief Returns mutable piston delta-pressure storage.
-   * @return Borrowed mutable alias to atmosphere-per-angstrom values.
-   */
-  CudaContainer<double> &getLangevinPistonDeltaPressure(void);
-
-  /** @brief Returns mutable instantaneous pressure-tensor storage.
-   * @return Borrowed mutable alias to nine row-major atmosphere values.
-   */
-  CudaContainer<double> &getInstantaneousPressureTensor(void);
-
-  /** @brief Returns mutable instantaneous scalar-pressure storage.
-   * @return Borrowed mutable alias to one atmosphere value.
-   */
-  CudaContainer<double> &getInstantaneousPressureScalar(void);
-
-  /** @brief Returns mutable average pressure-tensor storage.
-   * @return Borrowed mutable alias to nine row-major atmosphere values.
-   */
-  CudaContainer<double> &getAveragePressureTensor(void);
-
-  /** @brief Returns mutable average scalar-pressure storage.
-   * @return Borrowed mutable alias to one atmosphere value.
-   */
-  CudaContainer<double> &getAveragePressureScalar(void);
+  double estimateThermostatMass(void) const;
 
   /**
-   * @brief Computes the instantaneous planar surface tension.
+   * @brief Estimates a commonly used piston mass per Cartesian axis.
    *
-   * @return `0.5 * Lz * (Pzz - 0.5 * (Pxx + Pyy))` converted to dyne per
-   * centimeter.
+   * @return `0.02` times the sum of the context atom masses.
    *
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if no
-   * context is attached.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the pressure
-   * tensor cannot be transferred to the host.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * no context is attached.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the masses
+   * cannot be copied to the host.
    */
-  double getInstantaneousSurfaceTension(void);
+  double estimatePistonMass(void) const;
 
 protected:
   /**
    * @brief Validates the context crystal and box and initializes
    * pressure-controlled state.
    *
-   * First attachment or a changed crystal layout allocates piston storage,
-   * computes default crystal-sized masses, and resets piston/thermostat dynamic
-   * history and phase averages. The scalar Nose-Hoover mass, reference
-   * settings, friction coefficient, seed, and RNG sequence position are
-   * preserved. RNG states and particle displacement history are rebuilt from
-   * current state; particle velocities are retained. Configure custom
-   * crystal-sized masses after this call. Reinitializing the same layout
-   * preserves configured masses, friction, and the existing
-   * extended-variable/average behavior.
-   * A failed layout rebuild invalidates the derived piston-size marker, so
-   * state access remains blocked until a subsequent initialization succeeds; a
-   * failed reinitialization of the current layout leaves it usable.
+   * First attachment or a changed crystal layout allocates piston storage
+   * with zero masses and resets the piston history and the averages. Every
+   * initialization puts the heat bath at rest and updates the friction
+   * factors. The scalar Nose-Hoover mass, reference settings, friction
+   * coefficient, seed, and RNG sequence position are preserved. RNG states
+   * and particle displacement history are rebuilt from current state.
+   * Particle velocities are retained, except that with holonomic constraints
+   * the leapfrog start-up recomputes them from the constrained start-up
+   * displacements. Configure crystal-sized masses after this call.
+   * Reinitializing the same layout preserves configured masses, friction,
+   * the piston displacements, and the averages. A failed layout rebuild
+   * invalidates the derived piston-size marker, so state access remains
+   * blocked until a subsequent initialization succeeds; a failed
+   * reinitialization of the current layout leaves it usable.
    */
   void initializeImpl(void) override;
-
-  /**
-   * @brief Restores box, piston, thermostat, displacement, and RNG state from a
-   * restart whose crystal type equals the context's.
-   *
-   * @param[in] rstFilePath Borrowed restart-file path. The path is not
-   * canonicalized or retained.
-   */
-  void initializeFromRestartFileImpl(
-      const std::filesystem::path &rstFilePath) override;
 
   /** @brief Executes one synchronized pressure-controlled step. */
   void propagateOneStepImpl(void) override;
 
+  /**
+   * @brief Sizes the predicted displacements, the barostat's reduction
+   * workspace, and the leapfrog arrays.
+   *
+   * @param[in] numAtoms Non-negative number of context atoms.
+   */
+  void resizeAtomArrays(const int numAtoms) override;
+
+  /**
+   * @brief Removes the center-of-mass motion of the displacements and puts
+   * the heat bath at rest when it is enabled.
+   */
+  void removeCenterOfMassMotion(void) override;
+
+  /**
+   * @brief Computes the state a run starts from and, for a new trajectory,
+   * the estimates of the extended-system energies before the start.
+   *
+   * @param[in] energiesNeeded Whether a starting subscriber needs energies.
+   * @param[in] pressureNeeded Whether a starting subscriber needs the
+   * pressure.
+   */
+  void computeRunStartState(const bool energiesNeeded,
+                            const bool pressureNeeded) override;
+
+  /**
+   * @brief Rejects state cached for a different context crystal layout.
+   *
+   * Before attachment this is a no-op, preserving constructor inspection and
+   * scalar configuration. A stale or failed layout throws NotInitialized with
+   * instructions to reinitialize. The base and leapfrog state getters, restart
+   * loading, and propagation dispatch this override, including through a
+   * base-class handle.
+   */
+  void requireCurrentState(void) const override;
+
+  /**
+   * @brief Reports that every step computes the pressure, which drives the
+   * piston.
+   *
+   * @return `true`.
+   */
+  bool isPressureDueAfterStep(void) const override;
+
+  /**
+   * @brief Returns the integrator name recorded in apoCHARMM restart files.
+   *
+   * @return `LANGEVIN_PISTON`.
+   */
+  std::string getRestartKind(void) const override;
+
+  /**
+   * @brief Rejects piston displacements beyond the active degrees of freedom
+   * and thermostat state that a disabled thermostat cannot hold.
+   *
+   * @param[in] snapshot Parsed restart file.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotImplemented` if
+   * the snapshot has displacements for inactive cell components.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * a CHARMM file carries Nose-Hoover state while the thermostat is disabled.
+   */
+  void
+  validateRestartSnapshot(const apo::RestartSnapshot &snapshot) const override;
+
+  /**
+   * @brief Restores the piston RNG states of an apoCHARMM restart file, or
+   * starts a new sequence with the configured seed for a CHARMM file.
+   *
+   * @param[in] snapshot Parsed restart file.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the restored state count does not equal the piston degrees of freedom.
+   */
+  void restoreRestartRng(const apo::RestartSnapshot &snapshot) override;
+
+  /**
+   * @brief Installs the file's piston displacements and the position,
+   * velocity, and velocity change of the Nose-Hoover extended variable.
+   *
+   * @param[in] snapshot Parsed restart file.
+   */
+  void
+  restoreRestartExtendedState(const apo::RestartSnapshot &snapshot) override;
+
 protected:
-  /**
-   * @brief Copies decoded piston RNG state to device storage.
-   *
-   * @param[in] position Dimensionless sequence position.
-   * @param[in] states Borrowed states copied during the call.
-   */
-  void setRngStateData(const unsigned long long int position,
-                       const std::vector<curandStatePhilox4_32_10_t> &states);
-
-  /**
-   * @brief Computes the default numeric Nose-Hoover coupling mass.
-   *
-   * @return `0.2` times the sum of context atom masses.
-   */
-  double computeNoseHooverPistonMass(void);
-
-  /**
-   * @brief Computes the default numeric Langevin-piston mass.
-   *
-   * @return `0.02` times the sum of context atom masses.
-   */
-  double computeLangevinPistonMass(void);
-
-  /**
-   * @brief Allocates and resets every crystal-sized piston container.
-   *
-   * @pre The piston degree-of-freedom count is one, two, or three.
-   */
-  void allocateLangevinPistonVariables(void);
-
   /**
    * @brief Validates context crystal/box and derives the required piston size.
    *
@@ -736,192 +755,51 @@ protected:
    * @throws ApoCharmmError If the context is absent, its crystal is unset, or
    * the finite positive box dimensions do not match the declared symmetry.
    */
-  int getContextPistonDegreesOfFreedom(void) const;
-
-  /**
-   * @brief Rejects state cached for a different context crystal layout.
-   *
-   * Before attachment this is a no-op, preserving constructor inspection and
-   * scalar configuration. A stale or failed layout throws NotInitialized with
-   * instructions to reinitialize. Base history and lifecycle entry points
-   * dispatch this override, including calls made through a base-class handle.
-   */
-  void requireCurrentState(void) const override;
-
-  /** @brief Initializes one Philox state per piston degree of freedom. */
-  void initializeRng(void);
-
-  /** @brief Removes mass-weighted center-of-mass displacement. */
-  void removeCenterOfMassMotion(void);
-
-  /**
-   * @brief Allocates raw device storage for `n` piston RNG states.
-   *
-   * @param[in] n Number of states.
-   */
-  void alloc(const int n);
-
-  /** @brief Releases raw piston RNG-state storage. */
-  void dealloc(void);
+  int computePistonDegreesOfFreedom(void) const;
 
 protected:
   /** @brief Selects whether predictor-corrector updates include Nose-Hoover. */
   bool m_UsingNoseHooverThermostat;
 
-  /** @brief Stores the reference temperature in kelvin. */
-  double m_ReferenceTemperature;
-
-  /** @brief Stores the one-element Nose-Hoover coupling mass. */
-  CudaContainer<double> m_NoseHooverPistonMass;
-
-  /** @brief Stores the current one-element Nose-Hoover velocity. */
-  CudaContainer<double> m_NoseHooverPistonVelocity;
-
-  /** @brief Stores the previous Nose-Hoover velocity. */
-  CudaContainer<double> m_NoseHooverPistonVelocityPrevious;
-
-  /** @brief Stores the current Nose-Hoover velocity increment. */
-  CudaContainer<double> m_NoseHooverPistonForce;
-
-  /** @brief Stores the previous Nose-Hoover velocity increment. */
-  CudaContainer<double> m_NoseHooverPistonForcePrevious;
+  /** @brief Holds the state and kernels of the Nose-Hoover heat bath. */
+  CudaNoseHooverThermostat m_NoseHooverThermostat;
 
   /** @brief Stores one predicted displacement record per context atom. */
   CudaContainer<double4> m_CoordsDeltaPredicted;
 
-  /** @brief Stores per-atom holonomic-constraint forces. */
-  CudaContainer<double4> m_HolonomicConstraintForces;
+  /** @brief Holds the state and kernels of the Langevin piston. */
+  CudaLangevinPistonBarostat m_LangevinPistonBarostat;
 
   /**
-   * @brief Stores component-major pressure-related reduction partial sums.
-   *
-   * For a reduction with `numBlocks` first-pass blocks, component `c` and block
-   * `b` are stored at `c * numBlocks + b`. The same workspace is reused
-   * sequentially for the constraint virial, average kinetic pressure, and delta
-   * kinetic pressure.
+   * @brief Stores the four kinetic-energy estimates of the corrector passes
+   * and the final pass, in the order of
+   * @ref CudaIntegrator::m_KineticEnergyEstimators.
    */
-  CudaContainer<double> m_PressureReductionPartialSums;
-
-  /** @brief Stores the nine-element constraint virial tensor. */
-  CudaContainer<double> m_HolonomicConstraintVirial;
-
-  /** @brief Stores the nine-element kinetic pressure tensor. */
-  CudaContainer<double> m_KineticPressureTensor;
-
-  /** @brief Stores the instantaneous nine-element pressure tensor in atm. */
-  CudaContainer<double> m_PressureTensor;
-
-  /** @brief Stores the instantaneous scalar pressure in atm. */
-  CudaContainer<double> m_PressureScalar;
-
-  /** @brief Stores the nine-element reference pressure tensor in atm. */
-  CudaContainer<double> m_ReferencePressureTensor;
-
-  /** @brief Stores pressure minus reference pressure in atm. */
-  CudaContainer<double> m_DeltaPressureTensor;
-
-  /** @brief Stores the iterative kinetic contribution to delta pressure. */
-  CudaContainer<double> m_DeltaKineticPressureTensor;
-
-  /** @brief Stores the predictor-corrector-invariant delta-pressure part. */
-  CudaContainer<double> m_StaticDeltaPressureTensor;
-
-  /** @brief Stores the active crystal degree-of-freedom count. */
-  int m_LangevinPistonDegreesOfFreedom;
-
-  /** @brief Stores crystal-sized Langevin-piston masses. */
-  CudaContainer<double> m_LangevinPistonMass;
-
-  /** @brief Stores reciprocal piston masses, with zero preserved as zero. */
-  CudaContainer<double> m_LangevinPistonInverseMass;
-
-  /** @brief Stores on-step piston positions in angstroms. */
-  CudaContainer<double> m_LangevinPistonOnStepPosition;
-
-  /** @brief Stores half-step piston positions in angstroms. */
-  CudaContainer<double> m_LangevinPistonHalfStepPosition;
-
-  /** @brief Stores on-step piston velocities in angstroms per AKMA time. */
-  CudaContainer<double> m_LangevinPistonOnStepVelocity;
+  CudaContainer<double> m_KineticEnergyEstimatorsPredicted;
 
   /**
-   * @brief Stores allocated half-step piston velocity values.
+   * @brief Stores the extended-system energies and their history.
    *
-   * Current propagation does not update this container after reset.
+   * Elements 0 to 2 are the conserved total energy and the potential energy
+   * in kcal/mol and the piston temperature in kelvin; elements 3 and 4 the
+   * kinetic energies of the atoms and the piston at the latest and the
+   * previous later half steps; element 5 the potential energy of the atoms
+   * and the piston at the latest step that computed the energies.
    */
-  CudaContainer<double> m_LangevinPistonHalfStepVelocity;
-
-  /** @brief Stores current piston position increments in angstroms. */
-  CudaContainer<double> m_LangevinPistonDeltaPosition;
-
-  /** @brief Stores previous piston position increments in angstroms. */
-  CudaContainer<double> m_LangevinPistonDeltaPositionPrevious;
-
-  /** @brief Stores predicted piston position increments in angstroms. */
-  CudaContainer<double> m_LangevinPistonDeltaPositionPredicted;
-
-  /** @brief Stores piston delta pressures in atmospheres per angstrom. */
-  CudaContainer<double> m_LangevinPistonDeltaPressure;
-
-  /** @brief Stores public piston friction in inverse picoseconds. */
-  double m_Pgamma;
-
-  /** @brief Stores the dimensionless BBK damping coefficient. */
-  double m_Palpha;
-
-  /** @brief Stores the time-step-derived BBK force factor. */
-  double m_Pbfact;
-
-  /** @brief Stores crystal-sized stochastic forcing amplitudes. */
-  CudaContainer<double> m_Prfwd;
-
-  /** @brief Stores three on-step crystal scaling factors. */
-  CudaContainer<double> m_OnStepCrystalFactor;
-
-  /** @brief Stores three half-step crystal scaling factors. */
-  CudaContainer<double> m_HalfStepCrystalFactor;
-
-  /** @brief Stores the dimensionless 64-bit Philox seed. */
-  std::uint64_t m_Seed;
-
-  /** @brief Stores the recorded dimensionless Philox sequence position. */
-  unsigned long long int m_RngSequencePos;
-
-  /** @brief Owns one raw device RNG state per crystal degree of freedom. */
-  curandStatePhilox4_32_10_t *m_RngStates;
-
-  /** @brief Selects the constant-surface-tension pressure branch. */
-  bool m_ConstantSurfaceTensionFlag;
+  CudaContainer<double> m_CrystalEnergies;
 
   /**
-   * @brief Stores the one-element target surface tension.
-   *
-   * The current constructor allocates but does not initialize this value, and
-   * no public target setter exists.
+   * @brief Records whether elements 3 and 4 of @ref m_CrystalEnergies hold
+   * the kinetic energies of earlier steps.
    */
-  CudaContainer<double> m_SurfaceTension;
+  bool m_HasCrystalKineticEnergyHistory;
+
+  /**
+   * @brief Records whether element 5 of @ref m_CrystalEnergies holds the
+   * potential energy of the previous step.
+   */
+  bool m_HasCrystalPotentialEnergyOld;
 
   /** @brief Stores the positive predictor-corrector iteration count. */
   int m_MaxPredictorCorrectorIterations;
-
-  /** @brief Stores the number of samples accumulated into running averages. */
-  int m_AverageWindowSize;
-
-  /** @brief Stores two kinetic-energy estimators in kcal/mol. */
-  CudaContainer<double> m_KineticEnergy;
-
-  /** @brief Stores per-block partial sums for both kinetic estimators. */
-  CudaContainer<double> m_KineticEnergyPartialSums;
-
-  /** @brief Stores two running-temperature estimators in kelvin. */
-  CudaContainer<double> m_AverageTemperature;
-
-  /** @brief Stores the nine-element running-average pressure tensor in atm. */
-  CudaContainer<double> m_AveragePressureTensor;
-
-  /** @brief Stores the running-average scalar pressure in atm. */
-  CudaContainer<double> m_AveragePressureScalar;
-
-  /** @brief Selects kinetic and temperature estimator element 1. */
-  bool m_UsingOldTemperature;
 };

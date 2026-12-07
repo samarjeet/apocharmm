@@ -20,6 +20,14 @@ public:
   ~BEDSSubscriber(void) noexcept override = default;
 
 public:
+  /**
+   * @brief Reports that an update prints the energies of the step it follows.
+   *
+   * @return `true`.
+   */
+  bool needsEnergies(void) const override;
+
+public:
   void update(void) override;
 
 private:

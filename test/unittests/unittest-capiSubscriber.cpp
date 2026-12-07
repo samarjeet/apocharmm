@@ -233,7 +233,6 @@ TEST_CASE("CapiSubscriberMapsNativeAttachmentValidation") {
   CHECK(apo_cuda_integrator_subscribe(&integrator, &subscriber) ==
         APO_STATUS_OK);
   REQUIRE(integrator.object->getSubscribers().size() == 1);
-  REQUIRE(integrator.object->getReportFreqList().size() == 1);
 
   CHECK_NOTHROW(
       (status = apo_cuda_integrator_subscribe(&integrator, &subscriber)));
@@ -243,12 +242,10 @@ TEST_CASE("CapiSubscriberMapsNativeAttachmentValidation") {
       "Subscriber is already subscribed to this CudaIntegrator",
       "src/CudaIntegrator.cu", "subscribe");
   CHECK(integrator.object->getSubscribers().size() == 1);
-  CHECK(integrator.object->getReportFreqList().size() == 1);
 
   CHECK(apo_cuda_integrator_unsubscribe(&integrator, &subscriber) ==
         APO_STATUS_OK);
   CHECK(integrator.object->getSubscribers().empty() == true);
-  CHECK(integrator.object->getReportFreqList().empty() == true);
 
   CHECK_NOTHROW(
       (status = apo_cuda_integrator_unsubscribe(&integrator, &subscriber)));

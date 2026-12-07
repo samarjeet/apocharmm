@@ -407,6 +407,40 @@ TEST_CASE("HarmonicRestraintForceForceManagerSubscriptionValidation") {
       "Force is not subscribed to this ForceManager");
 }
 
+TEST_CASE("HarmonicRestraintForceReportsWhetherItAnchorsTheSystem") {
+  ForceManager forceManager;
+  auto restraint =
+      std::make_shared<HarmonicRestraintForce<long long int, float>>(
+          MakePsf(NUM_ATOMS));
+  CHECK(forceManager.anchorsSystem() == false);
+
+  CHECK_NOTHROW(forceManager.subscribe(
+      restraint, "harm", restraint->getStream(), restraint->getForce(),
+      restraint->getEnergyVirial()));
+
+  // The default force constants are zero.
+  CHECK(restraint->anchorsSystem() == false);
+  CHECK(forceManager.anchorsSystem() == false);
+
+  restraint->setForceConstant(2.0);
+  CHECK(restraint->anchorsSystem() == true);
+  CHECK(forceManager.anchorsSystem() == true);
+
+  // A zero mass or weight cancels the force constant of its atom.
+  restraint->setMasses({0.0, 1.0, 0.0});
+  CHECK(restraint->anchorsSystem() == true);
+  restraint->setSelection(MakeSelection(NUM_ATOMS, {0, 2}));
+  CHECK(restraint->anchorsSystem() == false);
+  CHECK(forceManager.anchorsSystem() == false);
+
+  restraint->setSelection(MakeSelection(NUM_ATOMS, {1}));
+  restraint->setForceConstant(2.0);
+  CHECK(forceManager.anchorsSystem() == true);
+
+  CHECK_NOTHROW(forceManager.unsubscribe(restraint));
+  CHECK(forceManager.anchorsSystem() == false);
+}
+
 TEST_CASE("HarmonicRestraintForceCalculatesForceAndEnergy") {
   const AtomSelection selection = MakeSelection(NUM_ATOMS, {0, 1});
 
@@ -789,7 +823,48 @@ TEST_CASE("HarmonicRestraintForceCanBeSubscribedToForceManager") {
 
   CHECK_NOTHROW(integrator->propagate(1));
 
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
+  apo_test::CheckFiniteTemperature(integrator->getInstantaneousTemperature());
+
+  CHECK_NOTHROW(fm->unsubscribe(restraint));
+}
+
+TEST_CASE("HarmonicRestraintForceKeepsCenterOfMassMotion") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+  ctx->setCoordinates(crd);
+  ctx->useHolonomicConstraints(false);
+
+  auto restraint =
+      std::make_shared<HarmonicRestraintForce<long long int, float>>(psf);
+  restraint->setReferenceCoordinates(crd->getCoordinatesDP());
+  restraint->setMasses(psf->getMasses());
+  restraint->setSelection(MakeSelection(ctx->getNumAtoms(), {0}));
+  restraint->setForceConstant(10.0);
+
+  auto fm = ctx->getForceManager();
+  CHECK_NOTHROW(fm->subscribe(restraint, "harm", restraint->getStream(),
+                              restraint->getForce(),
+                              restraint->getEnergyVirial()));
+
+  // A leapfrog integrator with center-of-mass removal keeps every degree of
+  // freedom while the restraint holds the system in place.
+  auto integrator = std::make_shared<CudaLeapFrogIntegrator>(TIME_STEP);
+  integrator->setRemoveCenterOfMassFrequency(1000);
+  integrator->setCharmmContext(ctx);
+  CHECK(integrator->getNumDegreesOfFreedom() == ctx->getNumDegreesOfFreedom());
+
+  // Without a force constant it removes the three translations.
+  restraint->setForceConstant(0.0);
+  integrator->initialize();
+  CHECK(integrator->getNumDegreesOfFreedom() ==
+        ctx->getNumDegreesOfFreedom() - 3);
 
   CHECK_NOTHROW(fm->unsubscribe(restraint));
 }

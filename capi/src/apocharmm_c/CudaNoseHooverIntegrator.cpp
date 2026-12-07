@@ -50,29 +50,10 @@ extern "C" void apo_cuda_nose_hoover_integrator_destroy(
   return;
 }
 
-extern "C" apo_status apo_cuda_nose_hoover_integrator_set_reference_temperature(
-    apo_cuda_nose_hoover_integrator *integrator, const double temperature) {
-  const char *function_name =
-      "apo_cuda_nose_hoover_integrator_set_reference_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
-                integrator, function_name, "CudaNoseHooverIntegrator"));
-
-        integrator->object->setReferenceTemperature(temperature);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass(
+extern "C" apo_status apo_cuda_nose_hoover_integrator_set_thermostat_mass(
     apo_cuda_nose_hoover_integrator *integrator, const double mass) {
   const char *function_name =
-      "apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass";
+      "apo_cuda_nose_hoover_integrator_set_thermostat_mass";
 
   return apocharmm_c::guard(
       [&](void) -> apo_status {
@@ -80,75 +61,17 @@ apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass(
             apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
-        integrator->object->setNoseHooverPistonMass(mass);
+        integrator->object->setThermostatMass(mass);
 
         return APO_STATUS_OK;
       },
       function_name);
 }
 
-extern "C" apo_status apo_cuda_nose_hoover_integrator_use_old_temperature(
-    apo_cuda_nose_hoover_integrator *integrator, const bool flag) {
-  const char *function_name =
-      "apo_cuda_nose_hoover_integrator_use_old_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
-                integrator, function_name, "CudaNoseHooverIntegrator"));
-
-        integrator->object->useOldTemperature(flag);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status apo_cuda_nose_hoover_integrator_reset_average_temperature(
-    apo_cuda_nose_hoover_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_nose_hoover_integrator_reset_average_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
-                integrator, function_name, "CudaNoseHooverIntegrator"));
-
-        integrator->object->resetAverageTemperature();
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status apo_cuda_nose_hoover_integrator_get_reference_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator) {
-  const char *function_name =
-      "apo_cuda_nose_hoover_integrator_get_reference_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
-                integrator, function_name, "CudaNoseHooverIntegrator"));
-
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
-
-        *temperature = integrator->object->getReferenceTemperature();
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass(
+extern "C" apo_status apo_cuda_nose_hoover_integrator_get_thermostat_mass(
     double *mass, const apo_cuda_nose_hoover_integrator *integrator) {
   const char *function_name =
-      "apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass";
+      "apo_cuda_nose_hoover_integrator_get_thermostat_mass";
 
   return apocharmm_c::guard(
       [&](void) -> apo_status {
@@ -159,17 +82,17 @@ apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass(
         APOCHARMM_C_RETURN_IF_ERROR(
             apocharmm_c::require_pointer<double>(mass, function_name, "mass"));
 
-        *mass = integrator->object->getNoseHooverPistonMass()[0];
+        *mass = integrator->object->getThermostatMass()[0];
 
         return APO_STATUS_OK;
       },
       function_name);
 }
 
-extern "C" apo_status apo_cuda_nose_hoover_integrator_get_average_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator) {
+extern "C" apo_status apo_cuda_nose_hoover_integrator_get_thermostat_position(
+    double *position, const apo_cuda_nose_hoover_integrator *integrator) {
   const char *function_name =
-      "apo_cuda_nose_hoover_integrator_get_average_temperature";
+      "apo_cuda_nose_hoover_integrator_get_thermostat_position";
 
   return apocharmm_c::guard(
       [&](void) -> apo_status {
@@ -178,14 +101,30 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_get_average_temperature(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
+            position, function_name, "position"));
 
-        integrator->object->getAverageTemperature().transferToHost();
+        *position = integrator->object->getThermostatPosition()[0];
 
-        if (integrator->object->usingOldTemperature())
-          *temperature = integrator->object->getAverageTemperature()[1];
-        else
-          *temperature = integrator->object->getAverageTemperature()[0];
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status apo_cuda_nose_hoover_integrator_get_crystal_total_energy(
+    double *energy, const apo_cuda_nose_hoover_integrator *integrator) {
+  const char *function_name =
+      "apo_cuda_nose_hoover_integrator_get_crystal_total_energy";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+                integrator, function_name, "CudaNoseHooverIntegrator"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+            energy, function_name, "energy"));
+
+        *energy = integrator->object->getCrystalTotalEnergy();
 
         return APO_STATUS_OK;
       },
@@ -193,10 +132,10 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_get_average_temperature(
 }
 
 extern "C" apo_status
-apo_cuda_nose_hoover_integrator_get_instantaneous_temperature(
-    double *temperature, const apo_cuda_nose_hoover_integrator *integrator) {
+apo_cuda_nose_hoover_integrator_get_crystal_potential_energy(
+    double *energy, const apo_cuda_nose_hoover_integrator *integrator) {
   const char *function_name =
-      "apo_cuda_nose_hoover_integrator_get_instantaneous_temperature";
+      "apo_cuda_nose_hoover_integrator_get_crystal_potential_energy";
 
   return apocharmm_c::guard(
       [&](void) -> apo_status {
@@ -205,9 +144,30 @@ apo_cuda_nose_hoover_integrator_get_instantaneous_temperature(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
+            energy, function_name, "energy"));
 
-        *temperature = integrator->object->getInstantaneousTemperature();
+        *energy = integrator->object->getCrystalPotentialEnergy();
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status apo_cuda_nose_hoover_integrator_estimate_thermostat_mass(
+    double *mass, const apo_cuda_nose_hoover_integrator *integrator) {
+  const char *function_name =
+      "apo_cuda_nose_hoover_integrator_estimate_thermostat_mass";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+                integrator, function_name, "CudaNoseHooverIntegrator"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_pointer<double>(mass, function_name, "mass"));
+
+        *mass = integrator->object->estimateThermostatMass();
 
         return APO_STATUS_OK;
       },

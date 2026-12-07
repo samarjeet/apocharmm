@@ -44,7 +44,7 @@ extern "C" {
 typedef struct apo_dcd_subscriber apo_dcd_subscriber;
 
 /**
- * @brief Creates a DCD writer with the default 1000-step interval.
+ * @brief Creates a DCD writer with the default 10-step interval.
  *
  * @param[out] out Non-`NULL` output pointer. The function stores `NULL` before
  * validating `path` or constructing the writer, then stores a newly owned

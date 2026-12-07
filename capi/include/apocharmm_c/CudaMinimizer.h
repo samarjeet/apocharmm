@@ -261,6 +261,42 @@ APOCHARMM_C_API apo_status apo_cuda_minimizer_get_step_tolerance(
     double *tolerance, const apo_cuda_minimizer *minimizer);
 
 /**
+ * @brief Returns the wall-clock time of the last completed minimization.
+ *
+ * @param[out] wall_time Non-`NULL` output receiving the seconds that the last
+ * completed @ref apo_cuda_minimizer_minimize call took after its argument and
+ * readiness checks, or zero before the first completed call.
+ * @param[in] minimizer Borrowed live base view.
+ *
+ * @retval APO_STATUS_OK `*wall_time` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The view, native object, or output is
+ * `NULL`.
+ * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
+ *
+ * @post On failure, a valid output retains its previous contents.
+ */
+APOCHARMM_C_API apo_status apo_cuda_minimizer_get_minimization_wall_time(
+    double *wall_time, const apo_cuda_minimizer *minimizer);
+
+/**
+ * @brief Returns the wall-clock time of every completed minimization.
+ *
+ * @param[out] wall_time Non-`NULL` output receiving the sum of the
+ * minimization wall times of the completed calls, in seconds; a call that
+ * fails adds nothing.
+ * @param[in] minimizer Borrowed live base view.
+ *
+ * @retval APO_STATUS_OK `*wall_time` was written.
+ * @retval APO_STATUS_INVALID_ARGUMENT The view, native object, or output is
+ * `NULL`.
+ * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
+ *
+ * @post On failure, a valid output retains its previous contents.
+ */
+APOCHARMM_C_API apo_status apo_cuda_minimizer_get_total_minimization_wall_time(
+    double *wall_time, const apo_cuda_minimizer *minimizer);
+
+/**
  * @brief Minimizes the energy of the attached context.
  *
  * @param[out] exit_reason Non-`NULL` output receiving why the minimization

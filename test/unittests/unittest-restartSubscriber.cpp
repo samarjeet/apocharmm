@@ -18,6 +18,7 @@
 #include "CudaLangevinPistonIntegrator.h"
 #include "CudaLangevinThermostatIntegrator.h"
 #include "CudaNoseHooverIntegrator.h"
+#include "CudaVelocityVerletIntegrator.h"
 #include "DcdSubscriber.h"
 #include "ForceManager.h"
 #include "RestartIO.h"
@@ -85,8 +86,9 @@ std::shared_ptr<CudaNoseHooverIntegrator>
 CreateNoseHooverIntegrator(std::shared_ptr<CharmmContext> ctx) {
   auto integrator = std::make_shared<CudaNoseHooverIntegrator>(TIME_STEP);
   integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
-  integrator->useOldTemperature(false);
+  integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+  integrator->useLegacyTemperature(false);
+  integrator->setRemoveCenterOfMassFrequency(1000);
   integrator->setCharmmContext(ctx);
   return integrator;
 }
@@ -108,16 +110,25 @@ CreateLangevinPistonIntegrator(std::shared_ptr<CharmmContext> ctx) {
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
   integrator->useNoseHooverThermostat(true);
   integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
-  integrator->useOldTemperature(false);
-  integrator->setReferencePressure(REFERENCE_PRESSURE_TENSOR);
-  integrator->setConstantSurfaceTension(false);
-  integrator->setLangevinPistonFrictionSeed(LANGEVIN_RNG_SEED);
+  integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+  integrator->useLegacyTemperature(false);
+  integrator->setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR);
+  integrator->useConstantSurfaceTension(false);
+  integrator->setPistonRngSeed(LANGEVIN_RNG_SEED);
   integrator->setRngSequencePos(0ULL);
+  integrator->setRemoveCenterOfMassFrequency(1000);
   integrator->setCharmmContext(ctx);
-  integrator->setLangevinPistonMass(std::vector<double>(
-      integrator->getLangevinPistonMass().size(), LANGEVIN_PISTON_MASS));
-  integrator->setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION);
+  integrator->setPistonMass(std::vector<double>(
+      integrator->getPistonMass().size(), LANGEVIN_PISTON_MASS));
+  integrator->setPistonFriction(LANGEVIN_PISTON_FRICTION);
+  return integrator;
+}
+
+std::shared_ptr<CudaVelocityVerletIntegrator>
+CreateVelocityVerletIntegrator(std::shared_ptr<CharmmContext> ctx) {
+  auto integrator = std::make_shared<CudaVelocityVerletIntegrator>(TIME_STEP);
+  integrator->setRemoveCenterOfMassFrequency(1000);
+  integrator->setCharmmContext(ctx);
   return integrator;
 }
 
@@ -169,8 +180,8 @@ void CheckCharmmContextStateMatches(
   return;
 }
 
-void CheckBaseIntegratorStateMatches(CudaIntegrator &integrator1,
-                                     CudaIntegrator &integrator2) {
+void CheckBaseIntegratorStateMatches(CudaLeapFrogIntegrator &integrator1,
+                                     CudaLeapFrogIntegrator &integrator2) {
   CHECK(integrator1.getTotNumSteps() == integrator2.getTotNumSteps());
   CHECK(integrator1.getTotNumSteps() ==
         static_cast<unsigned long long int>(NUM_STEPS + 1));
@@ -180,8 +191,8 @@ void CheckBaseIntegratorStateMatches(CudaIntegrator &integrator1,
       apo_test::CopyToHost<double4>(integrator2.getCoordsDelta()), TOLERANCE);
   apo_test::CheckVectorsClose<double4>(
       "Coordinate delta previous",
-      apo_test::CopyToHost<double4>(integrator1.getCoordsDeltaPrevious()),
-      apo_test::CopyToHost<double4>(integrator2.getCoordsDeltaPrevious()),
+      apo_test::CopyToHost<double4>(integrator1.getCoordsDeltaOld()),
+      apo_test::CopyToHost<double4>(integrator2.getCoordsDeltaOld()),
       TOLERANCE);
   return;
 }
@@ -192,36 +203,39 @@ void CheckNoseHooverStateMatches(CudaNoseHooverIntegrator &integrator1,
 
   CHECK(integrator1.getReferenceTemperature() ==
         Approx(integrator2.getReferenceTemperature()).margin(TOLERANCE));
-  CHECK(integrator1.usingOldTemperature() == integrator2.usingOldTemperature());
+  CHECK(integrator1.usingLegacyTemperature() ==
+        integrator2.usingLegacyTemperature());
 
   apo_test::CheckVectorsClose<double>(
+      "Nose-Hoover position",
+      apo_test::CopyToHost<double>(integrator1.getThermostatPosition()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatPosition()),
+      TOLERANCE);
+  apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston velocity",
-      apo_test::CopyToHost<double>(integrator1.getNoseHooverPistonVelocity()),
-      apo_test::CopyToHost<double>(integrator2.getNoseHooverPistonVelocity()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatVelocity()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatVelocity()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston velocity previous",
-      apo_test::CopyToHost<double>(
-          integrator1.getNoseHooverPistonVelocityPrevious()),
-      apo_test::CopyToHost<double>(
-          integrator2.getNoseHooverPistonVelocityPrevious()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatVelocityOld()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatVelocityOld()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston force",
-      apo_test::CopyToHost<double>(integrator1.getNoseHooverPistonForce()),
-      apo_test::CopyToHost<double>(integrator2.getNoseHooverPistonForce()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatForce()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatForce()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston force previous",
-      apo_test::CopyToHost<double>(
-          integrator1.getNoseHooverPistonForcePrevious()),
-      apo_test::CopyToHost<double>(
-          integrator2.getNoseHooverPistonForcePrevious()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatForceOld()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatForceOld()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Kinetic energy",
-      apo_test::CopyToHost<double>(integrator1.getKineticEnergy()),
-      apo_test::CopyToHost<double>(integrator2.getKineticEnergy()), TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(integrator2.getKineticEnergyEstimators()),
+      TOLERANCE);
 
   return;
 }
@@ -241,8 +255,9 @@ void CheckLangevinThermostatStateMatches(
 
   apo_test::CheckVectorsClose<double>(
       "Kinetic energy",
-      apo_test::CopyToHost<double>(integrator1.getKineticEnergy()),
-      apo_test::CopyToHost<double>(integrator2.getKineticEnergy()), TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(integrator2.getKineticEnergyEstimators()),
+      TOLERANCE);
 
   return;
 }
@@ -254,83 +269,64 @@ void CheckLangevinPistonStateMatches(
 
   CHECK(integrator1.getReferenceTemperature() ==
         Approx(integrator2.getReferenceTemperature()).margin(TOLERANCE));
-  CHECK(integrator1.usingOldTemperature() == integrator2.usingOldTemperature());
+  CHECK(integrator1.usingLegacyTemperature() ==
+        integrator2.usingLegacyTemperature());
   CHECK(integrator1.getCrystalType() == integrator2.getCrystalType());
-  CHECK(integrator1.getLangevinPistonFrictionSeed() ==
-        integrator2.getLangevinPistonFrictionSeed());
+  CHECK(integrator1.getPistonRngSeed() == integrator2.getPistonRngSeed());
   CHECK(integrator1.getRngSequencePos() == integrator2.getRngSequencePos());
 
   apo_test::CheckVectorsClose<double>(
+      "Nose-Hoover position",
+      apo_test::CopyToHost<double>(integrator1.getThermostatPosition()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatPosition()),
+      TOLERANCE);
+  apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston velocity",
-      apo_test::CopyToHost<double>(integrator1.getNoseHooverPistonVelocity()),
-      apo_test::CopyToHost<double>(integrator2.getNoseHooverPistonVelocity()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatVelocity()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatVelocity()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston velocity previous",
-      apo_test::CopyToHost<double>(
-          integrator1.getNoseHooverPistonVelocityPrevious()),
-      apo_test::CopyToHost<double>(
-          integrator2.getNoseHooverPistonVelocityPrevious()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatVelocityOld()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatVelocityOld()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston force",
-      apo_test::CopyToHost<double>(integrator1.getNoseHooverPistonForce()),
-      apo_test::CopyToHost<double>(integrator2.getNoseHooverPistonForce()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatForce()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatForce()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Nose-Hoover piston force previous",
-      apo_test::CopyToHost<double>(
-          integrator1.getNoseHooverPistonForcePrevious()),
-      apo_test::CopyToHost<double>(
-          integrator2.getNoseHooverPistonForcePrevious()),
+      apo_test::CopyToHost<double>(integrator1.getThermostatForceOld()),
+      apo_test::CopyToHost<double>(integrator2.getThermostatForceOld()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Kinetic energy",
-      apo_test::CopyToHost<double>(integrator1.getKineticEnergy()),
-      apo_test::CopyToHost<double>(integrator2.getKineticEnergy()), TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(integrator2.getKineticEnergyEstimators()),
+      TOLERANCE);
 
   apo_test::CheckVectorsClose<double>(
       "Langevin piston on step position",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonOnStepPosition()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonOnStepPosition()),
-      TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getPistonPosition()),
+      apo_test::CopyToHost<double>(integrator2.getPistonPosition()), TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Langevin piston half step position",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonHalfStepPosition()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonHalfStepPosition()),
+      apo_test::CopyToHost<double>(integrator1.getPistonPositionHalfStep()),
+      apo_test::CopyToHost<double>(integrator2.getPistonPositionHalfStep()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Langevin piston on step velocity",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonOnStepVelocity()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonOnStepVelocity()),
-      TOLERANCE);
-  apo_test::CheckVectorsClose<double>(
-      "Langevin piston half step velocity",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonHalfStepVelocity()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonHalfStepVelocity()),
-      TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getPistonVelocity()),
+      apo_test::CopyToHost<double>(integrator2.getPistonVelocity()), TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Langevin piston delta position",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonDeltaPosition()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonDeltaPosition()),
-      TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getPistonDelta()),
+      apo_test::CopyToHost<double>(integrator2.getPistonDelta()), TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Langevin piston delta position previous",
-      apo_test::CopyToHost<double>(
-          integrator1.getLangevinPistonDeltaPositionPrevious()),
-      apo_test::CopyToHost<double>(
-          integrator2.getLangevinPistonDeltaPositionPrevious()),
-      TOLERANCE);
+      apo_test::CopyToHost<double>(integrator1.getPistonDeltaOld()),
+      apo_test::CopyToHost<double>(integrator2.getPistonDeltaOld()), TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Instantaneous pressure tensor",
       apo_test::CopyToHost<double>(
@@ -347,6 +343,25 @@ void CheckLangevinPistonStateMatches(
   return;
 }
 
+void CheckVelocityVerletStateMatches(
+    CudaVelocityVerletIntegrator &integrator1,
+    CudaVelocityVerletIntegrator &integrator2) {
+  CHECK(integrator1.getTotNumSteps() == integrator2.getTotNumSteps());
+  CHECK(integrator1.getTotNumSteps() ==
+        static_cast<unsigned long long int>(NUM_STEPS + 1));
+  apo_test::CheckVectorsClose<double4>(
+      "Coordinates delta",
+      apo_test::CopyToHost<double4>(integrator1.getCoordsDelta()),
+      apo_test::CopyToHost<double4>(integrator2.getCoordsDelta()), TOLERANCE);
+  apo_test::CheckVectorsClose<double>(
+      "Kinetic energy",
+      apo_test::CopyToHost<double>(integrator1.getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(integrator2.getKineticEnergyEstimators()),
+      TOLERANCE);
+
+  return;
+}
+
 } // namespace
 
 TEST_CASE("RestartSubscriberConstructionAndReportFrequency") {
@@ -354,7 +369,7 @@ TEST_CASE("RestartSubscriberConstructionAndReportFrequency") {
     RestartSubscriber rst;
 
     CHECK(rst.getFilePath().empty() == true);
-    CHECK(rst.getReportFrequency() == 1000);
+    CHECK(rst.getReportFrequency() == 0);
   }
 
   SECTION("FileConstructor") {
@@ -365,7 +380,7 @@ TEST_CASE("RestartSubscriberConstructionAndReportFrequency") {
     RestartSubscriber rst(filePath);
 
     CHECK(rst.getFilePath() == filePath);
-    CHECK(rst.getReportFrequency() == 1000);
+    CHECK(rst.getReportFrequency() == 0);
 
     std::ifstream fin(filePath);
     CHECK(fin.good());
@@ -385,6 +400,25 @@ TEST_CASE("RestartSubscriberConstructionAndReportFrequency") {
 
     rst.setReportFrequency(1);
     CHECK(rst.getReportFrequency() == 1);
+
+    // Zero writes only at the end of each propagate() call.
+    rst.setReportFrequency(0);
+    CHECK(rst.getReportFrequency() == 0);
+
+    apo_test::CheckApoCharmmError(
+        [&]() { rst.setReportFrequency(-1); },
+        ApoCharmmErrorCode::InvalidArgument,
+        "Restart report frequency must be non-negative; observed -1");
+
+    apo_test::RemoveIfExists(filePath);
+  }
+
+  SECTION("ZeroFrequencyConstructor") {
+    const std::filesystem::path filePath = "tmpRestartSubscriberZero.rst";
+    apo_test::RemoveIfExists(filePath);
+
+    RestartSubscriber rst(filePath, 0);
+    CHECK(rst.getReportFrequency() == 0);
 
     apo_test::RemoveIfExists(filePath);
   }
@@ -500,7 +534,8 @@ TEST_CASE("RestartSubscriberUpdateValidatesRequiredState") {
 
     apo_test::CheckApoCharmmError(
         [&]() { rst.update(); }, ApoCharmmErrorCode::NotInitialized,
-        "Crystal box requires exactly 3 finite positive dimensions");
+        "Crystal box requires exactly 3 finite positive dimensions; observed "
+        "()");
 
     apo_test::RemoveIfExists(fileName);
   }
@@ -551,8 +586,10 @@ TEST_CASE("RestartSubscriberRejectsUnsupportedIntegrator") {
 
   apo_test::CheckApoCharmmError(
       [&]() { rst.update(); }, ApoCharmmErrorCode::NotImplemented,
-      "RestartSubscriber supports only CudaNoseHooverIntegrator, "
-      "CudaLangevinPistonIntegrator, and CudaLangevinThermostatIntegrator");
+      "RestartSubscriber supports only CudaLeapFrogIntegrator, the "
+      "integrators derived from it (CudaLangevinThermostatIntegrator, "
+      "CudaNoseHooverIntegrator, and CudaLangevinPistonIntegrator), and "
+      "CudaVelocityVerletIntegrator");
 
   apo_test::RemoveIfExists(fileName);
 }
@@ -610,18 +647,25 @@ TEST_CASE("RestartSubscriberNoseHooverTrajectoryEquivalence") {
   // displacement. The current displacement is not serialized.
   apo_test::CheckVectorsClose<double4>(
       "Loaded coordinates delta previous",
-      apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaPrevious()),
-      apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaPrevious()),
+      apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaOld()),
+      apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaOld()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
+      "Loaded Nose-Hoover position",
+      apo_test::CopyToHost<double>(integrator2->getThermostatPosition()),
+      apo_test::CopyToHost<double>(integrator3->getThermostatPosition()),
+      TOLERANCE);
+  CHECK(integrator3->getAverageTemperatureWindowSize() ==
+        integrator2->getAverageTemperatureWindowSize());
+  apo_test::CheckVectorsClose<double>(
       "Loaded Nose-Hoover piston velocity",
-      apo_test::CopyToHost<double>(integrator2->getNoseHooverPistonVelocity()),
-      apo_test::CopyToHost<double>(integrator3->getNoseHooverPistonVelocity()),
+      apo_test::CopyToHost<double>(integrator2->getThermostatVelocity()),
+      apo_test::CopyToHost<double>(integrator3->getThermostatVelocity()),
       TOLERANCE);
   apo_test::CheckVectorsClose<double>(
       "Loaded Nose-Hoover piston force",
-      apo_test::CopyToHost<double>(integrator2->getNoseHooverPistonForce()),
-      apo_test::CopyToHost<double>(integrator3->getNoseHooverPistonForce()),
+      apo_test::CopyToHost<double>(integrator2->getThermostatForce()),
+      apo_test::CopyToHost<double>(integrator3->getThermostatForce()),
       TOLERANCE);
 
   integrator2->propagate(1);
@@ -636,6 +680,31 @@ TEST_CASE("RestartSubscriberNoseHooverTrajectoryEquivalence") {
   CheckNoseHooverStateMatches(*integrator2, *integrator3);
 
   apo_test::RemoveIfExists(fileName);
+}
+
+TEST_CASE("RestartSubscriberWritesWhenEachPropagationEnds") {
+  const std::filesystem::path path = "tmpRestartEndOfRun.rst";
+  apo_test::RemoveIfExists(path);
+
+  auto ctx = CreateContext(true);
+  auto integrator = CreateLangevinThermostatIntegrator(ctx);
+  auto rst = std::make_shared<RestartSubscriber>(path);
+  integrator->subscribe(rst);
+
+  integrator->propagate(NUM_STEPS);
+  CHECK(apo::ReadRestartFile(path, ctx->getNumAtoms()).completedSteps ==
+        static_cast<unsigned long long int>(NUM_STEPS));
+
+  integrator->propagate(1);
+  CHECK(apo::ReadRestartFile(path, ctx->getNumAtoms()).completedSteps ==
+        static_cast<unsigned long long int>(NUM_STEPS + 1));
+
+  // The periodic writes count the completed steps from zero.
+  CHECK(rst->getStartStep().value() == 0ULL);
+
+  integrator->unsubscribe(rst);
+  rst.reset();
+  apo_test::RemoveIfExists(path);
 }
 
 TEST_CASE("RestartSubscriberWritesCurrentCHARMMStructure") {
@@ -683,10 +752,12 @@ TEST_CASE("RestartSubscriberWritesCurrentCHARMMStructure") {
   CHECK(snapshot.rngSeed == std::numeric_limits<std::uint64_t>::max());
   CHECK(snapshot.rngState == integrator->getRngStates());
   CHECK(snapshot.requestedSteps == NUM_STEPS);
-  CHECK(snapshot.heatingSteps == 1);
-  CHECK(snapshot.degreesOfFreedom == ctx->getNumDegreesOfFreedom());
+  // JHSTRT and AVETEM are the window and the value of the running average.
+  CHECK(snapshot.heatingSteps == NUM_STEPS);
+  CHECK(snapshot.degreesOfFreedom == integrator->getNumDegreesOfFreedom());
   CHECK(snapshot.averageTemperature ==
-        Approx(ctx->computeTemperature()).margin(1.0e-12));
+        Approx(integrator->getAverageTemperature()).margin(1.0e-12));
+  CHECK(snapshot.pnh == 0.0);
   // Every non-RNG record is retained, including fields apoCHARMM does not use.
   CHECK(snapshot.version == 52);
   CHECK(snapshot.dynamicsType == 1);
@@ -746,7 +817,11 @@ TEST_CASE("RestartSubscriberForeignRNGKeepsConfiguredSeed") {
   CHECK(destination->getTotNumSteps() ==
         static_cast<unsigned long long int>(NUM_STEPS));
   CheckCharmmContextStateMatches(sourceContext, destinationContext);
-  CHECK(destination->getAverageWindowSize() == 0);
+
+  // The running temperature average continues over the file's window.
+  CHECK(destination->getAverageTemperatureWindowSize() == NUM_STEPS);
+  CHECK(destination->getAverageTemperature() ==
+        Approx(source->getAverageTemperature()).margin(1.0e-12));
   apo_test::RemoveIfExists(path);
 }
 
@@ -789,9 +864,8 @@ TEST_CASE("ForeignRestartWithJhstrtZeroRegeneratesDisplacementHistory") {
   // and velocities, so the poisoned block must not be visible.
   apo_test::CheckVectorsClose<double4>(
       "Regenerated coordinate delta previous",
-      apo_test::CopyToHost<double4>(destination->getCoordsDeltaPrevious()),
-      apo_test::CopyToHost<double4>(source->getCoordsDeltaPrevious()),
-      TOLERANCE);
+      apo_test::CopyToHost<double4>(destination->getCoordsDeltaOld()),
+      apo_test::CopyToHost<double4>(source->getCoordsDeltaOld()), TOLERANCE);
   apo_test::RemoveIfExists(path);
 }
 
@@ -862,7 +936,7 @@ TEST_CASE("RestartSubscriberRejectsInvalidFilesBeforeStateMutation") {
 
 namespace {
 
-std::shared_ptr<CudaIntegrator> CreateCrystalRestartTestIntegrator(
+std::shared_ptr<CudaLeapFrogIntegrator> CreateCrystalRestartTestIntegrator(
     const std::shared_ptr<CharmmContext> &context, const int kind) {
   if (kind == 0)
     return CreateNoseHooverIntegrator(context);
@@ -926,7 +1000,7 @@ TEST_CASE("RestartSubscriberPreservesEqualEdgedOrthorhombicIdentity") {
           std::dynamic_pointer_cast<CudaLangevinPistonIntegrator>(destination);
       REQUIRE(piston != nullptr);
       CHECK(piston->getCrystalType() == CRYSTAL::ORTHORHOMBIC);
-      CHECK(piston->getLangevinPistonDeltaPosition().size() == 3);
+      CHECK(piston->getPistonDelta().size() == 3);
     }
     apo_test::RemoveIfExists(path);
   }
@@ -949,7 +1023,7 @@ TEST_CASE("RestartCrystalMismatchIsRejectedBeforeStateMutation") {
     const auto velocities =
         apo_test::CopyToHost<double4>(context->getVelocitiesInverseMasses());
     const auto deltas =
-        apo_test::CopyToHost<double4>(destination->getCoordsDeltaPrevious());
+        apo_test::CopyToHost<double4>(destination->getCoordsDeltaOld());
     const auto box = context->getBoxDimensions();
     const auto completed = destination->getTotNumSteps();
     const auto requested = destination->getNumSteps();
@@ -975,7 +1049,7 @@ TEST_CASE("RestartCrystalMismatchIsRejectedBeforeStateMutation") {
         velocities);
     apo_test::CheckVectorsEqual<double4>(
         "Coordinate delta previous",
-        apo_test::CopyToHost<double4>(destination->getCoordsDeltaPrevious()),
+        apo_test::CopyToHost<double4>(destination->getCoordsDeltaOld()),
         deltas);
     CHECK(context->getBoxDimensions() == box);
     CHECK(context->getCrystalType() == CRYSTAL::CUBIC);
@@ -1043,8 +1117,8 @@ TEST_CASE("RestartSubscriberLangevinThermostatTrajectoryEquivalence") {
   // displacement. The current displacement is not serialized.
   apo_test::CheckVectorsClose<double4>(
       "Loaded coordinates delta previous",
-      apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaPrevious()),
-      apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaPrevious()),
+      apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaOld()),
+      apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaOld()),
       TOLERANCE);
 
   CHECK(integrator2->getThermostatRngSeed() ==
@@ -1097,4 +1171,138 @@ TEST_CASE("RestartSubscriberLangevinPistonTrajectoryEquivalence") {
   CheckLangevinPistonStateMatches(*integrator2, *integrator3);
 
   apo_test::RemoveIfExists(fileName);
+}
+
+TEST_CASE("RestartSubscriberVelocityVerletTrajectoryEquivalence") {
+  const std::string fileName = "tmpRestartVelocityVerlet.rst";
+  apo_test::RemoveIfExists(fileName);
+
+  auto ctx1 = CreateContext(true);
+  auto ctx2 = CreateContext(true);
+  auto ctx3 = CreateContext(false);
+
+  auto integrator1 = CreateVelocityVerletIntegrator(ctx1);
+  auto integrator2 = CreateVelocityVerletIntegrator(ctx2);
+  auto integrator3 = CreateVelocityVerletIntegrator(ctx3);
+
+  integrator1->propagate(NUM_STEPS + 1);
+
+  integrator2->propagate(NUM_STEPS);
+  WriteRestartFile(fileName, ctx2, integrator2);
+  CheckRestartFileContainsRequiredSections(fileName);
+
+  integrator3->initializeFromRestartFile(fileName);
+
+  CheckCharmmContextStateMatches(ctx2, ctx3);
+  CHECK(integrator3->getTotNumSteps() ==
+        static_cast<unsigned long long int>(NUM_STEPS));
+  CHECK(integrator3->getAverageTemperatureWindowSize() ==
+        integrator2->getAverageTemperatureWindowSize());
+
+  // The file holds the coordinates before the last step, from which the
+  // load recovers the step's displacements.
+  apo_test::CheckVectorsClose<double4>(
+      "Loaded coordinates delta",
+      apo_test::CopyToHost<double4>(integrator2->getCoordsDelta()),
+      apo_test::CopyToHost<double4>(integrator3->getCoordsDelta()), TOLERANCE);
+
+  integrator2->propagate(1);
+  integrator3->propagate(1);
+
+  CheckCharmmContextStateMatches(ctx1, ctx2);
+  CheckCharmmContextStateMatches(ctx1, ctx3);
+  CheckCharmmContextStateMatches(ctx2, ctx3);
+
+  CheckVelocityVerletStateMatches(*integrator1, *integrator2);
+  CheckVelocityVerletStateMatches(*integrator1, *integrator3);
+  CheckVelocityVerletStateMatches(*integrator2, *integrator3);
+
+  apo_test::RemoveIfExists(fileName);
+}
+
+TEST_CASE("RestartSubscriberWritesTheVelocityVerletLayout") {
+  const std::filesystem::path path = "tmpRestartVelocityVerletLayout.rst";
+  auto ctx = CreateContext(true);
+  auto integrator = CreateVelocityVerletIntegrator(ctx);
+  integrator->propagate(NUM_STEPS);
+  WriteRestartFile(path, ctx, integrator);
+
+  const auto snapshot = apo::ReadRestartFile(path, ctx->getNumAtoms());
+  CHECK(snapshot.dynamicsType == -1);
+  CHECK(snapshot.nativeKind == "VELOCITY_VERLET");
+  CHECK(snapshot.completedSteps ==
+        static_cast<unsigned long long int>(NUM_STEPS));
+  CHECK(snapshot.degreesOfFreedom == integrator->getNumDegreesOfFreedom());
+
+  // The !X, Y, Z block holds the coordinates before the last step.
+  const std::vector<double4> coordinates =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+  const std::vector<double4> deltas =
+      apo_test::CopyToHost<double4>(integrator->getCoordsDelta());
+  REQUIRE(snapshot.deltas.size() == coordinates.size());
+  for (std::size_t i = 0; i < coordinates.size(); i++) {
+    CHECK(snapshot.deltas[i][0] == Approx(coordinates[i].x - deltas[i].x));
+    CHECK(snapshot.deltas[i][1] == Approx(coordinates[i].y - deltas[i].y));
+    CHECK(snapshot.deltas[i][2] == Approx(coordinates[i].z - deltas[i].z));
+  }
+
+  apo_test::RemoveIfExists(path);
+}
+
+TEST_CASE("RestartSubscriberVelocityVerletReadsLeapfrogFiles") {
+  const std::filesystem::path path = "tmpRestartVelocityVerletLeapfrog.rst";
+  auto sourceContext = CreateContext(true);
+  auto source = CreateLangevinThermostatIntegrator(sourceContext);
+  source->propagate(NUM_STEPS);
+  WriteRestartFile(path, sourceContext, source);
+
+  auto destinationContext = CreateContext(false);
+  auto destination = CreateVelocityVerletIntegrator(destinationContext);
+
+  // A file that another apoCHARMM integrator wrote holds state that velocity
+  // Verlet cannot continue.
+  apo_test::CheckApoCharmmError(
+      [&]() { destination->initializeFromRestartFile(path); },
+      ApoCharmmErrorCode::InvalidArgument,
+      "Restart was written by a different apoCHARMM integrator");
+
+  // Without the marker and the footer, the file is one that CHARMM writes in
+  // the leapfrog layout. Its coordinates and velocities load as they are.
+  std::string contents = apo_test::ReadTextFile(path);
+  const std::size_t footer = contents.find("\n !APOCHARMM RNG STATE\n");
+  REQUIRE(footer != std::string::npos);
+  contents.erase(footer);
+  REQUIRE(contents.substr(32, 3) == "APO");
+  contents.replace(32, 3, "   ");
+  apo_test::WriteTextFile(path, contents);
+
+  destination->initializeFromRestartFile(path);
+  CheckCharmmContextStateMatches(sourceContext, destinationContext);
+  CHECK(destination->getTotNumSteps() ==
+        static_cast<unsigned long long int>(NUM_STEPS));
+  CHECK_NOTHROW(destination->propagate(1));
+
+  apo_test::RemoveIfExists(path);
+}
+
+TEST_CASE("RestartSubscriberTakesNsavcFromTheDcdSubscriber") {
+  const std::filesystem::path path = "tmpRestartNsavc.rst";
+  const std::filesystem::path dcdPath = "tmpRestartNsavc.dcd";
+  auto ctx = CreateContext(true);
+  auto integrator = CreateLangevinThermostatIntegrator(ctx);
+  auto dcd = std::make_shared<DcdSubscriber>(dcdPath, 7);
+  integrator->subscribe(dcd);
+
+  // NSAVC is the frequency the DCD subscriber has when the file is written,
+  // also after a change that follows the subscription.
+  dcd->setReportFrequency(5);
+  WriteRestartFile(path, ctx, integrator);
+  CHECK(
+      apo::ReadRestartFile(path, ctx->getNumAtoms()).coordinateSaveFrequency ==
+      5);
+
+  integrator->unsubscribe(dcd);
+  dcd.reset();
+  apo_test::RemoveIfExists(path);
+  apo_test::RemoveIfExists(dcdPath);
 }

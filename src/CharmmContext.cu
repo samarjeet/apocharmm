@@ -15,8 +15,8 @@
 #include "Crystal.h"
 #include "EnergyTable.h"
 #include "PBC.h"
+#include "TimerProfile.h"
 #include "cuda_utils.h"
-#include "gpu_utils.h"
 #include "str_utils.h"
 
 #include <cmath>
@@ -30,9 +30,6 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
-
-static constexpr int KE_BLOCK_SIZE = 256;
-static constexpr int KE_ATOMS_PER_THREAD = 2;
 
 static bool hasValidBoxDimensions(const std::vector<double> &boxDimensions) {
   if (boxDimensions.size() != 3)
@@ -62,6 +59,32 @@ hasCompatibleCrystalDimensions(const std::vector<double> &boxDimensions,
   return false;
 }
 
+// Lists box dimensions for error messages.
+static std::string
+describeBoxDimensions(const std::vector<double> &boxDimensions) {
+  std::string description = "(";
+  for (std::size_t i = 0; i < boxDimensions.size(); i++) {
+    if (i > 0)
+      description += ", ";
+    description += std::to_string(boxDimensions[i]);
+  }
+  return description + ")";
+}
+
+// Names a crystal type for error messages.
+static std::string describeCrystalType(const CRYSTAL crystalType) {
+  switch (crystalType) {
+  case CRYSTAL::CUBIC:
+    return "cubic (X == Y == Z)";
+  case CRYSTAL::TETRAGONAL:
+    return "tetragonal (X == Y)";
+  case CRYSTAL::ORTHORHOMBIC:
+    return "orthorhombic";
+  default:
+    return "unset";
+  }
+}
+
 CharmmContext::CharmmContext(void)
     : m_RandomSeed(0), m_Psf(nullptr), m_Prm(nullptr),
       m_BoxDimensions({-9999.9999, -9999.9999, -9999.9999}),
@@ -69,23 +92,30 @@ CharmmContext::CharmmContext(void)
       m_ForceManager(nullptr), m_NumAtoms(-1), m_NumDegreesOfFreedom(-1),
       m_Pbc(PBC::P1), m_HasPbc(false), m_CoordinatesChargesSP(),
       m_CoordinatesChargesDP(), m_HasCoordinates(false),
-      m_VelocitiesInverseMasses(), m_KineticEnergyPartialSums(),
-      m_KineticEnergy(1), m_Pressure(9), m_VirialKineticEnergyTensor(9),
-      m_EnergyTableEvaluationCount(0), m_PreviousPrintedPotentialEnergy(0.0),
-      m_HasPreviousPrintedPotentialEnergy(false), m_Temperature(0.0f),
+      m_VelocitiesInverseMasses(), m_EnergyTableEvaluationCount(0),
+      m_PreviousPrintedPotentialEnergy(0.0),
+      m_HasPreviousPrintedPotentialEnergy(false),
       m_UsingHolonomicConstraints(false), m_FixedAtomFlags(),
       m_NumFixedAtoms(0), m_FixedAtomsRevision(0) {}
 
 CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
                              std::shared_ptr<CharmmParameters> prm)
     : CharmmContext() {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(psf != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmPSF must not be null");
 
   APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmParameters must not be null");
 
-  std::vector<int> devices = {0, 1, 2, 3};
+  // The context runs on the calling thread's current device, where the objects
+  // created before it, such as the PSF and the parameters, hold their memory. A
+  // one-element list keeps start_gpu() on that device instead of choosing the
+  // most capable one.
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  std::vector<int> devices = {device};
   start_gpu(1, 1, 0, devices);
 
   this->setPsf(psf);
@@ -100,7 +130,15 @@ CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
 
 CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
     : CharmmContext() {
-  std::vector<int> devices = {0, 1, 2, 3};
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  // The context runs on the calling thread's current device, where the objects
+  // created before it, such as the PSF and the parameters, hold their memory. A
+  // one-element list keeps start_gpu() on that device instead of choosing the
+  // most capable one.
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  std::vector<int> devices = {device};
   start_gpu(1, 1, 0, devices);
 
   this->setForceManager(fm);
@@ -134,12 +172,9 @@ CharmmContext::CharmmContext(const CharmmContext &other)
   m_CoordinatesChargesDP = other.m_CoordinatesChargesDP;
   m_HasCoordinates = other.m_HasCoordinates;
   m_VelocitiesInverseMasses = other.m_VelocitiesInverseMasses;
-  m_KineticEnergy = other.m_KineticEnergy;
-  m_Pressure = other.m_Pressure;
   m_EnergyTableEvaluationCount = 0;
   m_PreviousPrintedPotentialEnergy = 0.0;
   m_HasPreviousPrintedPotentialEnergy = false;
-  m_Temperature = other.m_Temperature;
   m_NumDegreesOfFreedom = other.m_NumDegreesOfFreedom;
   m_UsingHolonomicConstraints = other.m_UsingHolonomicConstraints;
   m_RandomSeed = other.m_RandomSeed;
@@ -149,6 +184,8 @@ CharmmContext::CharmmContext(const CharmmContext &other)
 }
 
 void CharmmContext::setPrm(std::shared_ptr<CharmmParameters> prm) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmParameters must not be null");
 
@@ -163,6 +200,8 @@ void CharmmContext::setPrm(std::shared_ptr<CharmmParameters> prm) {
 }
 
 void CharmmContext::setPsf(std::shared_ptr<CharmmPSF> psf) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(psf != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmPSF must not be null");
 
@@ -189,6 +228,8 @@ void CharmmContext::setPsf(std::shared_ptr<CharmmPSF> psf) {
 }
 
 void CharmmContext::setForceManager(std::shared_ptr<ForceManager> fm) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(fm != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "ForceManager must not be null");
 
@@ -196,18 +237,24 @@ void CharmmContext::setForceManager(std::shared_ptr<ForceManager> fm) {
     APOCHARMM_REQUIRE(
         hasValidBoxDimensions(m_BoxDimensions),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions must contain exactly 3 finite positive values");
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed " +
+            describeBoxDimensions(m_BoxDimensions));
     APOCHARMM_REQUIRE(
         hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
   } else {
     const std::vector<double> &candidateBox = fm->getBoxDimensions();
     APOCHARMM_REQUIRE(
         !hasValidBoxDimensions(candidateBox) ||
             hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions " + describeBoxDimensions(candidateBox) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
   }
 
   // Apply a stored periodic boundary condition to the incoming manager first: a
@@ -269,6 +316,8 @@ void CharmmContext::setNumAtoms(const int numAtoms) {
 
 void CharmmContext::setCoordinatesCharges(
     const std::vector<double4> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
       "Atom count must be set before assigning coordinates and charges");
@@ -319,6 +368,8 @@ void CharmmContext::setCoordinatesCharges(
 
 void CharmmContext::setCoordinatesCharges(
     const std::vector<std::vector<double>> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   std::vector<double4> coordsCharges;
   coordsCharges.reserve(coordinatesCharges.size());
 
@@ -337,6 +388,8 @@ void CharmmContext::setCoordinatesCharges(
 
 void CharmmContext::setCoordinatesCharges(
     const std::vector<double> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       coordinatesCharges.size() % 4 == 0, ApoCharmmErrorCode::InvalidArgument,
       "Coordinate and charge array length must be a multiple of 4; observed " +
@@ -357,6 +410,8 @@ void CharmmContext::setCoordinatesCharges(
 }
 
 void CharmmContext::setCoordinates(const std::vector<double3> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before assigning coordinates");
 
@@ -396,6 +451,8 @@ void CharmmContext::setCoordinates(const std::vector<double3> &coordinates) {
 
 void CharmmContext::setCoordinates(
     const std::vector<std::vector<double>> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   std::vector<double3> coords;
   coords.reserve(coordinates.size());
 
@@ -412,6 +469,8 @@ void CharmmContext::setCoordinates(
 }
 
 void CharmmContext::setCoordinates(const std::vector<double> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       coordinates.size() % 3 == 0, ApoCharmmErrorCode::InvalidArgument,
       "Coordinate array length must be a multiple of 3; observed " +
@@ -431,6 +490,8 @@ void CharmmContext::setCoordinates(const std::vector<double> &coordinates) {
 }
 
 void CharmmContext::setCoordinates(const std::shared_ptr<Coordinates> crd) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(crd != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "Coordinates must not be null");
 
@@ -440,6 +501,8 @@ void CharmmContext::setCoordinates(const std::shared_ptr<Coordinates> crd) {
 }
 
 void CharmmContext::setCharges(const std::vector<double> &charges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before assigning charges");
 
@@ -448,6 +511,11 @@ void CharmmContext::setCharges(const std::vector<double> &charges) {
                     "Charge count mismatch; expected " +
                         std::to_string(m_NumAtoms) + ", observed " +
                         std::to_string(charges.size()));
+
+  // The upload sends whole elements, so the host mirrors first take the device
+  // coordinates, which dynamics may have advanced.
+  m_CoordinatesChargesSP.transferToHost(cudaStreamLegacy);
+  m_CoordinatesChargesDP.transferToHost(cudaStreamLegacy);
 
   for (int i = 0; i < m_NumAtoms; i++) {
     m_CoordinatesChargesSP[i].w = static_cast<float>(charges[i]);
@@ -463,6 +531,8 @@ void CharmmContext::setCharges(const std::vector<double> &charges) {
 
 void CharmmContext::setVelocitiesInverseMasses(
     const std::vector<double4> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
       "Atom count must be set before assigning velocities and inverse masses");
@@ -485,6 +555,8 @@ void CharmmContext::setVelocitiesInverseMasses(
 
 void CharmmContext::setVelocitiesInverseMasses(
     const std::vector<std::vector<double>> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   std::vector<double4> velMass;
   velMass.reserve(velocitiesInverseMasses.size());
 
@@ -503,6 +575,8 @@ void CharmmContext::setVelocitiesInverseMasses(
 
 void CharmmContext::setVelocitiesInverseMasses(
     const std::vector<double> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(velocitiesInverseMasses.size() % 4 == 0,
                     ApoCharmmErrorCode::InvalidArgument,
                     "Velocity and inverse-mass array length must be a multiple "
@@ -524,6 +598,8 @@ void CharmmContext::setVelocitiesInverseMasses(
 }
 
 void CharmmContext::setVelocities(const std::vector<double3> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before assigning velocities");
 
@@ -547,6 +623,8 @@ void CharmmContext::setVelocities(const std::vector<double3> &velocities) {
 
 void CharmmContext::setVelocities(
     const std::vector<std::vector<double>> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   std::vector<double3> vels;
   vels.reserve(velocities.size());
 
@@ -563,6 +641,8 @@ void CharmmContext::setVelocities(
 }
 
 void CharmmContext::setVelocities(const std::vector<double> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(velocities.size() % 3 == 0,
                     ApoCharmmErrorCode::InvalidArgument,
                     "Velocity array length must be a multiple of 3; observed " +
@@ -583,6 +663,8 @@ void CharmmContext::setVelocities(const std::vector<double> &velocities) {
 
 void CharmmContext::setVelocitiesFromCHARMMVelocityFile(
     const std::string &fileName) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before loading velocities from a "
                     "CHARMM velocity file");
@@ -657,6 +739,8 @@ void CharmmContext::setVelocitiesFromCHARMMVelocityFile(
 }
 
 void CharmmContext::setMasses(const std::vector<double> &masses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before assigning masses");
 
@@ -665,6 +749,10 @@ void CharmmContext::setMasses(const std::vector<double> &masses) {
                     "Mass count mismatch; expected " +
                         std::to_string(m_NumAtoms) + ", observed " +
                         std::to_string(masses.size()));
+
+  // The upload sends whole elements, so the host mirror first takes the device
+  // velocities, which dynamics may have advanced.
+  m_VelocitiesInverseMasses.transferToHost(cudaStreamLegacy);
 
   for (int i = 0; i < m_NumAtoms; i++)
     m_VelocitiesInverseMasses[i].w = 1.0 / masses[i];
@@ -675,17 +763,9 @@ void CharmmContext::setMasses(const std::vector<double> &masses) {
   return;
 }
 
-void CharmmContext::setTemperature(const double temperature) {
-  APOCHARMM_REQUIRE(std::isfinite(temperature) && (temperature >= 0.0),
-                    ApoCharmmErrorCode::InvalidArgument,
-                    "Temperature must be finite and non-negative");
-
-  m_Temperature = temperature;
-
-  return;
-}
-
 void CharmmContext::setPeriodicBoundaryCondition(const PBC pbc) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       (pbc == PBC::P1) || (pbc == PBC::P21),
       ApoCharmmErrorCode::InvalidArgument,
@@ -725,11 +805,15 @@ void CharmmContext::setCrystalType(const CRYSTAL crystalType) {
     APOCHARMM_REQUIRE(
         hasValidBoxDimensions(m_BoxDimensions),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions must contain exactly 3 finite positive values");
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed " +
+            describeBoxDimensions(m_BoxDimensions));
     APOCHARMM_REQUIRE(
         hasCompatibleCrystalDimensions(m_BoxDimensions, crystalType),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(crystalType) +
+            " crystal type");
   }
 
   m_CrystalType = crystalType;
@@ -738,13 +822,17 @@ void CharmmContext::setCrystalType(const CRYSTAL crystalType) {
 }
 
 void CharmmContext::setBoxDimensions(const std::vector<double> &boxDimensions) {
-  APOCHARMM_REQUIRE(
-      hasValidBoxDimensions(boxDimensions), ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions must contain exactly 3 finite positive values");
+  APOCHARMM_REQUIRE(hasValidBoxDimensions(boxDimensions),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Box dimensions must contain exactly 3 finite positive "
+                    "values; observed " +
+                        describeBoxDimensions(boxDimensions));
   APOCHARMM_REQUIRE(
       hasCompatibleCrystalDimensions(boxDimensions, m_CrystalType),
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
+      "Box dimensions " + describeBoxDimensions(boxDimensions) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
 
   if (m_ForceManager != nullptr)
     m_ForceManager->setBoxDimensions(boxDimensions);
@@ -772,25 +860,12 @@ void CharmmContext::useHolonomicConstraints(
   this->requirePsf();
   this->requireForceManager();
 
-  APOCHARMM_REQUIRE((m_Pbc == PBC::P1) || (m_Pbc == PBC::P21),
-                    ApoCharmmErrorCode::NotInitialized,
-                    "Periodic boundary condition must be configured before "
-                    "computing degrees of freedom");
-
   m_UsingHolonomicConstraints = usingHolonomicConstraints;
 
   const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
 
+  // The integrators subtract the global motions they remove.
   int ndegf = 3 * (m_NumAtoms - m_NumFixedAtoms);
-
-  // Fixed atoms anchor the system in space, so the center-of-mass degrees of
-  // freedom are kept while any atom is fixed.
-  if (m_NumFixedAtoms == 0) {
-    if (m_Pbc == PBC::P1)
-      ndegf -= 3;
-    else if (m_Pbc == PBC::P21)
-      ndegf -= 1;
-  }
 
   // A constraint counts when it involves at least one free atom.
   if (m_UsingHolonomicConstraints) {
@@ -823,6 +898,8 @@ void CharmmContext::useHolonomicConstraints(
 }
 
 void CharmmContext::setFixedAtoms(const AtomSelection &selection) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
                     "Atom count must be set before fixing atoms");
 
@@ -908,8 +985,6 @@ CharmmContext::getVelocitiesInverseMasses(void) const {
   return m_VelocitiesInverseMasses;
 }
 
-double CharmmContext::getTemperature(void) const { return m_Temperature; }
-
 PBC CharmmContext::getPeriodicBoundaryCondition(void) const { return m_Pbc; }
 
 CRYSTAL CharmmContext::getCrystalType(void) const { return m_CrystalType; }
@@ -954,10 +1029,6 @@ double CharmmContext::getVolume(void) const {
       ApoCharmmErrorCode::NotInitialized, "Box dimensions are not set");
 
   return (m_BoxDimensions[0] * m_BoxDimensions[1] * m_BoxDimensions[2]);
-}
-
-const CudaContainer<double> &CharmmContext::getPressure(void) const {
-  return m_Pressure;
 }
 
 const std::vector<Bond> &CharmmContext::getBonds(void) const {
@@ -1036,14 +1107,6 @@ std::vector<double> &CharmmContext::getBoxDimensions(void) {
   return m_BoxDimensions;
 }
 
-double CharmmContext::getKineticEnergy(void) {
-  this->calculateKineticEnergy();
-  m_KineticEnergy.transferToHost(cudaStreamLegacy);
-  return m_KineticEnergy.getHostArray()[0];
-}
-
-CudaContainer<double> &CharmmContext::getPressure(void) { return m_Pressure; }
-
 std::shared_ptr<CharmmPSF> CharmmContext::getPsf(void) { return m_Psf; }
 
 std::shared_ptr<CharmmParameters> CharmmContext::getPrm(void) { return m_Prm; }
@@ -1093,11 +1156,17 @@ CudaContainer<float4> &CharmmContext::getShakeParams(void) {
 }
 
 void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   APOCHARMM_REQUIRE(
       m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
       "Atom count must be set before assigning velocities at a temperature");
 
-  this->setTemperature(temperature);
+  APOCHARMM_REQUIRE(std::isfinite(temperature) && (temperature >= 0.0),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Temperature must be finite and non-negative; observed " +
+                        std::to_string(temperature));
+
   const double kbt = charmm::constants::kBoltz * temperature;
 
   std::mt19937 rng{m_RandomSeed};
@@ -1125,27 +1194,6 @@ void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return;
-}
-
-double CharmmContext::computeTemperature(void) {
-  APOCHARMM_REQUIRE(m_NumAtoms > 0 && m_VelocitiesInverseMasses.size() ==
-                                          static_cast<std::size_t>(m_NumAtoms),
-                    ApoCharmmErrorCode::NotInitialized,
-                    "Atom count and velocity storage must be initialized "
-                    "before computing temperature");
-
-  APOCHARMM_REQUIRE(
-      m_NumDegreesOfFreedom > 0, ApoCharmmErrorCode::NotInitialized,
-      "Degrees of freedom must be initialized before computing temperature");
-
-  const double kineticEnergy = this->getKineticEnergy();
-  return kineticEnergy / (0.5 * static_cast<double>(m_NumDegreesOfFreedom) *
-                          charmm::constants::kBoltz);
-}
-
-void CharmmContext::computePressure(void) {
-  APOCHARMM_THROW(ApoCharmmErrorCode::NotImplemented,
-                  "Pressure computation is not implemented");
 }
 
 /**
@@ -1202,9 +1250,13 @@ __global__ static void ImageCenteringKernel(
           velocitiesInverseMasses[j].z = -velocitiesInverseMasses[j].z;
           forces[1 * forceStride + j] = -forces[1 * forceStride + j];
           forces[2 * forceStride + j] = -forces[2 * forceStride + j];
-          gy = -gy;
-          gz = -gz;
         }
+      }
+
+      // The screw axis reflects the whole group, and with it its center.
+      if (pbc == PBC::P21) {
+        gy = -gy;
+        gz = -gz;
       }
     }
 
@@ -1221,9 +1273,13 @@ __global__ static void ImageCenteringKernel(
           velocitiesInverseMasses[j].z = -velocitiesInverseMasses[j].z;
           forces[1 * forceStride + j] = -forces[1 * forceStride + j];
           forces[2 * forceStride + j] = -forces[2 * forceStride + j];
-          gy = -gy;
-          gz = -gz;
         }
+      }
+
+      // The screw axis reflects the whole group, and with it its center.
+      if (pbc == PBC::P21) {
+        gy = -gy;
+        gz = -gz;
       }
     }
 
@@ -1297,162 +1353,6 @@ void CharmmContext::resetNeighborList(void) {
 
   m_ForceManager->resetNeighborList(
       m_CoordinatesChargesSP.getDeviceArray().data());
-
-  return;
-}
-
-/**
- * @brief Computes deterministic per-block kinetic-energy partial sums.
- *
- * Each block owns a contiguous range of `BlockSize * ItemsPerThread` atoms.
- * Thread `t` processes offsets `t + item * BlockSize` within that range in
- * increasing `item` order. Each participating atom contributes
- * `0.5 * (vx^2 + vy^2 + vz^2) / inverse_mass`.
- *
- * A block-wide reduction combines the thread-local values. Thread zero writes
- * exactly one scalar to `kineticEnergyPartialSums[blockIdx.x]`. Blocks never
- * update the same output element, so the first pass requires no atomics and is
- * independent of block scheduling order.
- *
- * @tparam blockSize Compile-time number of threads in each CUDA block. It must
- * satisfy the requirements of `BlockReduceSumStorage`.
- * @tparam itemsPerThread Positive compile-time maximum number of atoms
- * processed by each thread.
- * @param[out] kineticEnergyPartialSums Non-NULL device array containing at
- * least `gridDim.x` elements. Every launched block overwrites its corresponding
- * element.
- * @param[in] velocitiesInverseMasses Non-NULL device array containing
- * `numAtoms` records in `[vx, vy, vz, inverse_mass]` order.
- * @param[in] numAtoms Positive number of records in
- * `velocitiesInverseMasses`.
- *
- * @pre The kernel is launched with a one-dimensional block satisfying
- * `blockDim.x == BlockSize`.
- * @pre Every thread in the block reaches the block-wide reduction.
- */
-template <int blockSize, int atomsPerThread>
-__global__ static void CalculateKineticEnergyPartialSumsKernel(
-    double *__restrict__ kineticEnergyPartialSums,
-    const double4 *__restrict__ velocitiesInverseMasses, const int numAtoms) {
-  static_assert(atomsPerThread > 0, "atomsPerThread must be greater than zero");
-
-  constexpr int ATOMS_PER_BLOCK = blockSize * atomsPerThread;
-
-  const int blockStart = blockIdx.x * ATOMS_PER_BLOCK;
-
-  double ke[1] = {0.0};
-
-#pragma unroll
-  for (int i = 0; i < atomsPerThread; i++) {
-    const int idx = i * blockSize + threadIdx.x + blockStart;
-
-    if (idx < numAtoms) {
-      const double4 velocityInverseMass = velocitiesInverseMasses[idx];
-
-      ke[0] += 0.5 *
-               (velocityInverseMass.x * velocityInverseMass.x +
-                velocityInverseMass.y * velocityInverseMass.y +
-                velocityInverseMass.z * velocityInverseMass.z) /
-               velocityInverseMass.w;
-    }
-  }
-
-  __shared__ BlockReduceSumStorage<double, blockSize, 1> cache;
-
-  BlockReduceSum<double, blockSize, 1>(ke, cache);
-
-  if (threadIdx.x == 0)
-    kineticEnergyPartialSums[blockIdx.x] = ke[0];
-
-  return;
-}
-
-/**
- * @brief Reduces ordered block partial sums into one kinetic-energy scalar.
- *
- * Thread `t` accumulates partial-sum elements whose indices are congruent to
- * `t` modulo `BlockSize`, visiting those elements in increasing index order.
- * Each loop iteration loads up to two consecutive thread-strided elements.
- *
- * A single block-wide reduction combines the thread-local values, after which
- * thread zero overwrites `kineticEnergy[0]`. The fixed index mapping and fixed
- * block reduction tree avoid the nondeterministic ordering of floating-point
- * atomic accumulation.
- *
- * @tparam blockSize Compile-time number of threads in the CUDA block. It must
- * satisfy the requirements of `BlockReduceSumStorage`.
- * @param[out] kineticEnergy Non-NULL device array containing at least one
- * element. Element zero is overwritten with the complete sum.
- * @param[in] kineticEnergyPartialSums Non-NULL device array containing
- * `numPartialSums` first-pass block sums in ascending block-index order.
- * @param[in] numPartialSums Positive number of values in
- * `kineticEnergyPartialSums`.
- *
- * @pre The kernel is launched with exactly one one-dimensional block satisfying
- * `blockDim.x == BlockSize`.
- * @pre Every thread in the block reaches the block-wide reduction.
- */
-template <int blockSize>
-__global__ static void
-FinalizeKineticEnergyKernel(double *__restrict__ kineticEnergy,
-                            const double *__restrict__ kineticEnergyPartialSums,
-                            const int numPartialSums) {
-  double ke[1] = {0.0};
-
-  for (int i = threadIdx.x; i < numPartialSums; i += 2 * blockSize) {
-    ke[0] += kineticEnergyPartialSums[i];
-
-    const int j = i + blockSize;
-    if (j < numPartialSums)
-      ke[0] += kineticEnergyPartialSums[j];
-  }
-
-  __shared__ BlockReduceSumStorage<double, blockSize, 1> cache;
-
-  BlockReduceSum<double, blockSize, 1>(ke, cache);
-
-  if (threadIdx.x == 0)
-    kineticEnergy[0] = ke[0];
-
-  return;
-}
-
-void CharmmContext::calculateKineticEnergy(void) {
-  APOCHARMM_REQUIRE(m_NumAtoms > 0 && m_VelocitiesInverseMasses.size() ==
-                                          static_cast<std::size_t>(m_NumAtoms),
-                    ApoCharmmErrorCode::NotInitialized,
-                    "Atom count and velocity storage must be initialized "
-                    "before calculating kinetic energy");
-
-  constexpr int ATOMS_PER_BLOCK = KE_BLOCK_SIZE * KE_ATOMS_PER_THREAD;
-
-  const int numBlocks = (m_NumAtoms - 1) / ATOMS_PER_BLOCK + 1;
-
-  if (numBlocks == 1) {
-    cudaCheckLaunch(CalculateKineticEnergyPartialSumsKernel<
-                    KE_BLOCK_SIZE, KE_ATOMS_PER_THREAD><<<1, KE_BLOCK_SIZE>>>(
-        m_KineticEnergy.getDeviceArray().data(),
-        m_VelocitiesInverseMasses.getDeviceArray().data(), m_NumAtoms));
-  } else {
-    const std::size_t numPartialSums = static_cast<std::size_t>(numBlocks);
-
-    if (m_KineticEnergyPartialSums.size() != numPartialSums)
-      m_KineticEnergyPartialSums.resize(numPartialSums);
-
-    cudaCheckLaunch(
-        CalculateKineticEnergyPartialSumsKernel<KE_BLOCK_SIZE,
-                                                KE_ATOMS_PER_THREAD>
-        <<<numBlocks, KE_BLOCK_SIZE>>>(
-            m_KineticEnergyPartialSums.getDeviceArray().data(),
-            m_VelocitiesInverseMasses.getDeviceArray().data(), m_NumAtoms));
-
-    cudaCheckLaunch(
-        FinalizeKineticEnergyKernel<KE_BLOCK_SIZE><<<1, KE_BLOCK_SIZE>>>(
-            m_KineticEnergy.getDeviceArray().data(),
-            m_KineticEnergyPartialSums.getDeviceArray().data(), numBlocks));
-  }
-
-  cudaCheck(cudaDeviceSynchronize());
 
   return;
 }
@@ -1567,12 +1467,16 @@ void CharmmContext::requireCrystalBox(void) const {
   APOCHARMM_REQUIRE(
       m_HasBoxDimensions && hasValidBoxDimensions(m_BoxDimensions),
       ApoCharmmErrorCode::NotInitialized,
-      "Crystal box requires exactly 3 finite positive dimensions");
+      "Crystal box requires exactly 3 finite positive dimensions; observed " +
+          (m_HasBoxDimensions ? describeBoxDimensions(m_BoxDimensions)
+                              : std::string("none")));
 
   APOCHARMM_REQUIRE(
       hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
+      "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
 
   return;
 }
@@ -1657,7 +1561,9 @@ void CharmmContext::syncStateFromForceManager(void) {
       !hasValidBoxDimensions(candidateBox) ||
           hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
       ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
+      "Box dimensions " + describeBoxDimensions(candidateBox) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
   m_BoxDimensions = candidateBox;
   m_HasBoxDimensions = hasValidBoxDimensions(m_BoxDimensions);
 
@@ -1699,7 +1605,9 @@ void CharmmContext::syncForceManagerFromState(void) {
     APOCHARMM_REQUIRE(
         hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
     m_ForceManager->setBoxDimensions(m_BoxDimensions);
   } else {
     const std::vector<double> &candidateBox =
@@ -1708,7 +1616,9 @@ void CharmmContext::syncForceManagerFromState(void) {
         !hasValidBoxDimensions(candidateBox) ||
             hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions are incompatible with the crystal type");
+        "Box dimensions " + describeBoxDimensions(candidateBox) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
     m_BoxDimensions = candidateBox;
     m_HasBoxDimensions = hasValidBoxDimensions(m_BoxDimensions);
   }
@@ -1798,8 +1708,12 @@ void CharmmContext::finalizeSetupIfReady(void) {
   if (m_ForceManager->isInitialized())
     this->useHolonomicConstraints(m_UsingHolonomicConstraints);
 
-  if (forceManagerWasInitializedHere && m_HasCoordinates)
+  // The first neighbor list after the initialization is context set-up. Later
+  // calls, such as the piston's box update in every step, take other branches.
+  if (forceManagerWasInitializedHere && m_HasCoordinates) {
+    const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
     this->resetNeighborList();
+  }
 
   return;
 }

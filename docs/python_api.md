@@ -104,7 +104,12 @@ the masses, and none retains the PSF.
 ## CUDA Integrators
 
 - [apocharmm.CudaIntegrator](@ref python_cuda_integrator) provides the shared
-  lifecycle, context, subscriber, restart, and propagation interface.
+  lifecycle, context, subscriber, restart, and propagation interface, and the
+  frequencies, degrees of freedom, temperatures, energies, and pressures of
+  every integrator.
+- [apocharmm.CudaLeapFrogIntegrator](@ref python_cuda_leap_frog_integrator)
+  provides constant-energy leapfrog dynamics (NVE); the next three integrators
+  derive from it.
 - [apocharmm.CudaNoseHooverIntegrator](@ref python_cuda_nose_hoover_integrator)
   provides deterministic Nose-Hoover temperature control (NVT).
 - [apocharmm.CudaLangevinThermostatIntegrator](@ref python_cuda_langevin_thermostat_integrator)
@@ -112,6 +117,8 @@ the masses, and none retains the PSF.
 - [apocharmm.CudaLangevinPistonIntegrator](@ref python_cuda_langevin_piston_integrator)
   provides pressure control with optional Nose-Hoover temperature control
   (NPH/NPT).
+- [apocharmm.CudaVelocityVerletIntegrator](@ref python_cuda_velocity_verlet_integrator)
+  provides constant-energy velocity Verlet dynamics (NVE).
   
 See the [CUDA Integrators subsystem](@ref cuda_integrators) for construction,
 call order, state, ownership, units, restart behavior, and cross-language
@@ -158,6 +165,16 @@ behavior.
 
 See the [Subscriber subsystem](@ref subscriber) for scheduling, lifetime,
 synchronization, and file-format behavior.
+
+## Timing
+
+- [apocharmm.Timer](@ref python_timer) measures the elapsed time and the
+  processor time of parts of a script and prints them as `TIMER>` lines.
+- [apocharmm.TimerProfile](@ref python_timer_profile) turns the report that
+  every script prints at exit on or off and prints it on request.
+
+See the [Timer subsystem](@ref timer) for the timer profile, the throughput
+lines, and the job accounting of the report.
 
 ## Documentation Scope
 

@@ -145,14 +145,12 @@ public:
   /**
    * @brief Constructs a context from another context's stored state.
    *
-   * Context-owned coordinate, velocity, inverse-mass, energy, and pressure
-   * containers are deep-copied. PSF and parameter objects remain shared. Energy
-   * table history is reset.
+   * Context-owned coordinate, velocity, and inverse-mass containers are
+   * deep-copied. PSF and parameter objects remain shared. Energy table history
+   * is reset.
    *
    * The force-manager association is not copied, so the result cannot evaluate
-   * forces until a force manager is attached separately. The kinetic-energy
-   * partial-sum workspace and kinetic-virial tensor member are
-   * default-constructed rather than copied by the current implementation.
+   * forces until a force manager is attached separately.
    *
    * @param[in] other Context whose current state is copied. The source remains
    * unchanged.
@@ -622,21 +620,6 @@ public: // Setters
   void setMasses(const std::vector<double> &masses);
 
   /**
-   * @brief Sets the stored target temperature.
-   *
-   * This call updates only the context's stored temperature in kelvin. It does
-   * not generate, rescale, or otherwise modify velocities.
-   *
-   * @param[in] temperature Temperature in kelvin. The value must be finite and
-   * non-negative.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `temperature` is NaN, infinite, or
-   * negative.
-   */
-  void setTemperature(const double temperature);
-
-  /**
    * @brief Sets the periodic boundary condition.
    *
    * The selected value is stored in the context and forwarded to an attached
@@ -727,20 +710,20 @@ public: // Setters
    * @brief Selects holonomic-constraint degree-of-freedom accounting.
    *
    * The method recomputes the degree-of-freedom count from the free atoms,
-   * periodic-boundary condition, PSF water molecules, and the force manager's
-   * SHAKE atom records. It controls whether those constraints are subtracted
-   * from the reported degree-of-freedom count; it does not itself execute a
-   * constraint solver.
+   * PSF water molecules, and the force manager's SHAKE atom records. It
+   * controls whether those constraints are subtracted from the reported
+   * degree-of-freedom count; it does not itself execute a constraint solver.
    *
    * Each free atom contributes three degrees of freedom, and only constraints
-   * that involve a free atom are subtracted. While any atom is fixed, no
-   * center-of-mass degrees of freedom are removed, because the fixed atoms
-   * anchor the system in space. A count that would not be positive is reported
-   * as one, so that temperatures computed from it stay finite and positive.
+   * that involve a free atom are subtracted. The count removes no global
+   * motion; each integrator subtracts the net translations that it removes
+   * (`CudaIntegrator::getNumDegreesOfFreedom()`). A count that would not be
+   * positive is reported as one, so that temperatures computed from it stay
+   * finite and positive.
    *
    * @param[in] usingHolonomicConstraints `true` to subtract recognized water
-   * and SHAKE constraints; `false` to retain only periodic-boundary
-   * reductions.
+   * and SHAKE constraints; `false` to count three degrees of freedom per free
+   * atom.
    *
    * @throws ApoCharmmError With code
    * `ApoCharmmErrorCode::NotInitialized` if no PSF or no force manager is
@@ -910,10 +893,11 @@ public: // Getters
   int getNumAtoms(void) const;
 
   /**
-   * @brief Returns the current number of degrees of freedom.
+   * @brief Returns the degrees of freedom of the free atoms.
    *
-   * @return Dimensionless degree-of-freedom count, or `-1` before it has been
-   * computed.
+   * @return Three per free atom minus the holonomic constraints that
+   * `useHolonomicConstraints()` counts, without removing any global motion;
+   * `-1` before it has been computed.
    */
   int getNumDegreesOfFreedom(void) const;
 
@@ -953,15 +937,6 @@ public: // Getters
    * destruction, but element addresses can be invalidated by resizing.
    */
   const CudaContainer<double4> &getVelocitiesInverseMasses(void) const;
-
-  /**
-   * @brief Returns the stored target temperature.
-   *
-   * @return Temperature in kelvin. This is the value set by `setTemperature()`
-   * or `assignVelocitiesAtTemperature()`, not a newly computed kinetic
-   * temperature.
-   */
-  double getTemperature(void) const;
 
   /**
    * @brief Returns the stored periodic boundary condition.
@@ -1054,17 +1029,6 @@ public: // Getters
    * not been set.
    */
   double getVolume(void) const;
-
-  /**
-   * @brief Returns the context-owned pressure storage.
-   *
-   * @return Borrowed const alias to the nine-element pressure container. No
-   * transfer or synchronization is performed.
-   *
-   * @warning `computePressure()` is not implemented, so the current subsystem
-   * does not provide a supported operation that populates this container.
-   */
-  const CudaContainer<double> &getPressure(void) const;
 
   /**
    * @brief Returns the PSF bond records.
@@ -1239,34 +1203,6 @@ public: // Getters
   std::vector<double> &getBoxDimensions(void);
 
   /**
-   * @brief Computes and returns the current kinetic energy.
-   *
-   * The calculation performs a deterministic CUDA reduction over velocity and
-   * inverse-mass storage, synchronizes the current CUDA device, and transfers
-   * the resulting scalar to host memory.
-   *
-   * @return Kinetic energy in kilocalories per mole.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if the atom count or
-   * velocity/inverse-mass storage is not initialized consistently.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if workspace
-   * allocation, kernel launch, synchronization, or result transfer fails.
-   */
-  double getKineticEnergy(void);
-
-  /**
-   * @brief Returns mutable pressure storage.
-   *
-   * @return Borrowed mutable alias to the context-owned nine-element pressure
-   * container.
-   *
-   * @warning `computePressure()` is not implemented. Mutations through this
-   * alias have no validation or defined integration with force calculations.
-   */
-  CudaContainer<double> &getPressure(void);
-
-  /**
    * @brief Returns the attached CharmmPSF.
    *
    * @return A copied shared owner of the PSF, or an empty pointer when no PSF
@@ -1429,41 +1365,14 @@ public: // Specialized functions
    * @param[in] temperature Sampling temperature in kelvin. The value must be
    * finite and non-negative.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if the atom count is not positive.
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `temperature` is NaN, infinite, or
-   * negative.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * the atom count is not positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `temperature` is NaN, infinite, or negative.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
    * host-to-device transfer fails.
-   *
-   * @post The stored target temperature equals `temperature`.
    */
   void assignVelocitiesAtTemperature(const double temperature);
-
-  /**
-   * @brief Computes the instantaneous kinetic temperature.
-   *
-   * The method computes kinetic energy on the GPU and evaluates
-   * `K / (0.5 * ndegf * k_B)`.
-   *
-   * @return Instantaneous temperature in kelvin.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if atom and velocity storage are
-   * inconsistent or the degree-of-freedom count is not positive.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if kinetic
-   * energy calculation, synchronization, or transfer fails.
-   */
-  double computeTemperature(void);
-
-  /**
-   * @brief Reports that pressure computation is not implemented.
-   *
-   * @throws ApoCharmmError Always, with code
-   * `ApoCharmmErrorCode::NotImplemented`.
-   */
-  void computePressure(void);
 
   /**
    * @brief Images complete PSF groups into the central periodic box.
@@ -1503,31 +1412,6 @@ public: // Specialized functions
    * synchronization, or neighbor-list rebuilding fails.
    */
   void resetNeighborList(void);
-
-  /**
-   * @brief Computes kinetic energy into the context-owned device scalar.
-   *
-   * The implementation uses a fixed deterministic reduction hierarchy. The
-   * first pass calculates one block-indexed partial sum for each contiguous
-   * atom range. When multiple partial sums exist, a single-block second pass
-   * reduces them in a fixed index order and directly overwrites the result
-   * scalar. A one-block input writes the result directly and skips the second
-   * kernel.
-   *
-   * No floating-point atomic accumulation is used. The method synchronizes the
-   * current CUDA device before returning.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if atom and
-   * velocity/inverse-mass storage are inconsistent.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if partial-sum
-   * storage allocation, kernel launch, or synchronization fails.
-   *
-   * @note Run-to-run arithmetic order is fixed for a given executable and
-   * launch configuration. Changing the block size, items per thread, compiler
-   * options, or CUDA target can change floating-point rounding.
-   */
-  void calculateKineticEnergy(void);
 
   /**
    * @brief Computes forces, potential energy, and virial.
@@ -1775,7 +1659,7 @@ protected:
 
   /** Number of atoms represented by every per-atom context array. */
   int m_NumAtoms;
-  /** Current mechanical degree-of-freedom count. */
+  /** Degrees of freedom of the free atoms minus the counted constraints. */
   int m_NumDegreesOfFreedom;
 
   /** Stored periodic-boundary condition. */
@@ -1793,15 +1677,6 @@ protected:
   /** Double-precision `[vx, vy, vz, inverse_mass]` host/device mirrors. */
   CudaContainer<double4> m_VelocitiesInverseMasses;
 
-  /** Stores one kinetic-energy partial sum per first-pass CUDA block. */
-  CudaContainer<double> m_KineticEnergyPartialSums;
-  /** Single-element kinetic-energy result container. */
-  CudaContainer<double> m_KineticEnergy;
-  /** Nine-element pressure storage; pressure computation is not implemented. */
-  CudaContainer<double> m_Pressure;
-  /** Nine-element kinetic virial tensor storage. */
-  CudaContainer<double> m_VirialKineticEnergyTensor;
-
   /** Number printed in the next CHARMM-style energy table. */
   std::uint64_t m_EnergyTableEvaluationCount;
   /** Total energy printed by the previous table. */
@@ -1809,8 +1684,6 @@ protected:
   /** Records whether a previous printed energy exists for delta calculation. */
   bool m_HasPreviousPrintedPotentialEnergy;
 
-  /** Stored target temperature in kelvin. */
-  double m_Temperature;
   /** Selects constrained degree-of-freedom accounting. */
   bool m_UsingHolonomicConstraints;
 

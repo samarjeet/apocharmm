@@ -39,13 +39,15 @@ extern "C" {
  * extension. Decimal serialization is not bitwise lossless. Energy/statistics
  * history and the thermal-piston reference-energy origin are explicitly reset.
  *
- * Supported imports use ordinary leapfrog state, CUBI/TETR/ORTH cells, and
- * default CHARMM energy-selection flags. Match topology, timestep, constraints,
- * potential, and thermostat/piston configuration in both programs. Configure a
- * new RNG seed before a foreign import; foreign RNG data is not restored.
- * Set the context crystal type with @ref apo_charmm_context_set_crystal_type
- * before writing or loading. The context type supplies the output label and
- * must match the label on import; it is never inferred from box lengths.
+ * Supported imports use CUBI/TETR/ORTH cells and default CHARMM
+ * energy-selection flags. The leapfrog integrators load leapfrog files
+ * (`LDYNA=1`); the velocity Verlet integrator loads its own files and CHARMM
+ * files of either layout. Match topology, timestep, constraints, potential, and
+ * thermostat/piston configuration in both programs. Configure a new RNG seed
+ * before a foreign import; foreign RNG data is not restored. Set the context
+ * crystal type with @ref apo_charmm_context_set_crystal_type before writing or
+ * loading. The context type supplies the output label and must match the label
+ * on import; it is never inferred from box lengths.
  *
  * Do not overlap destruction, subscription, propagation, or frequency changes
  * involving the same handle from multiple threads.
@@ -56,7 +58,10 @@ extern "C" {
 typedef struct apo_restart_subscriber apo_restart_subscriber;
 
 /**
- * @brief Creates a restart writer with the default 1000-step interval.
+ * @brief Creates a restart writer that writes at the end of each propagation.
+ *
+ * The report frequency is zero: the writer replaces the file only when a
+ * propagation call ends.
  *
  * @param[out] out Non-`NULL` output pointer. The function stores `NULL` before
  * validating `path` or constructing the writer, then stores a newly owned
@@ -91,14 +96,16 @@ apo_restart_subscriber_create(apo_restart_subscriber **out, const char *path);
  * @param[in] path Non-`NULL`, null-terminated filesystem path borrowed for the
  * call and copied by the native subscriber. The string must be nonempty; when
  * it contains `/`, its nonempty parent path must exist.
- * @param[in] report_frequency Positive, dimensionless number of propagated
- * steps between restart replacements.
+ * @param[in] report_frequency Non-negative, dimensionless number of
+ * propagated steps between restart replacements; zero writes only at the end
+ * of each propagation call. A positive value also writes whenever the
+ * completed-step count is a multiple of it.
  *
  * @retval APO_STATUS_OK A newly owned handle was written to `*out` and the file
  * was created or truncated.
  * @retval APO_STATUS_INVALID_ARGUMENT `out` is `NULL`, `path` is `NULL`, the
- * path is empty, its checked parent path does not exist, or
- * `report_frequency` is not positive.
+ * path is empty, its checked parent path does not exist, or `report_frequency`
+ * is negative.
  * @retval APO_STATUS_RUNTIME_ERROR The file could not be opened, native handle
  * or object allocation failed, or another unexpected C++ exception crossed the
  * boundary.

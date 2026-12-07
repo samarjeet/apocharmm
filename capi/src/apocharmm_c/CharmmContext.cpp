@@ -351,24 +351,6 @@ extern "C" apo_status apo_charmm_context_set_masses(apo_charmm_context *context,
 }
 
 extern "C" apo_status
-apo_charmm_context_set_temperature(apo_charmm_context *context,
-                                   const double temperature) {
-  const char *function_name = "apo_charmm_context_set_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
-                context, function_name, "CharmmContext"));
-
-        context->object->setTemperature(temperature);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
 apo_charmm_context_set_periodic_boundary_condition(apo_charmm_context *context,
                                                    const apo_pbc pbc) {
   const char *function_name =
@@ -1107,27 +1089,6 @@ apo_charmm_context_assign_velocities_at_temperature(apo_charmm_context *context,
                 context, function_name, "CharmmContext"));
 
         context->object->assignVelocitiesAtTemperature(temperature);
-
-        return APO_STATUS_OK;
-      },
-      function_name);
-}
-
-extern "C" apo_status
-apo_charmm_context_compute_temperature(double *temperature,
-                                       apo_charmm_context *context) {
-  const char *function_name = "apo_charmm_context_compute_temperature";
-
-  return apocharmm_c::guard(
-      [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
-                context, function_name, "CharmmContext"));
-
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
-            temperature, function_name, "temperature"));
-
-        *temperature = context->object->computeTemperature();
 
         return APO_STATUS_OK;
       },

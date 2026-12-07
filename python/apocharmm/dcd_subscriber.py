@@ -103,7 +103,7 @@ class DcdSubscriber(Subscriber):
         `os.PathLike[str]`, and `os.PathLike[bytes]`. The original Python object
         is retained in `_path`, but native file access does not borrow it.
 
-        `report_frequency=None` selects the native default of 1000 steps. An
+        `report_frequency=None` selects the native default of 10 steps. An
         explicit ordinary Python `int` must fit a signed 32-bit C `int` and be
         positive. Booleans are rejected.
 

@@ -142,10 +142,11 @@ present when initialization occurs, setup finishes by image-centering the
 coordinates and building the neighbor list. A later successful coordinate
 update rebuilds the neighbor list when the manager was already initialized.
 
-Velocity-dependent temperature calculation additionally requires a positive
-degree-of-freedom count. That count is established by
-`useHolonomicConstraints()` and is recomputed automatically after successful
-force-manager initialization.
+The degree-of-freedom count is established by `useHolonomicConstraints()` and is
+recomputed automatically after successful force-manager initialization. It is
+three per free atom minus the holonomic constraints. The integrators subtract
+the net translations that they remove and compute temperatures from their own
+count (see [CUDA Integrators](@ref cuda_integrators)).
 
 ## Ownership and Lifetime
 
@@ -223,11 +224,10 @@ Velocity and inverse-mass setters update their host mirror and transfer it to
 device.
 
 Temperature uses kelvin. Kappa uses inverse angstroms. Cutoff, `ctonnb`, and
-`ctofnb` use angstroms. Volume uses cubic angstroms. Kinetic and potential
-energy use kilocalories per mole. Force uses kilocalories per mole per angstrom.
-The exact public interpretation and component order of the nine-element pressure
-and virial-related containers are not established by the current subsystem
-implementation.
+`ctofnb` use angstroms. Volume uses cubic angstroms. Potential energy uses
+kilocalories per mole. Force uses kilocalories per mole per angstrom. The exact
+public interpretation and component order of the nine-element virial-related
+containers are not established by the current subsystem implementation.
 
 The C ABI function named `apo_charmm_context_get_velocity_mass()` and Python
 method named `getVelocityMass()` return inverse mass in the fourth component,
@@ -245,8 +245,8 @@ following codes:
   configuration values.
 - `ApoCharmmErrorCode::NotInitialized` when required atom, PSF, force-manager,
   box, velocity, or degree-of-freedom state is absent.
-- `ApoCharmmErrorCode::NotImplemented` for pressure computation, force reset
-  mode, and composite-manager energy-table printing.
+- `ApoCharmmErrorCode::NotImplemented` for force reset mode and
+  composite-manager energy-table printing.
 - `ApoCharmmErrorCode::Runtime` for CHARMM velocity-file open, read, and parse
   failures and other explicitly categorized runtime conditions.
 - `ApoCharmmErrorCode::Cuda` for checked CUDA allocation, transfer, launch,
@@ -309,9 +309,10 @@ fields set the starting set. Fixed atoms keep their positions in minimization
 (see [CUDA Minimizers](@ref cuda_minimizers)) and dynamics. The context zeroes
 their forces after every evaluation, once the virial has been accumulated, and
 integrators zero their velocities and displacements before they propagate.
-Fixed atoms anchor the system: center-of-mass motion is never removed while any
-atom is fixed, each free atom contributes three degrees of freedom, and only
-constraints that involve a free atom are subtracted. Interactions among fixed
+Fixed atoms anchor the system, so the integrators remove no center-of-mass
+motion while any atom is fixed; each free atom contributes three degrees of
+freedom, and only constraints that involve a free atom are subtracted.
+Interactions among fixed
 atoms are still computed; they add a constant to the energy and leave the
 forces on free atoms unchanged. CHARMM drops the nonbonded pairs between fixed
 atoms from its lists, so its energies differ from apoCHARMM's by their constant
@@ -344,12 +345,9 @@ invariants. They do not synchronize mirrors, update state flags, propagate box
 changes, or rebuild neighbor lists.
 
 Copy construction preserves the crystal type but does not copy the force-manager
-association or kinetic-virial tensor. Copy assignment is defaulted and performs
+association. Copy assignment is defaulted and performs
 memberwise assignment, including the force-manager association. It does not
 perform the validation and synchronization of the context setters.
-
-Pressure computation is not implemented. The pressure container is exposed but
-has no supported producer in `CharmmContext`.
 
 The subsystem has no internal locking. External synchronization is required for
 concurrent use, including concurrent access through returned collaborators or
@@ -378,8 +376,8 @@ mutable storage aliases.
 
 The public native class is declared in `include/CharmmContext.h` and implemented
 in `src/CharmmContext.cu`. The implementation owns context-local CUDA
-containers, performs velocity generation and kinetic-energy reduction, and
-coordinates force-manager initialization and neighbor-list state.
+containers, performs velocity generation, and coordinates force-manager
+initialization and neighbor-list state.
 
 The public C ABI is declared in
 `capi/include/apocharmm_c/CharmmContext.h`. Its private ownership payload is
@@ -392,9 +390,9 @@ before later validation.
 The Python wrapper is `python/apocharmm/charmm_context.py`. It initializes
 `ctypes` prototypes lazily, normalizes enums and paths, converts nested rows to
 flat buffers, and retains Python collaborators. It deliberately exposes only a
-subset of the native context: pressure, imaging, neighbor-list reset, kinetic
-energy, direct force access, virial access, and mutable native containers are
-not currently public Python methods.
+subset of the native context: imaging, neighbor-list reset, direct force
+access, virial access, and mutable native containers are not currently public
+Python methods.
 
 The setup lifecycle is:
 
@@ -461,8 +459,8 @@ Relevant tests are:
 
 Visible architectural constraints include nontransactional state transitions,
 different copy-construction and copy-assignment behavior, mutable invariant
-escape hatches, post-initialization configuration that does not rebuild active
-force objects, and incomplete pressure support.
+escape hatches, and post-initialization configuration that does not rebuild
+active force objects.
 
 ## API Reference
 

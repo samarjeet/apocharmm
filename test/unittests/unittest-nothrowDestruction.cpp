@@ -16,6 +16,7 @@
 #include "CudaEMap.h"
 #include "CudaEnergyVirial.h"
 #include "CudaIntegrator.h"
+#include "CudaLangevinPistonBarostat.h"
 #include "CudaLangevinPistonIntegrator.h"
 #include "CudaLangevinThermostatIntegrator.h"
 #include "CudaMinimizer.h"
@@ -39,7 +40,6 @@
 #include "HarmonicRestraintForce.h"
 #include "Matrix3d.h"
 #include "RestartSubscriber.h"
-#include "StateSubscriber.h"
 #include "Subscriber.h"
 #include "XYZSubscriber.h"
 
@@ -58,6 +58,7 @@ static_assert(std::is_nothrow_destructible<
               HarmonicCenterOfMassRestraintForce<long long int, float>>::value);
 
 static_assert(noexcept(std::declval<CudaIntegrator &>().~CudaIntegrator()));
+static_assert(std::is_nothrow_destructible<CudaLangevinPistonBarostat>::value);
 static_assert(
     std::is_nothrow_destructible<CudaLangevinPistonIntegrator>::value);
 static_assert(
@@ -93,7 +94,6 @@ static_assert(std::is_nothrow_destructible<BEDSSubscriber>::value);
 static_assert(std::is_nothrow_destructible<EDSSubscriber>::value);
 static_assert(std::is_nothrow_destructible<FEPSubscriber>::value);
 static_assert(std::is_nothrow_destructible<RestartSubscriber>::value);
-static_assert(std::is_nothrow_destructible<StateSubscriber>::value);
 static_assert(std::is_nothrow_destructible<XYZSubscriber>::value);
 static_assert(std::is_nothrow_destructible<DualTopologySubscriber>::value);
 static_assert(std::is_nothrow_destructible<CompositeSubscriber>::value);

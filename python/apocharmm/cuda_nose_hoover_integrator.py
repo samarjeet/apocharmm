@@ -12,6 +12,7 @@ import ctypes
 from ._lib import lib
 from .error import configure_status_function
 from .cuda_integrator import CudaIntegrator
+from .cuda_leap_frog_integrator import CudaLeapFrogIntegrator
 
 _prototypes_initialized: bool = False
 
@@ -32,57 +33,45 @@ def _initialize_prototypes() -> None:
     lib().apo_cuda_nose_hoover_integrator_destroy.restype = None
 
     configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_set_reference_temperature,
+        lib().apo_cuda_nose_hoover_integrator_set_thermostat_mass,
         [ctypes.c_void_p, ctypes.c_double],
-        "CudaNoseHooverIntegrator.setReferenceTemperature(temperature)",
+        "CudaNoseHooverIntegrator.setThermostatMass(mass)",
     )
 
     configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass,
-        [ctypes.c_void_p, ctypes.c_double],
-        "CudaNoseHooverIntegrator.setNoseHooverPistonMass(mass)",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_use_old_temperature,
-        [ctypes.c_void_p, ctypes.c_bool],
-        "CudaNoseHooverIntegrator.useOldTemperature(flag)",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_reset_average_temperature,
-        [ctypes.c_void_p],
-        "CudaNoseHooverIntegrator.resetAverageTemperature()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_get_reference_temperature,
+        lib().apo_cuda_nose_hoover_integrator_get_thermostat_mass,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaNoseHooverIntegrator.getReferenceTemperature()",
+        "CudaNoseHooverIntegrator.getThermostatMass()",
     )
 
     configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass,
+        lib().apo_cuda_nose_hoover_integrator_get_thermostat_position,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaNoseHooverIntegrator.getNoseHooverPistonMass()",
+        "CudaNoseHooverIntegrator.getThermostatPosition()",
     )
 
     configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_get_average_temperature,
+        lib().apo_cuda_nose_hoover_integrator_get_crystal_total_energy,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaNoseHooverIntegrator.getAverageTemperature()",
+        "CudaNoseHooverIntegrator.getCrystalTotalEnergy()",
     )
 
     configure_status_function(
-        lib().apo_cuda_nose_hoover_integrator_get_instantaneous_temperature,
+        lib().apo_cuda_nose_hoover_integrator_get_crystal_potential_energy,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaNoseHooverIntegrator.getInstantaneousTemperature()",
+        "CudaNoseHooverIntegrator.getCrystalPotentialEnergy()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_nose_hoover_integrator_estimate_thermostat_mass,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaNoseHooverIntegrator.estimateThermostatMass()",
     )
 
     configure_status_function(
         lib().apo_cuda_nose_hoover_integrator_as_cuda_integrator,
         [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p],
-        "CudaNoseHooverIntegrator base-integrator coversion",
+        "CudaNoseHooverIntegrator base-integrator conversion",
     )
 
     _prototypes_initialized = True
@@ -90,13 +79,13 @@ def _initialize_prototypes() -> None:
     return
 
 
-class CudaNoseHooverIntegrator(CudaIntegrator):
+class CudaNoseHooverIntegrator(CudaLeapFrogIntegrator):
     """
     @brief Provides deterministic Nose-Hoover temperature control.
 
     The wrapper owns a concrete Nose-Hoover C handle and inherits context,
-    restart, subscription, propagation, and closure behavior from
-    `CudaIntegrator`.
+    restart, subscription, propagation, temperature, pressure, and closure
+    behavior from `CudaIntegrator` through `CudaLeapFrogIntegrator`.
 
     @anchor python_cuda_nose_hoover_integrator
     @see cuda_integrators
@@ -120,7 +109,9 @@ class CudaNoseHooverIntegrator(CudaIntegrator):
         view.
         """
         _initialize_prototypes()
-        super().__init__()
+        # The leapfrog constructor would create a leapfrog handle, and this
+        # class creates its own.
+        CudaIntegrator.__init__(self)
 
         handle: ctypes.c_void_p = ctypes.c_void_p()
         c_time_step: ctypes.c_double = ctypes.c_double(time_step)
@@ -149,167 +140,126 @@ class CudaNoseHooverIntegrator(CudaIntegrator):
 
         return
 
-    def setReferenceTemperature(self, temperature: float) -> None:
-        """
-        @brief Sets the Nose-Hoover reference temperature.
-
-        @param[in] temperature Value converted to C `double`, in kelvin. It must
-        be finite and non-negative.
-        @return `None`.
-        @throws TypeError If C scalar conversion fails.
-        @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_INVALID_ARGUMENT` for an invalid value or
-        `APO_STATUS_RUNTIME_ERROR` for another native failure.
-        """
-        _initialize_prototypes()
-
-        c_temperature: ctypes.c_double = ctypes.c_double(temperature)
-
-        lib().apo_cuda_nose_hoover_integrator_set_reference_temperature(
-            self.handle, c_temperature
-        )
-
-        return
-
-    def setNoseHooverPistonMass(self, mass: float) -> None:
+    def setThermostatMass(self, mass: float) -> None:
         """
         @brief Sets the scalar Nose-Hoover coupling mass.
 
-        @param[in] mass Value converted to C `double`. It must be finite and
-        non-negative. The exact dimensional convention is not established by
-        the repository.
+        @param[in] mass Value converted to C `double`, in kcal/mol times AKMA
+        time squared; 100 by default. It must be finite and non-negative; zero
+        turns the coupling off.
         @return `None`.
         @throws TypeError If C scalar conversion fails.
         @throws RuntimeError If the wrapper has been closed.
         @throws ApoCharmmError With native status
         `APO_STATUS_INVALID_ARGUMENT`, `APO_STATUS_CUDA_ERROR`, or
         `APO_STATUS_RUNTIME_ERROR`.
-        @warning Zero is accepted, but active propagation divides by the mass.
         """
         _initialize_prototypes()
 
         c_mass: ctypes.c_double = ctypes.c_double(mass)
 
-        lib().apo_cuda_nose_hoover_integrator_set_nose_hoover_piston_mass(
-            self.handle, c_mass
-        )
+        lib().apo_cuda_nose_hoover_integrator_set_thermostat_mass(self.handle, c_mass)
 
         return
 
-    def useOldTemperature(self, flag: bool = True) -> None:
-        """
-        @brief Selects the native on-step temperature estimator.
-
-        @param[in] flag Value converted with `ctypes.c_bool`. A truthy value
-        selects kinetic-energy element 1 for native feedback and instantaneous
-        temperature.
-        @return `None`.
-        @throws TypeError If C boolean conversion rejects the value.
-        @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError If the native handle is rejected.
-        """
-        _initialize_prototypes()
-
-        c_flag: ctypes.c_bool = ctypes.c_bool(flag)
-
-        lib().apo_cuda_nose_hoover_integrator_use_old_temperature(self.handle, c_flag)
-
-        return
-
-    def resetAverageTemperature(self) -> None:
-        """
-        @brief Resets both running-temperature values and their sample count.
-
-        @return `None`.
-        @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_INVALID_ARGUMENT`, `APO_STATUS_CUDA_ERROR`, or
-        `APO_STATUS_RUNTIME_ERROR`.
-        """
-        _initialize_prototypes()
-
-        lib().apo_cuda_nose_hoover_integrator_reset_average_temperature(self.handle)
-
-        return
-
-    def getReferenceTemperature(self) -> float:
-        """
-        @brief Returns the reference temperature.
-
-        @return A new Python `float` in kelvin.
-        @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError If the native handle or output operation fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_cuda_nose_hoover_integrator_get_reference_temperature(
-            ctypes.byref(c_temperature), self.handle
-        )
-
-        return float(c_temperature.value)
-
-    def getNoseHooverPistonMass(self) -> float:
+    def getThermostatMass(self) -> float:
         """
         @brief Returns the scalar Nose-Hoover coupling mass.
 
-        @return A new Python `float` in the native coupling-mass convention.
+        @return A new Python `float` in kcal/mol times AKMA time squared.
         @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError If the native handle or output operation fails.
+        @throws ApoCharmmError If the native handle, transfer, or output
+        operation fails.
         """
         _initialize_prototypes()
 
-        c_mass = ctypes.c_double()
+        c_mass: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_nose_hoover_integrator_get_nose_hoover_piston_mass(
+        lib().apo_cuda_nose_hoover_integrator_get_thermostat_mass(
             ctypes.byref(c_mass), self.handle
         )
 
         return float(c_mass.value)
 
-    def getAverageTemperature(self) -> float:
+    def getThermostatPosition(self) -> float:
         """
-        @brief Returns one native running-average temperature.
+        @brief Returns the position of the extended variable.
 
-        @return A new Python `float` in kelvin.
+        @return A new dimensionless Python `float`.
         @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_INVALID_ARGUMENT`, `APO_STATUS_CUDA_ERROR`, or
-        `APO_STATUS_RUNTIME_ERROR`.
-        @note Returns the on-step estimator when old-temperature mode is enabled
-        and the three-point estimator otherwise, as `getInstantaneousTemperature()`
-        does.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
         """
         _initialize_prototypes()
 
-        c_temperature = ctypes.c_double()
+        c_position: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_nose_hoover_integrator_get_average_temperature(
-            ctypes.byref(c_temperature), self.handle
+        lib().apo_cuda_nose_hoover_integrator_get_thermostat_position(
+            ctypes.byref(c_position), self.handle
         )
 
-        return float(c_temperature.value)
+        return float(c_position.value)
 
-    def getInstantaneousTemperature(self) -> float:
+    def getCrystalTotalEnergy(self) -> float:
         """
-        @brief Returns the native selected instantaneous temperature.
+        @brief Returns the conserved energy of the extended system.
 
-        @return A new Python `float` in kelvin. Native selection uses element 1
-        when old-temperature mode is enabled and element 0 otherwise.
+        @return A new Python `float` in kcal/mol: the potential and corrected
+        on-step kinetic energies of the atoms plus the potential and kinetic
+        energies of the heat bath, of the latest step that computed the
+        energies; zero before such a step.
         @throws RuntimeError If the wrapper has been closed.
-        @throws ApoCharmmError With native status
-        `APO_STATUS_NOT_INITIALIZED` before context attachment,
-        `APO_STATUS_CUDA_ERROR` for transfer failure, or another documented
-        native status.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
         """
         _initialize_prototypes()
 
-        c_temperature = ctypes.c_double()
+        c_energy: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_nose_hoover_integrator_get_instantaneous_temperature(
-            ctypes.byref(c_temperature), self.handle
+        lib().apo_cuda_nose_hoover_integrator_get_crystal_total_energy(
+            ctypes.byref(c_energy), self.handle
         )
 
-        return float(c_temperature.value)
+        return float(c_energy.value)
+
+    def getCrystalPotentialEnergy(self) -> float:
+        """
+        @brief Returns the potential energy of the heat bath.
+
+        @return A new Python `float` in kcal/mol: `2 K_ref` times the position
+        of the extended variable at the latest step, where `K_ref` is the
+        reference kinetic energy.
+        @throws RuntimeError If the wrapper has been closed.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_energy: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_nose_hoover_integrator_get_crystal_potential_energy(
+            ctypes.byref(c_energy), self.handle
+        )
+
+        return float(c_energy.value)
+
+    def estimateThermostatMass(self) -> float:
+        """
+        @brief Estimates a commonly used Nose-Hoover coupling mass.
+
+        @return A new Python `float`: `0.2` times the sum of the context atom
+        masses. The coupling mass is unchanged.
+        @throws RuntimeError If the wrapper has been closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        before context attachment, `APO_STATUS_CUDA_ERROR` if the masses cannot
+        be copied, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_mass = ctypes.c_double()
+
+        lib().apo_cuda_nose_hoover_integrator_estimate_thermostat_mass(
+            ctypes.byref(c_mass), self.handle
+        )
+
+        return float(c_mass.value)

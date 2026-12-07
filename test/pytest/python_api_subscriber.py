@@ -23,11 +23,11 @@ def check_report_frequency(path: Path) -> None:
     print("Checking Subscriber report-frequency validation...")
 
     apo_test.remove_if_exists(path)
-    subscriber = apo.RestartSubscriber(path)
+    subscriber = apo.DcdSubscriber(path)
 
     try:
         apo_test.assert_equal(
-            "default Subscriber report frequency", subscriber.getReportFrequency(), 1000
+            "default Subscriber report frequency", subscriber.getReportFrequency(), 10
         )
 
         subscriber.setReportFrequency(17)
@@ -186,7 +186,7 @@ def main(argc: int, argv: list[str]) -> int:
     output_dir: Path = apo_test.get_repo_root() / "test/pytest"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    check_report_frequency(output_dir / "tmp_python_api_subscriber.rst")
+    check_report_frequency(output_dir / "tmp_python_api_subscriber.dcd")
     check_output_open_failure()
     check_integrator_attachment(output_dir / "tmp_python_api_subscriber_attachment.rst")
 

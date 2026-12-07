@@ -30,7 +30,6 @@
 
 #include <cstddef>
 #include <filesystem>
-#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -548,31 +547,14 @@ TEST_CASE("CharmmContextVelocityFileValidation") {
   }
 }
 
-TEST_CASE("CharmmContextScalarAndBoxValidation") {
-  SECTION("NegativeTemperature") {
-    CharmmContext context;
-    apo_test::CheckApoCharmmError(
-        [&context](void) { context.setTemperature(-1.0); },
-        ApoCharmmErrorCode::InvalidArgument,
-        "Temperature must be finite and non-negative");
-  }
-
-  SECTION("NonfiniteTemperature") {
-    CharmmContext context;
-    apo_test::CheckApoCharmmError(
-        [&context](void) {
-          context.setTemperature(std::numeric_limits<double>::infinity());
-        },
-        ApoCharmmErrorCode::InvalidArgument,
-        "Temperature must be finite and non-negative");
-  }
-
+TEST_CASE("CharmmContextBoxValidation") {
   SECTION("InvalidBoxLength") {
     CharmmContext context;
     apo_test::CheckApoCharmmError(
         [&context](void) { context.setBoxDimensions({20.0, 20.0}); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions must contain exactly 3 finite positive values");
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed (20.000000, 20.000000)");
   }
 
   SECTION("InvalidBoxValue") {
@@ -580,7 +562,8 @@ TEST_CASE("CharmmContextScalarAndBoxValidation") {
     apo_test::CheckApoCharmmError(
         [&context](void) { context.setBoxDimensions({20.0, 0.0, 20.0}); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Box dimensions must contain exactly 3 finite positive values");
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed (20.000000, 0.000000, 20.000000)");
   }
 }
 
@@ -646,44 +629,6 @@ TEST_CASE("CharmmContextSpecializedOperationValidation") {
         [&context](void) { context.assignVelocitiesAtTemperature(300.0); },
         ApoCharmmErrorCode::NotInitialized,
         "Atom count must be set before assigning velocities at a temperature");
-  }
-
-  SECTION("ComputeTemperatureStorageState") {
-    CharmmContext context;
-    apo_test::CheckApoCharmmError(
-        [&context](void) { static_cast<void>(context.computeTemperature()); },
-        ApoCharmmErrorCode::NotInitialized,
-        "Atom count and velocity storage must be initialized before computing "
-        "temperature");
-  }
-
-  SECTION("ComputeTemperatureDegreesOfFreedomState") {
-    CharmmContext context;
-    context.setNumAtoms(1);
-    apo_test::CheckApoCharmmError(
-        [&context](void) { static_cast<void>(context.computeTemperature()); },
-        ApoCharmmErrorCode::NotInitialized,
-        "Degrees of freedom must be initialized before computing temperature");
-  }
-
-  SECTION("CalculateKineticEnergyState") {
-    CharmmContext context;
-    apo_test::CheckApoCharmmError(
-        [&context](void) { context.calculateKineticEnergy(); },
-        ApoCharmmErrorCode::NotInitialized,
-        "Atom count and velocity storage must be initialized before "
-        "calculating kinetic energy");
-  }
-}
-
-TEST_CASE("CharmmContextCheckedCudaPathsExecute") {
-  SECTION("KineticEnergyKernel") {
-    CharmmContext context;
-    context.setNumAtoms(2);
-    context.setVelocitiesInverseMasses(std::vector<double4>{
-        make_double4(1.0, 2.0, 3.0, 1.0), make_double4(0.0, 0.0, 0.0, 1.0)});
-
-    CHECK(context.getKineticEnergy() == Approx(7.0));
   }
 }
 
@@ -965,11 +910,6 @@ TEST_CASE("CapiCharmmContextValidatesEveryFunctionHandle") {
         return apo_charmm_context_assign_velocities_at_temperature(context,
                                                                    300.0);
       });
-  CheckCharmmContextHandleValidation(
-      "apo_charmm_context_compute_temperature",
-      [&scalar](apo_charmm_context *context) -> apo_status {
-        return apo_charmm_context_compute_temperature(&scalar, context);
-      });
 }
 
 TEST_CASE("CapiCharmmContextValidatesPointersAndArrayShapes") {
@@ -1209,10 +1149,6 @@ TEST_CASE("CapiCharmmContextValidatesOutputPointersAndBuffers") {
       apo_charmm_context_get_force_manager(nullptr, context.get()),
       APO_STATUS_INVALID_ARGUMENT,
       "apo_charmm_context_get_force_manager: out pointer is NULL");
-  apo_test::CheckStatusAndDiagnostic(
-      apo_charmm_context_compute_temperature(nullptr, context.get()),
-      APO_STATUS_INVALID_ARGUMENT,
-      "apo_charmm_context_compute_temperature: temperature is NULL");
 }
 
 TEST_CASE("CapiCharmmContextSetVelocitiesIsImplemented") {
@@ -1452,7 +1388,8 @@ TEST_CASE("CapiCharmmContextCrystalTypeOwnership") {
                                           APO_CRYSTAL_TYPE_CUBIC),
       APO_STATUS_INVALID_ARGUMENT, "InvalidArgument",
       "apo_charmm_context_set_crystal_type",
-      "Box dimensions are incompatible with the crystal type",
+      "Box dimensions (50.000000, 51.000000, 52.000000) are incompatible with "
+      "the cubic (X == Y == Z) crystal type",
       "src/CharmmContext.cu", "setCrystalType");
   REQUIRE(apo_charmm_context_get_crystal_type(&observed, context.get()) ==
           APO_STATUS_OK);

@@ -11,6 +11,7 @@
 #include "CharmmPSF.h"
 
 #include "ApoCharmmError.h"
+#include "TimerProfile.h"
 #include "str_utils.h"
 
 #include <algorithm>
@@ -554,6 +555,8 @@ void CharmmPSF::buildTopologicalExclusions(void) {
 }
 
 void CharmmPSF::readCharmmPSF(const std::filesystem::path &filePath) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   APOCHARMM_REQUIRE(!filePath.empty(), ApoCharmmErrorCode::InvalidArgument,
                     "CHARMM PSF file path must not be empty");
 

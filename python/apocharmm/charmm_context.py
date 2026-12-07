@@ -146,12 +146,6 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
-        lib().apo_charmm_context_set_temperature,
-        [ctypes.c_void_p, ctypes.c_double],
-        "CharmmContext.setTemperature(temperature)",
-    )
-
-    configure_status_function(
         lib().apo_charmm_context_set_periodic_boundary_condition,
         [ctypes.c_void_p, ctypes.c_int],
         "CharmmContext.setPeriodicBoundaryCondition(pbc)",
@@ -347,12 +341,6 @@ def _initialize_prototypes() -> None:
         lib().apo_charmm_context_assign_velocities_at_temperature,
         [ctypes.c_void_p, ctypes.c_double],
         "CharmmContext.assignVelocitiesAtTemperature(temperature)",
-    )
-
-    configure_status_function(
-        lib().apo_charmm_context_compute_temperature,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CharmmContext.computeTemperature()",
     )
 
     configure_status_function(
@@ -765,28 +753,6 @@ class CharmmContext(_ApoObject):
 
         return
 
-    def setTemperature(self, temperature: float) -> None:
-        """
-        @brief Sets the stored target temperature.
-
-        This method does not generate or rescale velocities.
-
-        @param[in] temperature Python `int` or `float` accepted by
-        `ctypes.c_double`, in kelvin. The native value must be finite and
-        non-negative.
-
-        @throws TypeError If `temperature` cannot initialize `ctypes.c_double`.
-        @throws RuntimeError If this context is closed.
-        @throws ApoCharmmError If the native value is non-finite or negative.
-        """
-        _initialize_prototypes()
-
-        c_temperature: ctypes.c_double = ctypes.c_double(temperature)
-
-        lib().apo_charmm_context_set_temperature(self.handle, c_temperature)
-
-        return
-
     def setPeriodicBoundaryCondition(
         self, pbc: PeriodicBoundaryCondition | int
     ) -> None:
@@ -1162,9 +1128,12 @@ class CharmmContext(_ApoObject):
 
     def getNumDegreesOfFreedom(self) -> int:
         """
-        @brief Returns the current degree-of-freedom count.
+        @brief Returns the degrees of freedom of the free atoms.
 
-        @return Python `int` containing the dimensionless count.
+        @return Python `int`: three per free atom minus the counted holonomic
+        constraints. The count removes no global motion;
+        `CudaIntegrator.getNumDegreesOfFreedom()` reports an integrator's
+        count.
 
         @throws RuntimeError If this context is closed.
         @throws ApoCharmmError If the native getter fails.
@@ -1584,29 +1553,6 @@ class CharmmContext(_ApoObject):
         )
 
         return
-
-    def computeTemperature(self) -> float:
-        """
-        @brief Computes the instantaneous kinetic temperature.
-
-        The native calculation evaluates kinetic energy on the GPU and divides
-        by `0.5 * ndegf * k_B`.
-
-        @return Python `float` in kelvin.
-
-        @throws RuntimeError If this context is closed.
-        @throws ApoCharmmError If atom, velocity, or degree-of-freedom state is
-        incomplete, or native CUDA work fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_charmm_context_compute_temperature(
-            ctypes.byref(c_temperature), self.handle
-        )
-
-        return float(c_temperature.value)
 
     def calculatePotentialEnergy(self, print_energy: bool = False) -> None:
         """

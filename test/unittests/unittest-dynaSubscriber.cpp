@@ -18,6 +18,7 @@
 #include "CudaIntegrator.h"
 #include "CudaLangevinPistonIntegrator.h"
 #include "CudaLangevinThermostatIntegrator.h"
+#include "CudaLeapFrogIntegrator.h"
 #include "CudaNoseHooverIntegrator.h"
 #include "CudaVelocityVerletIntegrator.h"
 #include "DynaSubscriber.h"
@@ -93,14 +94,14 @@ CreateLangevinPistonIntegrator(std::shared_ptr<CharmmContext> ctx) {
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
   integrator->useNoseHooverThermostat(true);
   integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
-  integrator->setReferencePressure(REFERENCE_PRESSURE_TENSOR);
-  integrator->setLangevinPistonFrictionSeed(LANGEVIN_RNG_SEED);
+  integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+  integrator->setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR);
+  integrator->setPistonRngSeed(LANGEVIN_RNG_SEED);
   integrator->setRemoveCenterOfMassFrequency(1000);
   integrator->setCharmmContext(ctx);
-  integrator->setLangevinPistonMass(std::vector<double>(
-      integrator->getLangevinPistonMass().size(), LANGEVIN_PISTON_MASS));
-  integrator->setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION);
+  integrator->setPistonMass(std::vector<double>(
+      integrator->getPistonMass().size(), LANGEVIN_PISTON_MASS));
+  integrator->setPistonFriction(LANGEVIN_PISTON_FRICTION);
   return integrator;
 }
 
@@ -187,9 +188,10 @@ TEST_CASE("DynaSubscriberValidatesRequiredState") {
     subscriber.setIntegrator(std::make_shared<CudaIntegrator>(TIME_STEP));
     apo_test::CheckApoCharmmError(
         [&]() { subscriber.update(); }, ApoCharmmErrorCode::NotImplemented,
-        "DynaSubscriber supports only CudaLangevinThermostatIntegrator, "
-        "CudaNoseHooverIntegrator, CudaLangevinPistonIntegrator, "
-        "CudaVelocityVerletIntegrator, and CudaLeapFrogIntegrator");
+        "DynaSubscriber supports only CudaLeapFrogIntegrator, the integrators "
+        "derived from it (CudaLangevinThermostatIntegrator, "
+        "CudaNoseHooverIntegrator, and CudaLangevinPistonIntegrator), and "
+        "CudaVelocityVerletIntegrator");
   }
 
   apo_test::RemoveIfExists(path);
@@ -254,9 +256,23 @@ TEST_CASE("DynaSubscriberWritesCharmmBlocksDuringDynamics") {
     REQUIRE(press.size() == 5);
     CHECK(press[0] == 0.0);
     CHECK(press[2] == 0.0);
-    CHECK(press[3] == 0.0);
+    CHECK(press[3] != 0.0);
     CHECK(press[4] == Approx(ctx->getVolume()));
+
+    const std::vector<double> prop = ReadValues(lines[first + 1], 14);
+    REQUIRE(prop.size() == 5);
+    CHECK(prop[4] ==
+          Approx(-1.5 * (press[0] + press[1])).margin(2.0 * FIELD_TOLERANCE));
   }
+
+  // PRESSI is the pressure that the integrator computed for the reported step.
+  const std::vector<double> lastPress =
+      ReadValues(lines[header.size() + 2 * BLOCK_SIZE + 4], 14);
+  REQUIRE(lastPress.size() == 5);
+  CHECK(lastPress[3] ==
+        Approx(apo_test::CopyScalarToHost(
+                   integrator->getInstantaneousPressureScalar()))
+            .margin(FIELD_TOLERANCE));
 
   // The last block holds the values of the last step, not the starting ones.
   const std::vector<double> firstValues = ReadValues(lines[header.size()], 5);
@@ -266,8 +282,26 @@ TEST_CASE("DynaSubscriberWritesCharmmBlocksDuringDynamics") {
   CHECK(lastValues[4] ==
         Approx(apo_test::CopyScalarToHost(ctx->getPotentialEnergy()))
             .margin(FIELD_TOLERANCE));
-  CHECK(lastValues[3] ==
-        Approx(ctx->getKineticEnergy()).margin(FIELD_TOLERANCE));
+
+  // The kinetic energy is the integrator's three-point estimate.
+  const std::vector<double> kineticEnergies =
+      apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators());
+  CHECK(lastValues[3] == Approx(kineticEnergies[0]).margin(FIELD_TOLERANCE));
+
+  // GRMS and the high-frequency terms are filled.
+  const std::vector<double> lastProp =
+      ReadValues(lines[header.size() + 2 * BLOCK_SIZE + 1], 14);
+  REQUIRE(lastProp.size() == 5);
+  CHECK(lastProp[0] > 0.0);
+  CHECK(lastProp[1] ==
+        Approx(integrator->getHighFrequencyCorrectedTotalEnergy())
+            .margin(FIELD_TOLERANCE));
+  CHECK(lastProp[2] ==
+        Approx(integrator->getHighFrequencyCorrectedKineticEnergy())
+            .margin(FIELD_TOLERANCE));
+  CHECK(
+      lastProp[3] ==
+      Approx(integrator->getHighFrequencyCorrection()).margin(FIELD_TOLERANCE));
 
   apo_test::RemoveIfExists(path);
 }
@@ -365,12 +399,12 @@ TEST_CASE("DynaSubscriberPrintsPistonPressureAndCrystalParameters") {
 
   CHECK(numCrystalBlocks == 2);
 
-  // A new piston has computed no pressure before its first step.
+  // The step-0 block shows the pressure of the starting state.
   REQUIRE(firstPress < lines.size());
   const std::vector<double> firstPressValues =
       ReadValues(lines[firstPress], 14);
   REQUIRE(firstPressValues.size() == 5);
-  CHECK(firstPressValues[3] == 0.0);
+  CHECK(firstPressValues[3] != 0.0);
 
   REQUIRE(lastPress < lines.size());
   const std::vector<double> press = ReadValues(lines[lastPress], 14);
@@ -420,7 +454,15 @@ TEST_CASE("DynaSubscriberShowsCurrentEnergiesForEachIntegrator") {
     auto ctx = CreateContext();
     auto integrator = std::make_shared<CudaNoseHooverIntegrator>(TIME_STEP);
     integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-    integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+    integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+    integrator->setRemoveCenterOfMassFrequency(1000);
+    integrator->setCharmmContext(ctx);
+    checkLastBlock(ctx, integrator);
+  }
+
+  SECTION("CudaLeapFrogIntegrator") {
+    auto ctx = CreateContext();
+    auto integrator = std::make_shared<CudaLeapFrogIntegrator>(TIME_STEP);
     integrator->setRemoveCenterOfMassFrequency(1000);
     integrator->setCharmmContext(ctx);
     checkLastBlock(ctx, integrator);
@@ -432,6 +474,77 @@ TEST_CASE("DynaSubscriberShowsCurrentEnergiesForEachIntegrator") {
     integrator->setRemoveCenterOfMassFrequency(1000);
     integrator->setCharmmContext(ctx);
     checkLastBlock(ctx, integrator);
+  }
+}
+
+TEST_CASE("DynaSubscriberGradientRmsFollowsTheIntegrator") {
+  const std::filesystem::path path = "tmpDynaSubscriberGradientRms.out";
+
+  // GRMS divides the sum of the squared force components by the number of
+  // free atom components for velocity Verlet and by the degrees of freedom
+  // for the leapfrog integrators.
+  const auto checkGradientRms =
+      [&path](std::shared_ptr<CharmmContext> ctx,
+              std::shared_ptr<CudaIntegrator> integrator,
+              const double numComponents) -> void {
+    apo_test::RemoveIfExists(path);
+    auto subscriber = std::make_shared<DynaSubscriber>(path, REPORT_FREQUENCY);
+    integrator->subscribe(subscriber);
+    integrator->propagate(REPORT_FREQUENCY);
+    integrator->unsubscribe(subscriber);
+
+    std::vector<std::string> records;
+    for (const std::string &line : ReadLines(path)) {
+      if (line.compare(0, 14, "DYNA PROP>    ") == 0)
+        records.push_back(line);
+    }
+
+    const std::size_t numAtoms = static_cast<std::size_t>(ctx->getNumAtoms());
+    std::vector<double> forceX(numAtoms);
+    std::vector<double> forceY(numAtoms);
+    std::vector<double> forceZ(numAtoms);
+    ctx->getForces()->getXYZ(forceX.data(), forceY.data(), forceZ.data());
+    double squaredForceSum = 0.0;
+    for (std::size_t i = 0; i < numAtoms; i++) {
+      squaredForceSum +=
+          forceX[i] * forceX[i] + forceY[i] * forceY[i] + forceZ[i] * forceZ[i];
+    }
+
+    // The last block shows the forces of the last step, which the context
+    // still holds.
+    REQUIRE(records.size() == 2);
+    const std::vector<double> prop = ReadValues(records[1], 14);
+    REQUIRE(prop.size() == 5);
+    CHECK(prop[0] * prop[0] == Approx(squaredForceSum / numComponents));
+
+    apo_test::RemoveIfExists(path);
+  };
+
+  SECTION("VelocityVerletDividesByTheAtomComponents") {
+    auto ctx = CreateContext();
+    auto integrator = std::make_shared<CudaVelocityVerletIntegrator>(TIME_STEP);
+    integrator->setRemoveCenterOfMassFrequency(1000);
+    integrator->setCharmmContext(ctx);
+    checkGradientRms(ctx, integrator, 3.0 * ctx->getNumAtoms());
+  }
+
+  SECTION("VelocityVerletLeavesFixedAtomsOut") {
+    auto ctx = CreateContext();
+    AtomSelection sodium(ctx->getNumAtoms());
+    sodium.set(0);
+    ctx->setFixedAtoms(sodium);
+    auto integrator = std::make_shared<CudaVelocityVerletIntegrator>(TIME_STEP);
+    integrator->setRemoveCenterOfMassFrequency(1000);
+    integrator->setCharmmContext(ctx);
+    checkGradientRms(ctx, integrator, 3.0 * (ctx->getNumAtoms() - 1));
+  }
+
+  SECTION("LeapFrogDividesByTheDegreesOfFreedom") {
+    auto ctx = CreateContext();
+    auto integrator = std::make_shared<CudaLeapFrogIntegrator>(TIME_STEP);
+    integrator->setRemoveCenterOfMassFrequency(1000);
+    integrator->setCharmmContext(ctx);
+    checkGradientRms(ctx, integrator, integrator->getNumDegreesOfFreedom());
   }
 }
 

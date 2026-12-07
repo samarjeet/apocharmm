@@ -36,13 +36,17 @@ def main(argc, argv):
     ctx.assignVelocitiesAtTemperature(temperature)
     ctx.useHolonomicConstraints(use_holonomic_constraints)
 
-    # Setup the integrator
+    # Setup the integrator. Dynamics with particle-mesh Ewald needs the
+    # center-of-mass removal, here every 1000 steps, and the thermostat mass is
+    # the estimate, 0.2 times the total mass.
     integrator = apo.CudaNoseHooverIntegrator(time_step)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(ctx)
     integrator.setReferenceTemperature(temperature)
+    integrator.setThermostatMass(integrator.estimateThermostatMass())
 
     # Create a DCD and restart file subscriber
-    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover.dcd")
+    dcd = apo.DcdSubscriber("tmp_nvt_nose_hoover.dcd", 1000)
     rst = apo.RestartSubscriber("tmp_nvt_nose_hoover.rst", num_steps)
 
     # Subscribe the DCD and restart subscribers to the integrator

@@ -8,6 +8,8 @@ add_library(apoCHARMMlib
   ${apoCHARMM_SOURCE_DIR}/src/AtomSelector.cpp
   ${apoCHARMM_SOURCE_DIR}/src/SelectionParser.cpp
   ${apoCHARMM_SOURCE_DIR}/src/SelectionTokenizer.cpp
+  ${apoCHARMM_SOURCE_DIR}/src/Timer.cpp
+  ${apoCHARMM_SOURCE_DIR}/src/TimerProfile.cpp
   ${apoCHARMM_SOURCE_DIR}/src/BEDSSubscriber.cu
   ${apoCHARMM_SOURCE_DIR}/src/CharmmContext.cu
   # ${apoCHARMM_SOURCE_DIR}/src/Checkpoint.cu
@@ -48,10 +50,11 @@ add_library(apoCHARMMlib
   ${apoCHARMM_SOURCE_DIR}/src/CharmmPSF.cu
   ${apoCHARMM_SOURCE_DIR}/src/CharmmResidueTopology.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaIntegrator.cu
+  ${apoCHARMM_SOURCE_DIR}/src/CudaPressureCalculator.cu
+  ${apoCHARMM_SOURCE_DIR}/src/CudaNoseHooverThermostat.cu
+  ${apoCHARMM_SOURCE_DIR}/src/CudaLangevinPistonBarostat.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaLangevinThermostatIntegrator.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaLeapFrogIntegrator.cu
-  ${apoCHARMM_SOURCE_DIR}/src/CudaVerletIntegrator.cu
-  ${apoCHARMM_SOURCE_DIR}/src/CudaVMMSVelocityVerletIntegrator.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaVelocityVerletIntegrator.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaNoseHooverIntegrator.cu
   ${apoCHARMM_SOURCE_DIR}/src/CudaLangevinPistonIntegrator.cu
@@ -81,7 +84,7 @@ add_library(apoCHARMMlib
   ${apoCHARMM_SOURCE_DIR}/src/NeighborListSort.cu
   ${apoCHARMM_SOURCE_DIR}/src/NonEquilibriumForceManager.cu
   # ${apoCHARMM_SOURCE_DIR}/src/SimpleLeapfrogGraph.cu
-  ${apoCHARMM_SOURCE_DIR}/src/StateSubscriber.cu
+  # ${apoCHARMM_SOURCE_DIR}/src/StateSubscriber.cu
   ${apoCHARMM_SOURCE_DIR}/src/Subscriber.cu
   ${apoCHARMM_SOURCE_DIR}/src/DeviceVector.cu
   # ${apoCHARMM_SOURCE_DIR}/src/TestForce.cu

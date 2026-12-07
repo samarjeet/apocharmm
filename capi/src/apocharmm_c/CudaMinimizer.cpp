@@ -261,6 +261,47 @@ apo_cuda_minimizer_get_step_tolerance(double *tolerance,
       function_name);
 }
 
+extern "C" apo_status apo_cuda_minimizer_get_minimization_wall_time(
+    double *wall_time, const apo_cuda_minimizer *minimizer) {
+  const char *function_name = "apo_cuda_minimizer_get_minimization_wall_time";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_cuda_minimizer>(
+                minimizer, function_name, "CudaMinimizer"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+            wall_time, function_name, "wall_time"));
+
+        *wall_time = minimizer->object->getMinimizationWallTime();
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
+extern "C" apo_status apo_cuda_minimizer_get_total_minimization_wall_time(
+    double *wall_time, const apo_cuda_minimizer *minimizer) {
+  const char *function_name =
+      "apo_cuda_minimizer_get_total_minimization_wall_time";
+
+  return apocharmm_c::guard(
+      [&](void) -> apo_status {
+        APOCHARMM_C_RETURN_IF_ERROR(
+            apocharmm_c::require_handle_object<apo_cuda_minimizer>(
+                minimizer, function_name, "CudaMinimizer"));
+
+        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+            wall_time, function_name, "wall_time"));
+
+        *wall_time = minimizer->object->getTotalMinimizationWallTime();
+
+        return APO_STATUS_OK;
+      },
+      function_name);
+}
+
 extern "C" apo_status
 apo_cuda_minimizer_minimize(apo_minimization_exit_reason *exit_reason,
                             apo_cuda_minimizer *minimizer,

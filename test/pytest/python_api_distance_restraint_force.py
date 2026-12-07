@@ -652,7 +652,7 @@ def check_subscription_mutation_and_short_integration() -> None:
 
             apo_test.assert_finite_temperature(
                 "post distance-restraint propagation",
-                ctx.computeTemperature(),
+                integrator.getInstantaneousTemperature(),
             )
 
             coordinate_charge_rows: list[list[float]] = ctx.getCoordinatesCharges()

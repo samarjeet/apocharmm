@@ -175,7 +175,7 @@ def check_constructor_validation(output_dir: Path) -> None:
 
     default_dcd = apo.DcdSubscriber(default_path)
     apo_test.assert_equal(
-        "default DcdSubscriber report frequency", default_dcd.getReportFrequency(), 1000
+        "default DcdSubscriber report frequency", default_dcd.getReportFrequency(), 10
     )
     default_dcd.close()
 
@@ -336,7 +336,10 @@ def check_dcd_output(dcd_path: Path) -> None:
     # third step of each call, and NSTEP covers the whole run.
     integrator.propagate(1)
     integrator.propagate(NUM_STEPS - 1)
-    apo_test.assert_finite_temperature("post-DCD propagation", ctx.computeTemperature())
+    apo_test.assert_finite_temperature(
+        "post-DCD propagation", integrator.getInstantaneousTemperature()
+    )
+    num_degrees_of_freedom: int = integrator.getNumDegreesOfFreedom()
 
     final_coordinates_charges: list[list[float]] = ctx.getCoordinatesCharges()
 
@@ -356,6 +359,11 @@ def check_dcd_output(dcd_path: Path) -> None:
         "DCD report frequency", dcd_file.report_frequency, REPORT_FREQUENCY
     )
     apo_test.assert_equal("DCD num steps", dcd_file.num_steps, NUM_STEPS)
+    apo_test.assert_equal(
+        "DCD degrees of freedom",
+        dcd_file.num_degrees_of_freedom,
+        num_degrees_of_freedom,
+    )
     apo_test.assert_close(
         "DCD time step", dcd_file.time_step, TIME_STEP / 0.0488882129, TOLERANCE
     )

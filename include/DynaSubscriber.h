@@ -19,38 +19,40 @@
  *
  * Each block has the layout of CHARMM's `PRINTE` (see `apo::WriteEnergyTable`).
  * A run starts with the first `CudaIntegrator::propagate()` call after
- * subscription, after a restart load, or after the run origin was cleared. Like
- * CHARMM at the start of each `DYNA` command, the subscriber then writes the
- * header and a step-0 block. That block evaluates the energies at the starting
- * coordinates, while its kinetic energy and pressure are the latest that the
- * integrator holds; the piston's pressure is zero before its first step. The
+ * subscription, after a restart load, or after the run origin was cleared. The
+ * subscriber then writes the header and a step-0 block with the state that
+ * the integrator computes for the start of the run: the energies at the
+ * starting coordinates, the kinetic energies of the starting velocities and
+ * half-step velocities, the high-frequency terms, and the pressure. The
  * subscriber writes another block every `getReportFrequency()` steps of the
- * run, as CHARMM does every `NPRINT` steps. The step column counts from the
- * start of the run, like CHARMM's `ISTEP`, and the time column is the
+ * run. The step column counts the steps of the run, and the time column is the
  * completed-step count times the time step, in picoseconds.
  *
  * A block holds the values that the integrator computed in the step just
- * completed. The Langevin thermostat, Nose-Hoover, Langevin piston, and
- * leapfrog integrators evaluate forces at the coordinates a step starts from,
- * so their block `N` shows the potential energy, kinetic energy, and pressure
- * of step `N - 1`, where CHARMM's line `N` shows step `N`. The block `N` of
- * velocity Verlet shows step `N`. The kinetic energy is that of the context
- * velocities, which are on-step velocities except for
- * `CudaLeapFrogIntegrator`.
+ * completed. The leapfrog integrators, `CudaLeapFrogIntegrator` and the
+ * integrators derived from it, evaluate forces at the coordinates a step
+ * starts from, so their block `N` shows the potential energy, kinetic energy,
+ * and pressure of step `N - 1`, where CHARMM's line `N` shows step `N`.
+ * `CudaVelocityVerletIntegrator` evaluates them at the coordinates a step
+ * ends at, so its block `N` shows step `N`. The kinetic energy and the
+ * temperature are those of the estimator the integrator reports
+ * (`CudaIntegrator::usingLegacyTemperature()`), and the total energy is their
+ * sum with the potential energy. `GRMS` is the root mean square of the force
+ * components over the integrator's degrees of freedom, and for velocity
+ * Verlet over three times the number of free atoms, as CHARMM computes it.
  *
  * Restraints appear in CHARMM's lines: CONS HARM and RESD under `CONSTR>`,
  * HMCM under `RESTR>`, and MMFP GEO under `MMFP>`. Other subscribed forces are
- * `USER` energy. Like CHARMM's OpenMM and BLaDE dynamics, which start from
- * zeroed energy properties, the subscriber prints zero for the fields that
- * apoCHARMM does not compute: `GRMS`, the high-frequency corrections, the
- * external virial and pressure, and the crystal energies.
- * `VIRI` is the force virial, without a holonomic-constraint part, and
- * `VIRKe` is `-1.5 * VIRI`. Only `CudaLangevinPistonIntegrator` computes the
- * pressure, so only it fills `PRESSI` and the surface tension, and with it the
- * subscriber also writes CHARMM's crystal-parameter lines.
+ * `USER` energy. The subscriber prints zero for the external virial and
+ * pressure, which apoCHARMM does not compute. `VIRI` is the internal virial
+ * of the step's pressure, the force virial plus the virial of the holonomic
+ * constraints, and `VIRKe` is `-1.5 * VIRI`. `PRESSI` is the step's internal
+ * pressure. With `CudaNoseHooverIntegrator` and
+ * `CudaLangevinPistonIntegrator`, the subscriber fills the energies of the
+ * extended system; with the piston, it also fills the surface tension and
+ * the piston temperature and writes CHARMM's crystal-parameter lines.
  *
- * A subscriber constructed without a path writes its blocks to `std::cout`,
- * as CHARMM prints them to its output unit.
+ * A subscriber constructed without a path writes its blocks to `std::cout`.
  *
  * @see subscriber
  */
@@ -112,22 +114,40 @@ public:
 
 public:
   /**
+   * @brief Reports that a block prints the energies of the step it follows.
+   *
+   * @return `true`.
+   */
+  bool needsEnergies(void) const override;
+
+  /**
+   * @brief Reports that a block prints the pressure of the step it follows.
+   *
+   * @return `true`.
+   */
+  bool needsPressure(void) const override;
+
+public:
+  /**
    * @brief Writes the block of the step just completed.
    *
    * Without a run origin, the call starts a run at the current step, as
-   * `DcdSubscriber` does: it writes the header and evaluates the energies at
-   * the current coordinates.
+   * `DcdSubscriber` does, and writes the header first. A call outside
+   * `CudaIntegrator::propagate()` reports the latest values the integrator
+   * holds.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * the context, integrator, or initialized force manager is missing, or a file
-   * path is set but its stream is closed.
+   * the context, integrator, or initialized force manager is missing, a file
+   * path is set but its stream is closed, or the integrator holds no pressure,
+   * as when `update()` is called outside `CudaIntegrator::propagate()` before
+   * any step has computed one.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotImplemented` if
-   * the integrator is not a supported dynamics integrator, or the force manager
-   * is composite.
+   * the integrator is neither a `CudaLeapFrogIntegrator` nor a
+   * `CudaVelocityVerletIntegrator`, or the force manager is composite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the write
    * fails.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if an energy
-   * evaluation or a device-to-host copy fails.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
+   * reduction of the forces or a device-to-host copy fails.
    */
   void update(void) override;
 

@@ -25,3 +25,4 @@ documentation.
 - @subpage harmonic_center_of_mass_restraint_force
 - @subpage harmonic_restraint_force
 - @subpage subscriber
+- @subpage timer

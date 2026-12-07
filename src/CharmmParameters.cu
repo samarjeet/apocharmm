@@ -11,6 +11,7 @@
 #include "CharmmParameters.h"
 
 #include "ApoCharmmError.h"
+#include "TimerProfile.h"
 #include "str_utils.h"
 
 #include <algorithm>
@@ -651,6 +652,8 @@ CharmmParameters::getVdwParamsAndTypes(std::shared_ptr<CharmmPSF> &psf) const {
 
 void CharmmParameters::readCharmmParameterFile(
     const std::filesystem::path &filePath) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   enum class Section {
     NONE,
     ATOMS,

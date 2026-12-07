@@ -5,7 +5,10 @@
 The Subscriber subsystem schedules side effects during dynamics propagation.
 A concrete [Subscriber](@ref Subscriber) writes selected simulation state when
 an attached `CudaIntegrator` reaches the subscriber's reporting interval. The
-interval is a positive, dimensionless number of propagated steps.
+interval is a positive, dimensionless number of propagated steps: 10 by
+default for the DCD, XYZ, and DYNA writers and 1000 for other subscribers. The
+restart writer also accepts zero, its default, and then writes only when each
+propagation ends.
 
 Use [DcdSubscriber](@ref DcdSubscriber) for coordinate trajectories,
 [RestartSubscriber](@ref RestartSubscriber) for restart state, and
@@ -38,8 +41,9 @@ ctx.assignVelocitiesAtTemperature(300.0)
 
 integrator = apo.CudaNoseHooverIntegrator(0.001)
 integrator.setReferenceTemperature(300.0)
-integrator.setNoseHooverPistonMass(300.0)
-integrator.useOldTemperature(False)
+integrator.setThermostatMass(300.0)
+integrator.useLegacyTemperature(False)
+integrator.setRemoveCenterOfMassFrequency(1000)
 integrator.setCharmmContext(ctx)
 
 with apo.DcdSubscriber("trajectory.dcd", 2) as dcd:
@@ -81,8 +85,9 @@ int main() {
   const auto integrator =
       std::make_shared<CudaNoseHooverIntegrator>(0.001);
   integrator->setReferenceTemperature(300.0);
-  integrator->setNoseHooverPistonMass(300.0);
-  integrator->useOldTemperature(false);
+  integrator->setThermostatMass(300.0);
+  integrator->useLegacyTemperature(false);
+  integrator->setRemoveCenterOfMassFrequency(1000);
   integrator->setCharmmContext(ctx);
 
   const auto dcd = std::make_shared<DcdSubscriber>("trajectory.dcd", 2);
@@ -96,7 +101,9 @@ int main() {
 
 `example/dyna_subscriber.py` writes CHARMM's `DYNA` energy blocks during a
 constant-pressure Langevin-piston run and a restrained Langevin-thermostat run
-of the repository water box.
+of the repository water box. `example/nve_leap_frog.py` and
+`example/nve_velocity_verlet.py` write them to standard output during
+constant-energy runs of the same system.
 
 ## Construction and Required State
 
@@ -122,34 +129,51 @@ Establish state in this order:
 Native `CudaIntegrator::subscribe()` requires the integrator itself to be owned
 by `std::shared_ptr`. It calls `Subscriber::setCharmmContext()` with the
 integrator's current context, then `Subscriber::setIntegrator()`, then appends
-the subscriber and a copy of its current frequency to parallel arrays. Set the
-integrator context first. Subscribing while that context is null can succeed,
-and a later context setter does not update the already attached subscriber.
+the subscriber to its list. Set the integrator context first. Subscribing while
+that context is null can succeed, and a later context setter does not update the
+already attached subscriber.
 
-The scheduling interval is a snapshot. Changing a subscriber's native
-frequency after subscription changes the property read by some file metadata,
-but it does not change the integrator's cached callback interval. Scheduling
-follows CHARMM's `MOD(ISTEP,NSAVC)` rule with `ISTEP` counted from the run
-origin: the completed-step count at the first `propagate()` call after
-subscription. Successive `propagate(num_steps)` calls continue that run, so a
-subscriber with frequency 100 is called at steps 100, 200, and so on relative
-to its origin no matter how the steps are split across calls. Subscribing
-again, reopening a DCD file, or importing a restart with
-`initializeFromRestartFile()` starts a new run at the next propagation. A DCD
-file that already holds frames rejects such a new run; open it under a new path
-first, as CHARMM opens a new trajectory unit for a restarted run.
+The integrator reads a subscriber's frequency whenever it checks its schedule,
+so a change after subscription takes effect at the next step. A DCD subscriber
+whose file already has a header, which records the interval, rejects the change
+at its next run start or frame. Scheduling follows CHARMM's `MOD(ISTEP,NSAVC)`
+rule with `ISTEP` counted from the run origin: the completed-step count at the
+first `propagate()` call after subscription. Successive `propagate(num_steps)`
+calls continue that run, so a subscriber with frequency 100 is called at steps
+100, 200, and so on relative to its origin no matter how the steps are split
+across calls. Subscribing again, reopening a DCD file, or importing a restart
+with `initializeFromRestartFile()` starts a new run at the next propagation. A
+DCD file that already holds frames rejects such a new run; open it under a new
+path first, as CHARMM opens a new trajectory unit for a restarted run. The
+restart writer is the exception: its periodic writes count the completed steps
+from zero, whatever step the run started from, and it also replaces the file at
+the end of every `propagate()` call that did not just write it.
 
 [DcdSubscriber](@ref DcdSubscriber) requires a live binary stream, a context
 with a positive atom count, exactly three positive box lengths, and a valid
 single-precision coordinate/charge device container.
 [RestartSubscriber](@ref RestartSubscriber) additionally requires the subscriber
 and integrator to retain the same context and supports only
-`CudaNoseHooverIntegrator`, `CudaLangevinPistonIntegrator`, and
-`CudaLangevinThermostatIntegrator`. Restart import and export require a context
-configured as `CRYSTAL::CUBIC`, `CRYSTAL::TETRAGONAL`, or
-`CRYSTAL::ORTHORHOMBIC`, with box dimensions consistent with that selection.
-The type comes exclusively from the context. DCD output requires valid box
-dimensions but does not require a configured crystal label.
+`CudaLeapFrogIntegrator`, the integrators derived from it
+(`CudaLangevinThermostatIntegrator`, `CudaNoseHooverIntegrator`, and
+`CudaLangevinPistonIntegrator`), and `CudaVelocityVerletIntegrator`. Restart
+import and export require a context configured as `CRYSTAL::CUBIC`,
+`CRYSTAL::TETRAGONAL`, or `CRYSTAL::ORTHORHOMBIC`, with box dimensions
+consistent with that selection. The type comes exclusively from the context. DCD
+output requires valid box dimensions but does not require a configured crystal
+label.
+
+A subscriber also declares whether its updates read the energies or the
+pressure of the step they follow, through
+[needsEnergies()](@ref Subscriber::needsEnergies) and
+[needsPressure()](@ref Subscriber::needsPressure). Apart from the steps that
+its pressure frequency selects and the Langevin piston's pressure in every
+step, an integrator computes the energies and the pressure only in the steps
+that such a subscriber reports.
+[DynaSubscriber](@ref DynaSubscriber) needs both, while
+[DcdSubscriber](@ref DcdSubscriber) and
+[RestartSubscriber](@ref RestartSubscriber) need neither. A custom subscriber
+that reads the energies or the pressure overrides the matching method.
 
 ## Ownership and Lifetime
 
@@ -229,34 +253,43 @@ include:
 | Box lengths | Three diagonal lengths in X, Y, Z order | Angstrom |
 | `XOLD, YOLD, ZOLD` | One double-precision XYZ row per atom | Angstrom |
 | `VX, VY, VZ` | One double-precision velocity row per atom | Angstrom per AKMA time unit |
-| `X, Y, Z` | One previous leapfrog-displacement XYZ row per atom | Angstrom |
+| `X, Y, Z` | One XYZ row per atom: the displacement into the current coordinates (leapfrog) or the coordinates before the last step (velocity Verlet) | Angstrom |
 | Average temperature | One scalar | Kelvin |
 | Atom, step, and degree-of-freedom fields | Scalar integer fields | Dimensionless |
 | Standard scalar seed | D22.15 real field | Dimensionless |
 | Native RNG seed and state | Exact integer/state text in the extension | Dimensionless |
 
+The header's `LDYNA` is 1 for the leapfrog integrators and -1 for velocity
+Verlet, which writes CHARMM's velocity Verlet layout. The leapfrog integrators
+load only leapfrog files; velocity Verlet loads its own files and the
+coordinates and velocities of CHARMM files in either layout.
+
 Restart Nose-Hoover and Langevin-piston velocity/force state retains the
 integrators' native CHARMM-compatible AKMA units. Numeric fields use D22.15
-precision. Unavailable diagnostic histories are reset explicitly, including
-the thermal-piston reference-energy origin. Matching atom order, potential,
+precision. Unavailable diagnostic histories are reset explicitly. `NDEGF` is the
+integrator's degrees of freedom, `JHSTRT` the number of steps in its running
+temperature average, `AVETEM` that average, and `PNH` the position of its heat
+bath. Loading a file, written by apoCHARMM or by CHARMM, continues the running
+average over the file's window. Matching atom order, potential,
 constraints, timestep, and thermostat/piston settings remain the caller's
 responsibility. Native stochastic imports restore the RNG extension; CHARMM
 imports start a fresh stream from the caller's configured apoCHARMM seed. A
 CHARMM restart written with `JHSTRT=0` (for example at the end of an
 equilibration run whose last step rescaled velocities) is resumed as CHARMM
-resumes it, through the two-step start that regenerates the previous
-displacement from velocities and forces (`IGVOPT=2`). CHARMM's `NDEGF` is not
-required to match the context, because CHARMM itself recomputes it after
-reading a restart; files written by apoCHARMM must still match. The shared
-reader `apo::ReadRestartFile` returns a `RestartSnapshot` that retains every
-record of the supported layout except CHARMM's own random-number fields,
-including the statistics apoCHARMM does not use, so a file can be inspected
-or carried forward without reparsing.
+resumes it, through the start that uses velocities and forces (`IGVOPT=2`): the
+leapfrog integrators regenerate the previous displacement, and velocity Verlet
+repeats its own start-up. CHARMM's `NDEGF` is not required to match the context,
+because CHARMM itself recomputes it after reading a restart; files written by
+apoCHARMM must still match. The shared reader `apo::ReadRestartFile` returns a
+`RestartSnapshot` that retains every record of the supported layout except
+CHARMM's own random-number fields, including the statistics apoCHARMM does not
+use, so a file can be inspected or carried forward without reparsing.
 
 ## Errors
 
 C++ constructors and base mutators use [ApoCharmmError](@ref ApoCharmmError).
-Empty paths, nonexistent checked parent paths, and nonpositive frequencies use
+Empty paths, nonexistent checked parent paths, and nonpositive frequencies
+(negative ones for the restart writer) use
 `ApoCharmmErrorCode::InvalidArgument`. Missing required update state uses
 `ApoCharmmErrorCode::NotInitialized`. Unsupported restart-integrator types use
 `ApoCharmmErrorCode::NotImplemented`. File open/write and state-consistency
@@ -302,21 +335,32 @@ dynamics, changed host/device state, and written bytes remain observable.
 - Restart formatting and device transfers finish before update truncation,
   but construction truncates immediately and output is not atomic. Unavailable
   diagnostic histories reset; previous-energy initialization fields use the
-  CHARMM sentinel. `NSAVC` comes from attached DCD subscribers, or is zero when
-  none is attached. Different simultaneous DCD frequencies are rejected;
-  `NSAVV` remains zero because velocity trajectories are not written.
+  CHARMM sentinel. `NSAVC` is the frequency of the attached DCD subscribers when
+  the file is written, or zero when none is attached. Different simultaneous DCD
+  frequencies are rejected; `NSAVV` remains zero because velocity trajectories
+  are not written.
 - DYNA output has CHARMM's `PRINTE` layout. A block shows the values the
   integrator computed in the step just completed. The Langevin thermostat,
   Nose-Hoover, Langevin piston, and leapfrog integrators evaluate forces before
   they move the atoms, so their block `N` shows step `N - 1`, where CHARMM's
-  line `N` shows step `N`. The step-0 block of a run evaluates its energies at
-  the starting coordinates and takes its kinetic energy and pressure from the
-  integrator. Fields that apoCHARMM does not compute print as zero, as in
-  CHARMM's OpenMM and BLaDE dynamics, and only the Langevin piston fills the
-  pressure and crystal fields.
+  line `N` shows step `N`. Velocity Verlet evaluates them after it moves the
+  atoms, so its block `N` shows step `N`. The step-0 block of a run evaluates
+  its energies at the starting coordinates and shows the pressure that the
+  integrator computes for the starting state when the run starts. The kinetic
+  energy and the temperature are those of the estimator the integrator reports.
+  Fields that apoCHARMM does not compute print as zero. Every integrator fills
+  `GRMS`, the high-frequency terms `HFCTote`, `HFCKe`, and `EHFCor`, the
+  internal pressure, `VIRI`, and `VIRKe`. `GRMS` is the root mean square of the
+  force components over the degrees of freedom, and for velocity Verlet over
+  three components per free atom, as CHARMM's velocity Verlet computes it.
+  `CudaNoseHooverIntegrator` and the Langevin piston also fill the
+  extended-system energies of the `XTLE>` line, and only the piston adds the
+  piston temperature, the surface tension, and the crystal lines. DYNA output
+  requires `CudaLeapFrogIntegrator`, an integrator derived from it, or
+  `CudaVelocityVerletIntegrator`.
 - A `DynaSubscriber` constructed without a path writes its blocks to
-  `std::cout`, as CHARMM prints them to its output unit. The C ABI selects this
-  with a `NULL` path and Python with `path=None`.
+  `std::cout`. The C ABI selects this with a `NULL` path and Python with
+  `path=None`.
 - With fixed atoms, DCD output follows CHARMM's layout: the control record's
   ninth integer holds the number of fixed atoms, a record of the one-based free
   atom indices follows the atom count, the first frame has every atom, and
@@ -344,13 +388,12 @@ and adds only the format-specific state required to write one update. Override
 `openFile()` only when the format requires non-default stream flags or format
 state reset, as [DcdSubscriber](@ref DcdSubscriber) does for binary output.
 
-The scheduling collaborator is `CudaIntegrator`. It stores parallel
-`m_Subscribers` and `m_ReportFreqList` arrays. Entry `i` in one must always
-correspond to entry `i` in the other. Subscription appends both; unsubscription
-erases both; `reportIfNeeded()` indexes both and invokes `update()`. Mutable
-accessors expose these arrays, so callers can violate the invariant. A future
-reorganization should replace the parallel representation with one attachment
-record and define explicit backlink clearing and resubscription semantics.
+The scheduling collaborator is `CudaIntegrator`. It stores the subscribers in
+`m_Subscribers`, in callback order: subscription appends to it, unsubscription
+erases from it, and `reportIfNeeded()` reads each subscriber's
+`getReportFrequency()` and invokes `update()` when the subscriber is due.
+`getSubscribers()` returns a const alias. A future reorganization should define
+explicit backlink clearing and resubscription semantics.
 
 The native implementation layer under `src/` performs DCD and restart format
 generation and CUDA transfers. DCD writes header, unit-cell, and coordinate

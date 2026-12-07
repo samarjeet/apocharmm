@@ -55,11 +55,13 @@ typedef struct apo_subscriber apo_subscriber;
  * @param[in] subscriber Borrowed live base view. The pointer may not be `NULL`
  * and is not retained by this call.
  * @param[in] report_frequency Positive, dimensionless number of propagated
- * steps between scheduled updates.
+ * steps between scheduled updates; a restart writer also accepts zero,
+ * which writes only at the end of each propagation call.
  *
  * @retval APO_STATUS_OK The native reporting interval was updated.
  * @retval APO_STATUS_INVALID_ARGUMENT `subscriber` is `NULL`, its native object
- * is absent, or `report_frequency` is not positive.
+ * is absent, or `report_frequency` is not positive (negative for a restart
+ * writer).
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected standard or nonstandard C++
  * exception crossed the C ABI boundary.
  *
@@ -67,8 +69,8 @@ typedef struct apo_subscriber apo_subscriber;
  * @note The function clears the previous thread-local diagnostic at entry.
  * Success leaves it empty; failure leaves text available through
  * @ref apo_last_error.
- * @warning An integrator caches the frequency during subscription. Changing the
- * native subscriber afterward does not update the scheduling cache.
+ * @note An attached integrator reads the frequency whenever it checks its
+ * schedule, so a change takes effect at its next step.
  */
 APOCHARMM_C_API apo_status apo_subscriber_set_report_frequency(
     apo_subscriber *subscriber, const int report_frequency);
@@ -76,8 +78,9 @@ APOCHARMM_C_API apo_status apo_subscriber_set_report_frequency(
 /**
  * @brief Returns a subscriber's reporting interval.
  *
- * @param[out] report_frequency Non-`NULL` output pointer receiving a positive,
- * dimensionless step count on success. The function does not initialize this
+ * @param[out] report_frequency Non-`NULL` output pointer receiving a
+ * non-negative, dimensionless step count on success; only a restart writer
+ * reports zero. The function does not initialize this
  * location before validating the handle and pointer.
  * @param[in] subscriber Borrowed live base view. The pointer may not be `NULL`
  * and is not retained by this call.

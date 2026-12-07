@@ -34,6 +34,51 @@ def check_base_cuda_integrator_has_no_valid_handle() -> None:
         lambda: integrator.setTimeStep(TIME_STEP),
     )
     apo_test.expect_exception(
+        "base CudaIntegrator.setPressureFrequency rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.setPressureFrequency(1),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.setImageUpdateFrequency rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.setImageUpdateFrequency(50),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.setEnergyChangeTolerance rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.setEnergyChangeTolerance(1.0),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getNumDegreesOfFreedom rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getNumDegreesOfFreedom(),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getIntegratorName rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getIntegratorName(),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getPropagationWallTime rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getPropagationWallTime(),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getTotalPropagationWallTime rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getTotalPropagationWallTime(),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getHighFrequencyCorrection rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getHighFrequencyCorrection(),
+    )
+    apo_test.expect_exception(
+        "base CudaIntegrator.getAveragePressureTensor rejects an empty handle",
+        RuntimeError,
+        lambda: integrator.getAveragePressureTensor(),
+    )
+    apo_test.expect_exception(
         "base CudaIntegrator.propagate rejects an empty handle",
         RuntimeError,
         lambda: integrator.propagate(1),
@@ -79,6 +124,27 @@ def check_python_side_validation() -> None:
         "CudaIntegrator.propagate rejects step count outside C int range",
         ValueError,
         lambda: integrator.propagate(2**31),
+    )
+    apo_test.expect_exception(
+        "CudaIntegrator.setPressureFrequency rejects a bool",
+        TypeError,
+        lambda: integrator.setPressureFrequency(True),
+    )
+    apo_test.expect_exception(
+        "CudaIntegrator.setNonbondedListUpdateFrequency rejects a float",
+        TypeError,
+        lambda: integrator.setNonbondedListUpdateFrequency(1.5),
+    )
+    apo_test.expect_exception(
+        "CudaIntegrator.setImageUpdateFrequency rejects a bool",
+        TypeError,
+        lambda: integrator.setImageUpdateFrequency(True),
+    )
+    apo_test.expect_exception(
+        "CudaIntegrator.setRemoveCenterOfMassFrequency rejects a value outside "
+        "C int range",
+        ValueError,
+        lambda: integrator.setRemoveCenterOfMassFrequency(2**31),
     )
 
     return

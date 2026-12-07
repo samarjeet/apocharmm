@@ -11,10 +11,11 @@ from collections.abc import Sequence
 import ctypes
 
 from ._lib import lib
-from ._validation import require_c_uint64
+from ._validation import require_c_int, require_c_uint64
 from .enums import CrystalType
 from .error import configure_status_function
 from .cuda_integrator import CudaIntegrator
+from .cuda_leap_frog_integrator import CudaLeapFrogIntegrator
 
 _prototypes_initialized: bool = False
 
@@ -41,75 +42,69 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_reference_temperature,
+        lib().apo_cuda_langevin_piston_integrator_set_thermostat_mass,
         [ctypes.c_void_p, ctypes.c_double],
-        "CudaLangevinPistonIntegrator.setReferenceTemperature(temperature)",
+        "CudaLangevinPistonIntegrator.setThermostatMass(mass)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_nose_hoover_piston_mass,
+        lib().apo_cuda_langevin_piston_integrator_set_reference_pressure_tensor,
+        [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_size_t],
+        "CudaLangevinPistonIntegrator.setReferencePressureTensor(pressure_tensor)",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_use_constant_surface_tension,
+        [ctypes.c_void_p, ctypes.c_bool],
+        "CudaLangevinPistonIntegrator.useConstantSurfaceTension(flag)",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_set_surface_tension,
         [ctypes.c_void_p, ctypes.c_double],
-        "CudaLangevinPistonIntegrator.setNoseHooverPistonMass(mass)",
+        "CudaLangevinPistonIntegrator.setSurfaceTension(surface_tension)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_use_old_temperature,
-        [ctypes.c_void_p, ctypes.c_bool],
-        "CudaLangevinPistonIntegrator.useOldTemperature(flag)",
+        lib().apo_cuda_langevin_piston_integrator_set_num_surfaces,
+        [ctypes.c_void_p, ctypes.c_int],
+        "CudaLangevinPistonIntegrator.setNumSurfaces(num_surfaces)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_reference_pressure,
+        lib().apo_cuda_langevin_piston_integrator_set_piston_mass,
         [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_size_t],
-        "CudaLangevinPistonIntegrator.setReferencePressure(pressure_tensor)",
+        "CudaLangevinPistonIntegrator.setPistonMass(mass)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_constant_surface_tension,
-        [ctypes.c_void_p, ctypes.c_bool],
-        "CudaLangevinPistonIntegrator.setConstantSurfaceTension(flag)",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_mass,
-        [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double), ctypes.c_size_t],
-        "CudaLangevinPistonIntegrator.setLangevinPistonMass(mass)",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_friction_seed,
+        lib().apo_cuda_langevin_piston_integrator_set_piston_rng_seed,
         [ctypes.c_void_p, ctypes.c_uint64],
-        "CudaLangevinPistonIntegrator.setLangevinPistonFrictionSeed(seed)",
+        "CudaLangevinPistonIntegrator.setPistonRngSeed(seed)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_friction,
+        lib().apo_cuda_langevin_piston_integrator_set_piston_friction,
         [ctypes.c_void_p, ctypes.c_double],
-        "CudaLangevinPistonIntegrator.setLangevinPistonFriction(friction)",
+        "CudaLangevinPistonIntegrator.setPistonFriction(friction)",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_reset_averages,
-        [ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.resetAverages()",
+        lib().apo_cuda_langevin_piston_integrator_using_nose_hoover_thermostat,
+        [ctypes.POINTER(ctypes.c_bool), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.usingNoseHooverThermostat()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_reference_temperature,
+        lib().apo_cuda_langevin_piston_integrator_get_thermostat_mass,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getReferenceTemperature()",
+        "CudaLangevinPistonIntegrator.getThermostatMass()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_nose_hoover_piston_mass,
+        lib().apo_cuda_langevin_piston_integrator_get_thermostat_position,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getNoseHooverPistonMass()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_average_temperature,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getAverageTemperature()",
+        "CudaLangevinPistonIntegrator.getThermostatPosition()",
     )
 
     configure_status_function(
@@ -119,56 +114,80 @@ def _initialize_prototypes() -> None:
     )
 
     configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_using_constant_surface_tension,
+        [ctypes.POINTER(ctypes.c_bool), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.usingConstantSurfaceTension()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_get_surface_tension,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.getSurfaceTension()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_get_num_surfaces,
+        [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.getNumSurfaces()",
+    )
+
+    configure_status_function(
         lib().apo_cuda_langevin_piston_integrator_get_crystal_type,
         [ctypes.POINTER(ctypes.c_int), ctypes.c_void_p],
         "CudaLangevinPistonIntegrator.getCrystalType()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_langevin_piston_mass,
+        lib().apo_cuda_langevin_piston_integrator_get_piston_mass,
         [
             ctypes.POINTER(ctypes.c_size_t),
             ctypes.POINTER(ctypes.c_double),
             ctypes.c_size_t,
             ctypes.c_void_p,
         ],
-        "CudaLangevinPistonIntegrator.getLangevinPistonMass()",
+        "CudaLangevinPistonIntegrator.getPistonMass()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_pressure_tensor,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_size_t, ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getInstantaneousPressureTensor()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_pressure_scalar,
+        lib().apo_cuda_langevin_piston_integrator_get_piston_friction,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getInstantaneousPressureScalar()",
+        "CudaLangevinPistonIntegrator.getPistonFriction()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_average_pressure_tensor,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_size_t, ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getAveragePressureTensor()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_average_pressure_scalar,
-        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getAveragePressureScalar()",
-    )
-
-    configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_langevin_piston_friction_seed,
+        lib().apo_cuda_langevin_piston_integrator_get_piston_rng_seed,
         [ctypes.POINTER(ctypes.c_uint64), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getLangevinPistonFrictionSeed()",
+        "CudaLangevinPistonIntegrator.getPistonRngSeed()",
     )
 
     configure_status_function(
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_temperature,
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_total_energy,
         [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
-        "CudaLangevinPistonIntegrator.getInstantaneousTemperature()",
+        "CudaLangevinPistonIntegrator.getCrystalTotalEnergy()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_potential_energy,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.getCrystalPotentialEnergy()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_temperature,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.getCrystalTemperature()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_estimate_thermostat_mass,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.estimateThermostatMass()",
+    )
+
+    configure_status_function(
+        lib().apo_cuda_langevin_piston_integrator_estimate_piston_mass,
+        [ctypes.POINTER(ctypes.c_double), ctypes.c_void_p],
+        "CudaLangevinPistonIntegrator.estimatePistonMass()",
     )
 
     configure_status_function(
@@ -182,25 +201,32 @@ def _initialize_prototypes() -> None:
     return
 
 
-class CudaLangevinPistonIntegrator(CudaIntegrator):
+class CudaLangevinPistonIntegrator(CudaLeapFrogIntegrator):
     """
     @brief Provides pressure-controlled Langevin-piston dynamics.
 
     Select a supported `CrystalType` on the `CharmmContext`, attach that
     context, then configure piston masses and friction. The wrapper owns the
     concrete piston C handle and inherits common context, propagation, restart,
-    subscriber, and closure operations.
+    subscriber, temperature, pressure, and closure operations from
+    `CudaIntegrator` through `CudaLeapFrogIntegrator`. The piston computes the
+    pressure in every step.
 
     A compatible context crystal change is allowed between completed propagation
     calls. Then call `initialize()` before using piston state, propagating, or
     reading/writing a restart, and configure the new phase's custom new-layout
-    masses if needed. Friction and scalar settings are retained;
-    piston/Nose-Hoover dynamic history and phase averages are reset. Until
-    reinitialization succeeds, piston state access raises `ApoCharmmError` with
-    native status `APO_STATUS_NOT_INITIALIZED`; `getCrystalType()` still returns
-    the context's current selection. Reinitialization preserves the
-    completed-step counter and, for an unchanged type, the configured masses and
-    friction, while rebuilding integration history and RNG state.
+    masses if needed. Friction and scalar settings are retained; the piston
+    history and the averages are reset. Until reinitialization succeeds, piston
+    state access raises `ApoCharmmError` with native status
+    `APO_STATUS_NOT_INITIALIZED`; `getCrystalType()` still returns the context's
+    current selection. Reinitialization preserves the completed-step counter
+    and, for an unchanged type, the configured masses and friction, while
+    rebuilding integration history and RNG state. Every initialization puts the
+    heat bath at rest.
+
+    Nose-Hoover coupling is off by default, and the piston masses are zero
+    until `setPistonMass()` sets them, which keeps the box at its starting
+    size.
 
     @anchor python_cuda_langevin_piston_integrator
     @see cuda_integrators
@@ -223,7 +249,9 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         context is attached.
         """
         _initialize_prototypes()
-        super().__init__()
+        # The leapfrog constructor would create a leapfrog handle, and this
+        # class creates its own.
+        CudaIntegrator.__init__(self)
 
         handle: ctypes.c_void_p = ctypes.c_void_p()
         c_time_step: ctypes.c_double = ctypes.c_double(time_step)
@@ -259,11 +287,13 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         @brief Enables or disables Nose-Hoover temperature coupling.
 
         @param[in] flag Value converted with `ctypes.c_bool`. A truthy value
-        enables the coupling.
+        enables the coupling, which is off by default.
         @return `None`.
         @throws TypeError If C boolean conversion rejects the value.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If the native handle is rejected.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or
+        `APO_STATUS_INVALID_ARGUMENT` if the native handle is rejected.
         """
         _initialize_prototypes()
 
@@ -275,74 +305,31 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         return
 
-    def setReferenceTemperature(self, temperature: float) -> None:
-        """
-        @brief Sets the piston reference temperature.
-
-        @param[in] temperature Value converted to C `double`, in kelvin. It must
-        be finite and non-negative.
-        @return `None`.
-        @throws TypeError If conversion fails.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, factor recomputation, or
-        device transfer fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature: ctypes.c_double = ctypes.c_double(temperature)
-
-        lib().apo_cuda_langevin_piston_integrator_set_reference_temperature(
-            self.handle, c_temperature
-        )
-
-        return
-
-    def setNoseHooverPistonMass(self, mass: float) -> None:
+    def setThermostatMass(self, mass: float) -> None:
         """
         @brief Sets the scalar Nose-Hoover coupling mass.
 
-        @param[in] mass Value converted to C `double`. It must be finite and
-        non-negative. Its exact dimensional convention is not established.
+        @param[in] mass Value converted to C `double`, in kcal/mol times AKMA
+        time squared; 100 by default. It must be finite and non-negative; zero
+        turns the coupling off, also while Nose-Hoover coupling is enabled.
         @return `None`.
         @throws TypeError If conversion fails.
         @throws RuntimeError If the wrapper is closed.
         @throws ApoCharmmError If native validation or device update fails.
-        @warning Zero is accepted, but enabled Nose-Hoover propagation divides
-        by this value.
         """
         _initialize_prototypes()
 
         c_mass: ctypes.c_double = ctypes.c_double(mass)
 
-        lib().apo_cuda_langevin_piston_integrator_set_nose_hoover_piston_mass(
+        lib().apo_cuda_langevin_piston_integrator_set_thermostat_mass(
             self.handle, c_mass
         )
 
         return
 
-    def useOldTemperature(self, flag: bool = True) -> None:
-        """
-        @brief Selects the native on-step temperature estimator.
-
-        @param[in] flag Value converted with `ctypes.c_bool`. A truthy value
-        selects kinetic-energy element 1 for native feedback and instantaneous
-        temperature.
-        @return `None`.
-        @throws TypeError If C boolean conversion rejects the value.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If the native handle is rejected.
-        """
-        _initialize_prototypes()
-
-        c_flag: ctypes.c_bool = ctypes.c_bool(flag)
-
-        lib().apo_cuda_langevin_piston_integrator_use_old_temperature(
-            self.handle, c_flag
-        )
-
-        return
-
-    def setReferencePressure(self, pressure_tensor: Sequence[Sequence[float]]) -> None:
+    def setReferencePressureTensor(
+        self, pressure_tensor: Sequence[Sequence[float]]
+    ) -> None:
         """
         @brief Sets the row-major reference pressure tensor.
 
@@ -362,8 +349,9 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         @throws RuntimeError If the wrapper is closed.
         @throws ApoCharmmError With native status
         `APO_STATUS_INVALID_ARGUMENT` for a non-nine-element or non-finite
-        tensor, `APO_STATUS_CUDA_ERROR` for transfer failure, or
-        `APO_STATUS_RUNTIME_ERROR` for another native failure.
+        tensor, `APO_STATUS_NOT_INITIALIZED` while a context crystal change
+        requires reinitialization, `APO_STATUS_CUDA_ERROR` for transfer
+        failure, or `APO_STATUS_RUNTIME_ERROR` for another native failure.
         """
         _initialize_prototypes()
 
@@ -376,45 +364,106 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         c_buffer = c_buffer_type(*flattened_pressure_tensor)
         c_buffer_len: ctypes.c_size_t = ctypes.c_size_t(len(flattened_pressure_tensor))
 
-        lib().apo_cuda_langevin_piston_integrator_set_reference_pressure(
+        lib().apo_cuda_langevin_piston_integrator_set_reference_pressure_tensor(
             self.handle, c_buffer, c_buffer_len
         )
 
         return
 
-    def setConstantSurfaceTension(self, flag: bool = True) -> None:
+    def useConstantSurfaceTension(self, flag: bool = True) -> None:
         """
         @brief Enables or disables the constant-surface-tension branch.
+
+        With the branch on, the lateral reference pressures follow the normal
+        one minus the target surface tension over the box height, the value of
+        `setSurfaceTension()` times that of `setNumSurfaces()`.
 
         @param[in] flag Value converted with `ctypes.c_bool`.
         @return `None`.
         @throws TypeError If C boolean conversion rejects the value.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If the native handle is rejected.
-        @warning The current API has no target-surface-tension setter and the
-        native target value is not initialized after allocation. Do not enable
-        this mode until that implementation defect is corrected.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or
+        `APO_STATUS_INVALID_ARGUMENT` if the native handle is rejected.
         """
         _initialize_prototypes()
 
         c_flag: ctypes.c_bool = ctypes.c_bool(flag)
 
-        lib().apo_cuda_langevin_piston_integrator_set_constant_surface_tension(
+        lib().apo_cuda_langevin_piston_integrator_use_constant_surface_tension(
             self.handle, c_flag
         )
 
         return
 
-    def setLangevinPistonMass(self, masses: Sequence[float]) -> None:
+    def setSurfaceTension(self, surface_tension: float) -> None:
+        """
+        @brief Sets the surface tension of one interface.
+
+        @param[in] surface_tension Value converted to C `double`, in dyne per
+        centimeter; zero by default. It must be finite.
+        @return `None`.
+        @throws TypeError If C scalar conversion fails.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status
+        `APO_STATUS_INVALID_ARGUMENT` for a non-finite value,
+        `APO_STATUS_NOT_INITIALIZED` while a context crystal change requires
+        reinitialization, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_surface_tension: ctypes.c_double = ctypes.c_double(surface_tension)
+
+        lib().apo_cuda_langevin_piston_integrator_set_surface_tension(
+            self.handle, c_surface_tension
+        )
+
+        return
+
+    def setNumSurfaces(self, num_surfaces: int) -> None:
+        """
+        @brief Sets the number of interfaces in the cell.
+
+        @param[in] num_surfaces Positive `int` that fits a signed 32-bit C
+        `int`; two by default, the two leaflets of a membrane in a periodic
+        cell. Booleans are rejected.
+        @return `None`.
+        @throws TypeError If `num_surfaces` is not an `int` or is a `bool`.
+        @throws ValueError If the value does not fit a C `int`.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status
+        `APO_STATUS_INVALID_ARGUMENT` if the value is not positive,
+        `APO_STATUS_NOT_INITIALIZED` while a context crystal change requires
+        reinitialization, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_num_surfaces: ctypes.c_int = ctypes.c_int(
+            require_c_int(num_surfaces, "num_surfaces")
+        )
+
+        lib().apo_cuda_langevin_piston_integrator_set_num_surfaces(
+            self.handle, c_num_surfaces
+        )
+
+        return
+
+    def setPistonMass(self, masses: Sequence[float]) -> None:
         """
         @brief Sets crystal-sized Langevin-piston masses.
 
         The sequence is eagerly converted with `float()` and copied into a
         temporary contiguous C buffer.
 
-        @param[in] masses One, two, or three finite non-negative values whose
-        length exactly matches the selected crystal degree-of-freedom count.
-        The exact dimensional convention is not established by the repository.
+        @param[in] masses One, two, or three finite non-negative values in
+        atomic mass units whose length exactly matches the selected crystal
+        degree-of-freedom count. Each value is a mass per Cartesian axis: the
+        mass of a degree of freedom is three times its value for a cubic
+        cell, twice the first value and once the second for a tetragonal
+        cell, and its value for an orthorhombic cell. A zero value removes
+        the pressure and random forces from its degree of freedom, whose
+        displacement then shrinks by the friction factor every step or,
+        without friction, keeps moving the box.
         @return `None`.
         @throws TypeError If `masses` is not iterable or a value cannot be
         converted to `float`.
@@ -434,13 +483,13 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         c_buffer = c_buffer_type(*mass_values)
         c_buffer_len: ctypes.c_size_t = ctypes.c_size_t(len(mass_values))
 
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_mass(
+        lib().apo_cuda_langevin_piston_integrator_set_piston_mass(
             self.handle, c_buffer, c_buffer_len
         )
 
         return
 
-    def setLangevinPistonFrictionSeed(self, seed: int) -> None:
+    def setPistonRngSeed(self, seed: int) -> None:
         """
         @brief Sets the piston RNG seed.
 
@@ -458,13 +507,13 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         seed_value: int = require_c_uint64(seed, "seed", allow_bool=True)
         c_seed: ctypes.c_uint64 = ctypes.c_uint64(seed_value)
 
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_friction_seed(
+        lib().apo_cuda_langevin_piston_integrator_set_piston_rng_seed(
             self.handle, c_seed
         )
 
         return
 
-    def setLangevinPistonFriction(self, friction: float) -> None:
+    def setPistonFriction(self, friction: float) -> None:
         """
         @brief Sets the Langevin-piston friction coefficient.
 
@@ -483,84 +532,70 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         c_friction: ctypes.c_double = ctypes.c_double(friction)
 
-        lib().apo_cuda_langevin_piston_integrator_set_langevin_piston_friction(
+        lib().apo_cuda_langevin_piston_integrator_set_piston_friction(
             self.handle, c_friction
         )
 
         return
 
-    def resetAverages(self) -> None:
+    def usingNoseHooverThermostat(self) -> bool:
         """
-        @brief Resets temperature and pressure running averages.
+        @brief Reports whether Nose-Hoover temperature coupling is enabled.
 
-        @return `None`.
+        @return A new Python `bool`: `True` when the predictor-corrector
+        updates include the heat bath.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation or a device reset fails.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
         """
         _initialize_prototypes()
 
-        lib().apo_cuda_langevin_piston_integrator_reset_averages(self.handle)
+        c_flag: ctypes.c_bool = ctypes.c_bool()
 
-        return
-
-    def getReferenceTemperature(self) -> float:
-        """
-        @brief Returns the piston reference temperature.
-
-        @return A new Python `float` in kelvin.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation or output fails.
-        """
-        _initialize_prototypes()
-
-        c_temperature = ctypes.c_double()
-
-        lib().apo_cuda_langevin_piston_integrator_get_reference_temperature(
-            ctypes.byref(c_temperature), self.handle
+        lib().apo_cuda_langevin_piston_integrator_using_nose_hoover_thermostat(
+            ctypes.byref(c_flag), self.handle
         )
 
-        return float(c_temperature.value)
+        return bool(c_flag.value)
 
-    def getNoseHooverPistonMass(self) -> float:
+    def getThermostatMass(self) -> float:
         """
         @brief Returns the scalar Nose-Hoover coupling mass.
 
-        @return A new Python `float` in the native coupling-mass convention.
+        @return A new Python `float` in kcal/mol times AKMA time squared.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
+        @throws ApoCharmmError If native validation, transfer, or output fails.
         """
         _initialize_prototypes()
 
-        c_mass = ctypes.c_double()
+        c_mass: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_langevin_piston_integrator_get_nose_hoover_piston_mass(
+        lib().apo_cuda_langevin_piston_integrator_get_thermostat_mass(
             ctypes.byref(c_mass), self.handle
         )
 
         return float(c_mass.value)
 
-    def getAverageTemperature(self) -> float:
+    def getThermostatPosition(self) -> float:
         """
-        @brief Returns one running-average temperature.
+        @brief Returns the position of the Nose-Hoover extended variable.
 
-        @return A new Python `float` in kelvin.
+        @return A new dimensionless Python `float`.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, or transfer
-        fails.
-        @note Returns the on-step estimator when old-temperature mode is enabled
-        and the three-point estimator otherwise, as `getInstantaneousTemperature()`
-        does.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
         """
         _initialize_prototypes()
 
-        c_temperature = ctypes.c_double()
+        c_position: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_langevin_piston_integrator_get_average_temperature(
-            ctypes.byref(c_temperature), self.handle
+        lib().apo_cuda_langevin_piston_integrator_get_thermostat_position(
+            ctypes.byref(c_position), self.handle
         )
 
-        return float(c_temperature.value)
+        return float(c_position.value)
 
     def getReferencePressureTensor(self) -> list[list[float]]:
         """
@@ -570,8 +605,7 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         row-major order and atmospheres. The result does not alias native
         storage.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
+        @throws ApoCharmmError If native validation, transfer, or output fails.
         """
         _initialize_prototypes()
 
@@ -595,6 +629,67 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         return pressure_tensor
 
+    def usingConstantSurfaceTension(self) -> bool:
+        """
+        @brief Reports whether the constant-surface-tension branch is enabled.
+
+        @return A new Python `bool`: `True` when the lateral reference
+        pressures follow the normal one.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
+        """
+        _initialize_prototypes()
+
+        c_flag: ctypes.c_bool = ctypes.c_bool()
+
+        lib().apo_cuda_langevin_piston_integrator_using_constant_surface_tension(
+            ctypes.byref(c_flag), self.handle
+        )
+
+        return bool(c_flag.value)
+
+    def getSurfaceTension(self) -> float:
+        """
+        @brief Returns the surface tension of one interface.
+
+        @return A new Python `float` in dyne per centimeter.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
+        """
+        _initialize_prototypes()
+
+        c_surface_tension: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_langevin_piston_integrator_get_surface_tension(
+            ctypes.byref(c_surface_tension), self.handle
+        )
+
+        return float(c_surface_tension.value)
+
+    def getNumSurfaces(self) -> int:
+        """
+        @brief Returns the number of interfaces in the cell.
+
+        @return A new positive Python `int`.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
+        """
+        _initialize_prototypes()
+
+        c_num_surfaces: ctypes.c_int = ctypes.c_int()
+
+        lib().apo_cuda_langevin_piston_integrator_get_num_surfaces(
+            ctypes.byref(c_num_surfaces), self.handle
+        )
+
+        return int(c_num_surfaces.value)
+
     def getCrystalType(self) -> CrystalType:
         """
         @brief Returns the attached context's crystal type.
@@ -617,7 +712,7 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         return CrystalType(c_crystal_type.value)
 
-    def getLangevinPistonMass(self) -> list[float]:
+    def getPistonMass(self) -> list[float]:
         """
         @brief Returns the crystal-sized Langevin-piston masses.
 
@@ -625,10 +720,10 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         `initialize()` succeeds (`APO_STATUS_NOT_INITIALIZED`).
 
         @return A newly allocated list containing zero, one, two, or three
-        Python `float` values in active crystal-degree-of-freedom order.
+        Python `float` masses per Cartesian axis, as set, in active
+        crystal-degree-of-freedom order.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, count checking, transfer,
-        or output fails.
+        @throws ApoCharmmError If native validation, transfer, or output fails.
         """
         _initialize_prototypes()
 
@@ -638,7 +733,7 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
         c_buffer = c_buffer_type()
         c_buffer_len: ctypes.c_size_t = ctypes.c_size_t(3)
 
-        lib().apo_cuda_langevin_piston_integrator_get_langevin_piston_mass(
+        lib().apo_cuda_langevin_piston_integrator_get_piston_mass(
             ctypes.byref(c_num_mass), c_buffer, c_buffer_len, self.handle
         )
 
@@ -650,107 +745,27 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         return masses
 
-    def getInstantaneousPressureTensor(self) -> list[list[float]]:
+    def getPistonFriction(self) -> float:
         """
-        @brief Returns the instantaneous pressure tensor.
+        @brief Returns the Langevin-piston friction coefficient.
 
-        @return A newly allocated 3-by-3 row-major nested list in atmospheres.
+        @return A new Python `float` in inverse picoseconds.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        while a context crystal change requires reinitialization, or another
+        documented native status.
         """
         _initialize_prototypes()
 
-        c_buffer_type = ctypes.c_double * 9
-        c_buffer = c_buffer_type()
-        c_buffer_len: ctypes.c_size_t = ctypes.c_size_t(9)
+        c_friction: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_pressure_tensor(
-            c_buffer, c_buffer_len, self.handle
+        lib().apo_cuda_langevin_piston_integrator_get_piston_friction(
+            ctypes.byref(c_friction), self.handle
         )
 
-        pressure_tensor: list[list[float]] = []
-        for i in range(3):
-            pressure_tensor.append(
-                [
-                    float(c_buffer[i * 3 + 0]),
-                    float(c_buffer[i * 3 + 1]),
-                    float(c_buffer[i * 3 + 2]),
-                ]
-            )
+        return float(c_friction.value)
 
-        return pressure_tensor
-
-    def getInstantaneousPressureScalar(self) -> float:
-        """
-        @brief Returns the instantaneous scalar pressure.
-
-        @return A new Python `float` in atmospheres.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
-        """
-        _initialize_prototypes()
-
-        c_pressure_scalar = ctypes.c_double()
-
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_pressure_scalar(
-            ctypes.byref(c_pressure_scalar), self.handle
-        )
-
-        return float(c_pressure_scalar.value)
-
-    def getAveragePressureTensor(self) -> list[list[float]]:
-        """
-        @brief Returns the running-average pressure tensor.
-
-        @return A newly allocated 3-by-3 row-major nested list in atmospheres.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
-        """
-        _initialize_prototypes()
-
-        c_buffer_type = ctypes.c_double * 9
-        c_buffer = c_buffer_type()
-        c_buffer_len: ctypes.c_size_t = ctypes.c_size_t(9)
-
-        lib().apo_cuda_langevin_piston_integrator_get_average_pressure_tensor(
-            c_buffer, c_buffer_len, self.handle
-        )
-
-        pressure_tensor: list[list[float]] = []
-        for i in range(3):
-            pressure_tensor.append(
-                [
-                    float(c_buffer[i * 3 + 0]),
-                    float(c_buffer[i * 3 + 1]),
-                    float(c_buffer[i * 3 + 2]),
-                ]
-            )
-
-        return pressure_tensor
-
-    def getAveragePressureScalar(self) -> float:
-        """
-        @brief Returns the running-average scalar pressure.
-
-        @return A new Python `float` in atmospheres.
-        @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError If native validation, shape checking, transfer,
-        or output fails.
-        """
-        _initialize_prototypes()
-
-        c_pressure_scalar = ctypes.c_double()
-
-        lib().apo_cuda_langevin_piston_integrator_get_average_pressure_scalar(
-            ctypes.byref(c_pressure_scalar), self.handle
-        )
-
-        return float(c_pressure_scalar.value)
-
-    def getLangevinPistonFrictionSeed(self) -> int:
+    def getPistonRngSeed(self) -> int:
         """
         @brief Returns the Langevin-piston RNG seed.
 
@@ -762,31 +777,116 @@ class CudaLangevinPistonIntegrator(CudaIntegrator):
 
         c_seed = ctypes.c_uint64()
 
-        lib().apo_cuda_langevin_piston_integrator_get_langevin_piston_friction_seed(
+        lib().apo_cuda_langevin_piston_integrator_get_piston_rng_seed(
             ctypes.byref(c_seed), self.handle
         )
 
         return int(c_seed.value)
 
-    def getInstantaneousTemperature(self) -> float:
+    def getCrystalTotalEnergy(self) -> float:
         """
-        @brief Returns the native selected instantaneous temperature.
+        @brief Returns the conserved energy of the extended system.
 
-        @return A new Python `float` in kelvin. Native selection uses
-        kinetic-energy element 1 when old-temperature mode is enabled and
-        element 0 otherwise.
+        @return A new Python `float` in kcal/mol: the potential and corrected
+        on-step kinetic energies of the atoms plus the potential and kinetic
+        energies of the piston and the heat bath, with the high-frequency
+        correction when the bath is off, of the latest step that computed it;
+        zero before such a step.
         @throws RuntimeError If the wrapper is closed.
-        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
-        before context attachment or while a context crystal change requires
-        reinitialization, `APO_STATUS_CUDA_ERROR` for transfer failure, or
-        another documented native status.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
         """
         _initialize_prototypes()
 
-        c_temperature = ctypes.c_double()
+        c_energy: ctypes.c_double = ctypes.c_double()
 
-        lib().apo_cuda_langevin_piston_integrator_get_instantaneous_temperature(
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_total_energy(
+            ctypes.byref(c_energy), self.handle
+        )
+
+        return float(c_energy.value)
+
+    def getCrystalPotentialEnergy(self) -> float:
+        """
+        @brief Returns the potential energy of the piston and the heat bath.
+
+        @return A new Python `float` in kcal/mol: the reference pressure times
+        the volume, minus the target surface tension times the area of the
+        cell, plus `2 K_ref` times the bath position, at the latest step.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_energy: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_potential_energy(
+            ctypes.byref(c_energy), self.handle
+        )
+
+        return float(c_energy.value)
+
+    def getCrystalTemperature(self) -> float:
+        """
+        @brief Returns the temperature of the piston.
+
+        @return A new Python `float` in kelvin: twice the kinetic energy of the
+        piston's on-step velocities over Boltzmann's constant times the piston
+        degrees of freedom, at the latest step.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
+        transfer failure, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_temperature: ctypes.c_double = ctypes.c_double()
+
+        lib().apo_cuda_langevin_piston_integrator_get_crystal_temperature(
             ctypes.byref(c_temperature), self.handle
         )
 
         return float(c_temperature.value)
+
+    def estimateThermostatMass(self) -> float:
+        """
+        @brief Estimates a commonly used Nose-Hoover coupling mass.
+
+        @return A new Python `float`: `0.2` times the sum of the context atom
+        masses. The coupling mass is unchanged.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        before context attachment, `APO_STATUS_CUDA_ERROR` if the masses cannot
+        be copied, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_mass = ctypes.c_double()
+
+        lib().apo_cuda_langevin_piston_integrator_estimate_thermostat_mass(
+            ctypes.byref(c_mass), self.handle
+        )
+
+        return float(c_mass.value)
+
+    def estimatePistonMass(self) -> float:
+        """
+        @brief Estimates a commonly used Langevin-piston mass per Cartesian
+        axis.
+
+        @return A new Python `float`: `0.02` times the sum of the context atom
+        masses. The piston masses are unchanged.
+        @throws RuntimeError If the wrapper is closed.
+        @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
+        before context attachment, `APO_STATUS_CUDA_ERROR` if the masses cannot
+        be copied, or another documented native status.
+        """
+        _initialize_prototypes()
+
+        c_mass = ctypes.c_double()
+
+        lib().apo_cuda_langevin_piston_integrator_estimate_piston_mass(
+            ctypes.byref(c_mass), self.handle
+        )
+
+        return float(c_mass.value)

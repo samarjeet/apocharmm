@@ -92,8 +92,9 @@ def create_nose_hoover_integrator(
 ) -> apo.CudaNoseHooverIntegrator:
     integrator = apo.CudaNoseHooverIntegrator(TIME_STEP)
     integrator.setReferenceTemperature(REFERENCE_TEMPERATURE)
-    integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS)
-    integrator.useOldTemperature(False)
+    integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS)
+    integrator.useLegacyTemperature(False)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(ctx)
     return integrator
 
@@ -115,14 +116,15 @@ def create_langevin_piston_integrator(
     integrator = apo.CudaLangevinPistonIntegrator(TIME_STEP)
     integrator.useNoseHooverThermostat(True)
     integrator.setReferenceTemperature(REFERENCE_TEMPERATURE)
-    integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS)
-    integrator.useOldTemperature(False)
-    integrator.setReferencePressure(REFERENCE_PRESSURE_TENSOR)
-    integrator.setConstantSurfaceTension(False)
-    integrator.setLangevinPistonFrictionSeed(LANGEVIN_RNG_SEED)
+    integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS)
+    integrator.useLegacyTemperature(False)
+    integrator.setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR)
+    integrator.useConstantSurfaceTension(False)
+    integrator.setPistonRngSeed(LANGEVIN_RNG_SEED)
+    integrator.setRemoveCenterOfMassFrequency(1000)
     integrator.setCharmmContext(ctx)
-    integrator.setLangevinPistonMass(LANGEVIN_PISTON_MASS)
-    integrator.setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION)
+    integrator.setPistonMass(LANGEVIN_PISTON_MASS)
+    integrator.setPistonFriction(LANGEVIN_PISTON_FRICTION)
     return integrator
 
 
@@ -208,10 +210,11 @@ def check_construction_and_validation(output_dir: Path) -> None:
     apo_test.remove_if_exists(frequency_path)
 
     default_rst = apo.RestartSubscriber(default_path)
+    # Zero writes only at the end of each propagation.
     apo_test.assert_equal(
         "default RestartSubscriber report frequency",
         default_rst.getReportFrequency(),
-        1000,
+        0,
     )
     default_rst.close()
 
@@ -225,21 +228,18 @@ def check_construction_and_validation(output_dir: Path) -> None:
     )
     rst.close()
 
-    zero_error = apo_test.expect_invalid_argument(
-        "RestartSubscriber rejects zero report frequency",
-        lambda: apo.RestartSubscriber(output_dir / "tmp_zero.rst", 0),
-        "Subscriber report frequency must be positive; observed 0",
-    )
+    zero_path: Path = output_dir / "tmp_zero.rst"
+    zero_rst = apo.RestartSubscriber(zero_path, 0)
     apo_test.assert_equal(
-        "RestartSubscriber zero report frequency context",
-        zero_error.context,
-        "RestartSubscriber construction",
+        "RestartSubscriber zero report frequency", zero_rst.getReportFrequency(), 0
     )
+    zero_rst.close()
+    apo_test.remove_if_exists(zero_path)
 
     negative_error = apo_test.expect_invalid_argument(
         "RestartSubscriber rejects negative report frequency",
         lambda: apo.RestartSubscriber(output_dir / "tmp_negative.rst", -1),
-        "Subscriber report frequency must be positive; observed -1",
+        "Restart report frequency must be non-negative; observed -1",
     )
     apo_test.assert_equal(
         "RestartSubscriber negative report frequency context",

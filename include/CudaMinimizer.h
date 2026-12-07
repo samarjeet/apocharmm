@@ -226,6 +226,22 @@ public:
    */
   const std::filesystem::path &getOutputFile(void) const;
 
+  /**
+   * @brief Returns the wall-clock time of the last completed `minimize()`.
+   *
+   * @return Seconds that the last completed call took after its argument and
+   * readiness checks, or zero before the first completed call.
+   */
+  double getMinimizationWallTime(void) const;
+
+  /**
+   * @brief Returns the wall-clock time of every completed `minimize()`.
+   *
+   * @return The sum of `getMinimizationWallTime()` over the completed calls,
+   * in seconds; a call that fails adds nothing.
+   */
+  double getTotalMinimizationWallTime(void) const;
+
 public:
   /**
    * @brief Minimizes the energy of the attached context.
@@ -249,6 +265,8 @@ public:
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if a CUDA
    * operation fails.
    *
+   * @post On success, `getMinimizationWallTime()` reports the call's
+   * duration, and the timer profile counts the call.
    * @warning A minimization is not transactional. After a failure, the
    * context can hold the coordinates of a trial point.
    */
@@ -376,4 +394,12 @@ private:
 
   /** @brief Stores the last `Delta-E` value (EDIF). */
   double m_EnergyChange;
+
+  /**
+   * @brief Stores the wall-clock seconds of the last completed `minimize()`.
+   */
+  double m_MinimizationWallTime;
+
+  /** @brief Stores the wall-clock seconds of every completed `minimize()`. */
+  double m_TotalMinimizationWallTime;
 };

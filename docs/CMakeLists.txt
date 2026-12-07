@@ -37,6 +37,7 @@ set(APOCHARMM_DOCUMENTATION_PAGES
   "${CMAKE_CURRENT_SOURCE_DIR}/harmonic_center_of_mass_restraint_force.md"
   "${CMAKE_CURRENT_SOURCE_DIR}/harmonic_restraint_force.md"
   "${CMAKE_CURRENT_SOURCE_DIR}/subscriber.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/timer.md"
 )
 
 set(APOCHARMM_DOCUMENTATION_CPP_API
@@ -53,11 +54,16 @@ set(APOCHARMM_DOCUMENTATION_CPP_API
   "${apoCHARMM_SOURCE_DIR}/include/CudaABNRMinimizer.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaContainer.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaIntegrator.h"
+  "${apoCHARMM_SOURCE_DIR}/include/CudaLangevinPistonBarostat.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaLangevinPistonIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaLangevinThermostatIntegrator.h"
+  "${apoCHARMM_SOURCE_DIR}/include/CudaLeapFrogIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaMinimizer.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaNoseHooverIntegrator.h"
+  "${apoCHARMM_SOURCE_DIR}/include/CudaNoseHooverThermostat.h"
+  "${apoCHARMM_SOURCE_DIR}/include/CudaPressureCalculator.h"
   "${apoCHARMM_SOURCE_DIR}/include/CudaSteepestDescentMinimizer.h"
+  "${apoCHARMM_SOURCE_DIR}/include/CudaVelocityVerletIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/include/DeviceVector.h"
   "${apoCHARMM_SOURCE_DIR}/include/DistanceRestraintForce.h"
   "${apoCHARMM_SOURCE_DIR}/include/ForceManager.h"
@@ -75,6 +81,8 @@ set(APOCHARMM_DOCUMENTATION_CPP_API
   "${apoCHARMM_SOURCE_DIR}/include/RestartSubscriber.h"
   "${apoCHARMM_SOURCE_DIR}/include/DynaSubscriber.h"
   "${apoCHARMM_SOURCE_DIR}/include/EnergyTable.h"
+  "${apoCHARMM_SOURCE_DIR}/include/Timer.h"
+  "${apoCHARMM_SOURCE_DIR}/include/TimerProfile.h"
 )
 
 set(APOCHARMM_DOCUMENTATION_C_API
@@ -89,9 +97,11 @@ set(APOCHARMM_DOCUMENTATION_C_API
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaLangevinPistonIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaLangevinThermostatIntegrator.h"
+  "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaLeapFrogIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaMinimizer.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaNoseHooverIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaSteepestDescentMinimizer.h"
+  "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/CudaVelocityVerletIntegrator.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/DcdSubscriber.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/DistanceRestraintForce.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/DynaSubscriber.h"
@@ -104,6 +114,8 @@ set(APOCHARMM_DOCUMENTATION_C_API
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/RestartSubscriber.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/Status.h"
   "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/Subscriber.h"
+  "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/Timer.h"
+  "${apoCHARMM_SOURCE_DIR}/capi/include/apocharmm_c/TimerProfile.h"
 )
 
 set(APOCHARMM_DOCUMENTATION_PYTHON_API
@@ -118,9 +130,11 @@ set(APOCHARMM_DOCUMENTATION_PYTHON_API
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_integrator.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_langevin_piston_integrator.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_langevin_thermostat_integrator.py"
+  "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_leap_frog_integrator.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_minimizer.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_nose_hoover_integrator.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_steepest_descent_minimizer.py"
+  "${apoCHARMM_SOURCE_DIR}/python/apocharmm/cuda_velocity_verlet_integrator.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/dcd_subscriber.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/distance_restraint_force.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/dyna_subscriber.py"
@@ -132,6 +146,8 @@ set(APOCHARMM_DOCUMENTATION_PYTHON_API
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/harmonic_restraint_force.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/restart_subscriber.py"
   "${apoCHARMM_SOURCE_DIR}/python/apocharmm/subscriber.py"
+  "${apoCHARMM_SOURCE_DIR}/python/apocharmm/timer.py"
+  "${apoCHARMM_SOURCE_DIR}/python/apocharmm/timer_profile.py"
 )
 
 set(APOCHARMM_DOCUMENTATION_INPUTS

@@ -24,10 +24,10 @@ class CudaIntegrator;
  *
  * A subscriber owns one host output stream, stores a positive report frequency,
  * and can retain shared ownership of one @ref CharmmContext and one
- * `CudaIntegrator`. `CudaIntegrator::subscribe()` attaches those collaborators,
- * retains the subscriber, and snapshots its current report frequency. During
- * propagation, the integrator invokes @ref update synchronously on the calling
- * thread after each matching dynamics step.
+ * `CudaIntegrator`. `CudaIntegrator::subscribe()` attaches those collaborators
+ * and retains the subscriber. During propagation, the integrator reads the
+ * report frequency whenever it checks its schedule and invokes @ref update
+ * synchronously on the calling thread after each matching dynamics step.
  *
  * The base class is abstract. It is not copyable because it owns a
  * `std::fstream`, and its user-declared destructor prevents implicit move
@@ -37,8 +37,9 @@ class CudaIntegrator;
  * @warning A subscribed integrator and subscriber retain each other through
  * `std::shared_ptr`. Call `CudaIntegrator::unsubscribe()` before releasing the
  * final external owners.
- * @warning Configure the file path and report frequency before subscription.
- * The integrator caches the frequency and does not observe later changes.
+ * @warning Configure the file path before subscription. A change of the report
+ * frequency takes effect at the integrator's next step, but a `DcdSubscriber`
+ * that already wrote frames rejects it.
  *
  * @see subscriber
  */
@@ -63,9 +64,8 @@ public:
    * must be nonempty; when it has a nonempty parent path, that parent path must
    * exist.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `filePath` is empty or its checked
-   * parent path does not exist.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `filePath` is empty or its checked parent path does not exist.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the
    * output file cannot be opened for writing.
    *
@@ -86,9 +86,9 @@ public:
    * @param[in] reportFrequency Positive, dimensionless number of propagated
    * steps between scheduled updates.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `reportFrequency` is not positive,
-   * `filePath` is empty, or its checked parent path does not exist.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `reportFrequency` is not positive, `filePath` is empty, or its checked
+   * parent path does not exist.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the
    * output file cannot be opened for writing.
    *
@@ -111,15 +111,17 @@ public:
    *
    * @param[in] reportFrequency Positive, dimensionless reporting interval.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `reportFrequency` is not positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `reportFrequency` is not positive.
    *
    * @post On success, `getReportFrequency() == reportFrequency`. A rejected
    * value leaves the previous frequency unchanged.
-   * @warning An attached integrator schedules from the value cached during
-   * subscription. Changing this property afterward does not update that cache.
+   * @note An attached integrator reads the frequency whenever it checks its
+   * schedule, so a change takes effect at its next step, still counted from
+   * the run origin.
+   * @note `RestartSubscriber` overrides the setter to also accept zero.
    */
-  void setReportFrequency(const int reportFrequency);
+  virtual void setReportFrequency(const int reportFrequency);
 
   /**
    * @brief Sets the logical output-file path without reopening the stream.
@@ -127,9 +129,8 @@ public:
    * @param[in] filePath Output path copied by the subscriber. The value must be
    * nonempty; when it contains `/`, its nonempty parent path must exist.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `filePath` is empty or its checked
-   * parent path does not exist.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `filePath` is empty or its checked parent path does not exist.
    *
    * @post On success, both overloads of @ref getFilePath return `filePath`.
    * The current stream, if any, remains attached to its previous file.
@@ -144,9 +145,8 @@ public:
    * @param[in] ctx Shared context owner to retain. A null shared pointer is
    * accepted and leaves the subscriber unattached.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if a non-null context is already
-   * retained.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if a
+   * non-null context is already retained.
    *
    * @post On success, the subscriber stores the supplied shared pointer. The
    * native context is not copied, initialized, or otherwise modified.
@@ -159,14 +159,25 @@ public:
    * @param[in] integrator Shared integrator owner to retain. A null shared
    * pointer is accepted and leaves the subscriber unattached.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if a non-null integrator is already
-   * retained.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if a
+   * non-null integrator is already retained.
    *
    * @post On success, the subscriber stores the supplied shared pointer. The
    * native integrator is not copied or modified.
    */
   void setIntegrator(std::shared_ptr<CudaIntegrator> integrator);
+
+  /**
+   * @brief Sets or clears the run origin used for scheduling.
+   *
+   * `CudaIntegrator::subscribe()` clears the origin and `propagate()` assigns
+   * the completed-step count while the origin is empty, so a restart loaded
+   * between subscription and propagation is honored. Subscribers that begin a
+   * new output file clear it so the next propagation starts a new run.
+   *
+   * @param[in] startStep Completed-step origin, or `std::nullopt` to clear it.
+   */
+  void setStartStep(const std::optional<unsigned long long int> startStep);
 
 public:
   /**
@@ -197,13 +208,55 @@ public:
    */
   std::filesystem::path &getFilePath(void);
 
+  /**
+   * @brief Returns the completed step at which the current run began.
+   *
+   * The run origin is the completed-step count observed by the first
+   * `CudaIntegrator::propagate()` call after subscription, after a restart
+   * load, or after the subscriber cleared it. Scheduled updates occur when the
+   * number of steps completed since this origin is divisible by the reporting
+   * frequency, so the schedule counts the steps of the run across
+   * successive `propagate()` calls. The value is empty until a run begins.
+   *
+   * @return Borrowed reference to the optional run origin.
+   */
+  const std::optional<unsigned long long int> &getStartStep(void) const;
+
+  /**
+   * @brief Reports whether an update reads the energies of the step it
+   * follows.
+   *
+   * An integrator computes the energies in a step only when a subscriber that
+   * reports after it needs them. The base implementation returns `false`;
+   * subscribers that print or store energies override it.
+   *
+   * @return `true` when `update()` needs the step's energies.
+   */
+  virtual bool needsEnergies(void) const;
+
+  /**
+   * @brief Reports whether an update reads the pressure of the step it
+   * follows.
+   *
+   * An integrator computes the pressure, and the virial it needs, only in the
+   * steps that its pressure frequency selects or whose reporting subscribers
+   * need it; the Langevin piston computes it in every step. When such a
+   * subscriber starts a run, the integrator also computes the pressure of the
+   * starting state before `onPropagationStart()`. The base implementation
+   * returns `false`.
+   *
+   * @return `true` when `update()` or `onPropagationStart()` needs the
+   * pressure.
+   */
+  virtual bool needsPressure(void) const;
+
 public:
   /**
    * @brief Writes one subscriber-specific report.
    *
    * `CudaIntegrator` invokes this virtual operation synchronously after a
    * propagated step whose offset from the subscriber's run origin is
-   * divisible by the frequency cached at subscription, matching CHARMM's
+   * divisible by the report frequency, matching CHARMM's
    * `MOD(ISTEP,NSAVC)` schedule across successive `propagate()` calls. Direct
    * callers are responsible for establishing every state precondition of the
    * concrete subscriber.
@@ -236,31 +289,17 @@ public:
                                   const int numSteps);
 
   /**
-   * @brief Returns the completed step at which the current run began.
+   * @brief Receives the end of a successful propagation request.
    *
-   * The run origin is the completed-step count observed by the first
-   * `CudaIntegrator::propagate()` call after subscription, after a restart
-   * load, or after the subscriber cleared it. Scheduled updates occur when the
-   * number of steps completed since this origin is divisible by the cached
-   * reporting frequency, which reproduces CHARMM's run-relative
-   * `MOD(ISTEP,NSAVC)` schedule across successive `propagate()` calls. The
-   * value is empty until a run begins.
+   * `CudaIntegrator::propagate()` invokes this hook after the last requested
+   * step and the updates scheduled for it, in subscriber order. A request
+   * that fails before its last step does not reach it. The base
+   * implementation does nothing; `RestartSubscriber` writes its restart here.
    *
-   * @return Borrowed reference to the optional run origin.
+   * @warning An override may throw or perform file I/O. Later subscribers are
+   * not notified when an earlier one throws.
    */
-  const std::optional<unsigned long long int> &getStartStep(void) const;
-
-  /**
-   * @brief Sets or clears the run origin used for scheduling.
-   *
-   * `CudaIntegrator::subscribe()` clears the origin and `propagate()` assigns
-   * the completed-step count while the origin is empty, so a restart loaded
-   * between subscription and propagation is honored. Subscribers that begin a
-   * new output file clear it so the next propagation starts a new run.
-   *
-   * @param[in] startStep Completed-step origin, or `std::nullopt` to clear it.
-   */
-  void setStartStep(const std::optional<unsigned long long int> startStep);
+  virtual void onPropagationEnd(void);
 
   /**
    * @brief Checks whether the parent portion of an output path exists.
@@ -287,11 +326,10 @@ public:
    * An already-open stream is closed before the new open is attempted. The
    * stream state is cleared, and the stored path is revalidated.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if the stored file path is empty.
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the checked parent path does not
-   * exist.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * the stored file path is empty.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the checked parent path does not exist.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the file
    * cannot be opened for writing.
    *
@@ -311,10 +349,10 @@ public:
    *
    * @param[in] commentLines Nonempty text copied to the current output stream.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `commentLines` is empty.
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if the output stream is not open.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `commentLines` is empty.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * the output stream is not open.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if the write
    * or flush leaves the stream in a failed state.
    *
@@ -326,10 +364,11 @@ public:
 
 protected:
   /**
-   * @brief Stores the positive, dimensionless reporting interval.
+   * @brief Stores the dimensionless reporting interval.
    *
-   * The default is `1000`. An integrator copies this value into its parallel
-   * scheduling array during subscription.
+   * The default is `1000`. The interval is positive except for a
+   * `RestartSubscriber`, where zero schedules no periodic update. An
+   * integrator reads it whenever it checks its schedule.
    */
   int m_ReportFrequency;
 

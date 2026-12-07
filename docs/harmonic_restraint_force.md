@@ -379,6 +379,13 @@ Changing the selection zeros constants for newly unselected atoms. Expanding
 the selection does not restore old constants; set the scalar or per-atom
 constants again.
 
+An atom whose force constant and mass or weight have a nonzero product ties the
+system to absolute positions, so `anchorsSystem()` returns `true`. The
+integrators of a context whose manager holds such a restraint then remove no
+center-of-mass motion and keep it in their degrees of freedom (see
+[CUDA Integrators](@ref cuda_integrators)). The query reads the host mirrors
+and needs no transfer.
+
 Reference-coordinate and mass validation is interleaved with host mutation. A
 later invalid value can leave an earlier host prefix updated, which reaches
 the device with the next transfer.

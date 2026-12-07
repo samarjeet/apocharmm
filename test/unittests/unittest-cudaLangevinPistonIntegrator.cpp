@@ -41,7 +41,6 @@ constexpr double LANGEVIN_PISTON_FRICTION = 5.0;
 constexpr std::uint64_t LANGEVIN_PISTON_SEED = 987654321ULL;
 constexpr int MAX_PREDICTOR_CORRECTOR_ITERATIONS = 4;
 constexpr double DETERMINISTIC_TOLERANCE = 0.0;
-constexpr double FLOAT_TOLERANCE = 1.0e-10;
 
 const std::vector<double> BOX_DIMENSIONS = {50.0, 50.0, 50.0};
 const std::vector<double> REFERENCE_PRESSURE_TENSOR = {1.0, 0.0, 0.0, 0.0, 1.0,
@@ -50,11 +49,8 @@ const std::vector<double> REFERENCE_PRESSURE_TENSOR = {1.0, 0.0, 0.0, 0.0, 1.0,
 class PistonLifecycleProbe : public CudaLangevinPistonIntegrator {
 public:
   using CudaLangevinPistonIntegrator::CudaLangevinPistonIntegrator;
-  using CudaLangevinPistonIntegrator::m_LangevinPistonDegreesOfFreedom;
-  using CudaLangevinPistonIntegrator::m_Pgamma;
+  using CudaLangevinPistonIntegrator::m_LangevinPistonBarostat;
   using CudaLangevinPistonIntegrator::m_ReferenceTemperature;
-  using CudaLangevinPistonIntegrator::m_RngSequencePos;
-  using CudaLangevinPistonIntegrator::m_Seed;
 };
 
 std::shared_ptr<CharmmContext> CreatePistonContext(const CRYSTAL crystalType) {
@@ -80,17 +76,18 @@ void ConfigureIntegrator(
     std::shared_ptr<CudaLangevinPistonIntegrator> integrator) {
   integrator->useNoseHooverThermostat(true);
   integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator->setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator->useOldTemperature(false);
+  integrator->useLegacyTemperature(false);
 
-  integrator->setReferencePressure(REFERENCE_PRESSURE_TENSOR);
-  integrator->setConstantSurfaceTension(false);
-  integrator->setLangevinPistonMass({LANGEVIN_PISTON_MASS});
-  integrator->setLangevinPistonFrictionSeed(LANGEVIN_PISTON_SEED);
+  integrator->setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR);
+  integrator->useConstantSurfaceTension(false);
+  integrator->setPistonMass({LANGEVIN_PISTON_MASS});
+  integrator->setPistonRngSeed(LANGEVIN_PISTON_SEED);
   integrator->setRngSequencePos(0ULL);
-  integrator->setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION);
+  integrator->setPistonFriction(LANGEVIN_PISTON_FRICTION);
+  integrator->setRemoveCenterOfMassFrequency(1000);
 
   return;
 }
@@ -101,106 +98,80 @@ void CheckIntegratorStateMatches(
     const double tolerance) {
   CHECK(left->getReferenceTemperature() ==
         Approx(right->getReferenceTemperature()).margin(tolerance));
-  CHECK(left->usingOldTemperature() == right->usingOldTemperature());
+  CHECK(left->usingLegacyTemperature() == right->usingLegacyTemperature());
   CHECK(left->getMaxPredictorCorrectorIterations() ==
         right->getMaxPredictorCorrectorIterations());
   CHECK(left->getCrystalType() == right->getCrystalType());
-  CHECK(left->getLangevinPistonFrictionSeed() ==
-        right->getLangevinPistonFrictionSeed());
+  CHECK(left->getPistonRngSeed() == right->getPistonRngSeed());
   CHECK(left->getRngSequencePos() == right->getRngSequencePos());
 
-  CHECK(apo_test::CopyScalarToHost<double>(left->getNoseHooverPistonMass()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right->getNoseHooverPistonMass()))
+  CHECK(apo_test::CopyScalarToHost<double>(left->getThermostatMass()) ==
+        Approx(apo_test::CopyScalarToHost<double>(right->getThermostatMass()))
             .margin(tolerance));
   CHECK(
-      apo_test::CopyScalarToHost<double>(left->getNoseHooverPistonVelocity()) ==
-      Approx(apo_test::CopyScalarToHost<double>(
-                 right->getNoseHooverPistonVelocity()))
+      apo_test::CopyScalarToHost<double>(left->getThermostatPosition()) ==
+      Approx(apo_test::CopyScalarToHost<double>(right->getThermostatPosition()))
           .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            left->getNoseHooverPistonVelocityPrevious()) ==
+  CHECK(left->getCrystalPotentialEnergy() ==
+        Approx(right->getCrystalPotentialEnergy()).margin(tolerance));
+  CHECK(left->getCrystalTemperature() ==
+        Approx(right->getCrystalTemperature()).margin(tolerance));
+  CHECK(
+      apo_test::CopyScalarToHost<double>(left->getThermostatVelocity()) ==
+      Approx(apo_test::CopyScalarToHost<double>(right->getThermostatVelocity()))
+          .margin(tolerance));
+  CHECK(apo_test::CopyScalarToHost<double>(left->getThermostatVelocityOld()) ==
         Approx(apo_test::CopyScalarToHost<double>(
-                   right->getNoseHooverPistonVelocityPrevious()))
+                   right->getThermostatVelocityOld()))
             .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(left->getNoseHooverPistonForce()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right->getNoseHooverPistonForce()))
+  CHECK(apo_test::CopyScalarToHost<double>(left->getThermostatForce()) ==
+        Approx(apo_test::CopyScalarToHost<double>(right->getThermostatForce()))
             .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            left->getNoseHooverPistonForcePrevious()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right->getNoseHooverPistonForcePrevious()))
-            .margin(tolerance));
+  CHECK(
+      apo_test::CopyScalarToHost<double>(left->getThermostatForceOld()) ==
+      Approx(apo_test::CopyScalarToHost<double>(right->getThermostatForceOld()))
+          .margin(tolerance));
 
   apo_test::CheckVectorsClose<double>(
       apo_test::CopyToHost<double>(left->getReferencePressureTensor()),
       apo_test::CopyToHost<double>(right->getReferencePressureTensor()),
       tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonMass()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonMass()), tolerance);
+      apo_test::CopyToHost<double>(left->getPistonMass()),
+      apo_test::CopyToHost<double>(right->getPistonMass()), tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonOnStepPosition()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonOnStepPosition()),
+      apo_test::CopyToHost<double>(left->getPistonPosition()),
+      apo_test::CopyToHost<double>(right->getPistonPosition()), tolerance);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(left->getPistonPositionHalfStep()),
+      apo_test::CopyToHost<double>(right->getPistonPositionHalfStep()),
       tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonHalfStepPosition()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonHalfStepPosition()),
+      apo_test::CopyToHost<double>(left->getPistonVelocity()),
+      apo_test::CopyToHost<double>(right->getPistonVelocity()), tolerance);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(left->getPistonDelta()),
+      apo_test::CopyToHost<double>(right->getPistonDelta()), tolerance);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(left->getPistonDeltaOld()),
+      apo_test::CopyToHost<double>(right->getPistonDeltaOld()), tolerance);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(left->getPistonDeltaPredicted()),
+      apo_test::CopyToHost<double>(right->getPistonDeltaPredicted()),
       tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonOnStepVelocity()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonOnStepVelocity()),
-      tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonHalfStepVelocity()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonHalfStepVelocity()),
-      tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonDeltaPosition()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonDeltaPosition()),
-      tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(
-          left->getLangevinPistonDeltaPositionPrevious()),
-      apo_test::CopyToHost<double>(
-          right->getLangevinPistonDeltaPositionPrevious()),
-      tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(
-          left->getLangevinPistonDeltaPositionPredicted()),
-      apo_test::CopyToHost<double>(
-          right->getLangevinPistonDeltaPositionPredicted()),
-      tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getLangevinPistonDeltaPressure()),
-      apo_test::CopyToHost<double>(right->getLangevinPistonDeltaPressure()),
+      apo_test::CopyToHost<double>(left->getPistonPressureDifference()),
+      apo_test::CopyToHost<double>(right->getPistonPressureDifference()),
       tolerance);
 
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getKineticEnergy()),
-      apo_test::CopyToHost<double>(right->getKineticEnergy()), tolerance);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getAverageTemperature()),
-      apo_test::CopyToHost<double>(right->getAverageTemperature()), tolerance);
-
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getInstantaneousPressureTensor()),
-      apo_test::CopyToHost<double>(right->getInstantaneousPressureTensor()),
+      apo_test::CopyToHost<double>(left->getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(right->getKineticEnergyEstimators()),
       tolerance);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            left->getInstantaneousPressureScalar()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right->getInstantaneousPressureScalar()))
-            .margin(tolerance));
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getAveragePressureTensor()),
-      apo_test::CopyToHost<double>(right->getAveragePressureTensor()),
+      apo_test::CopyToHost<double>(left->getAverageTemperatureEstimators()),
+      apo_test::CopyToHost<double>(right->getAverageTemperatureEstimators()),
       tolerance);
-  CHECK(apo_test::CopyScalarToHost<double>(left->getAveragePressureScalar()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right->getAveragePressureScalar()))
-            .margin(tolerance));
 
   return;
 }
@@ -211,39 +182,47 @@ TEST_CASE("CudaLangevinPistonIntegratorConstructorDefaults") {
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
 
   CHECK(integrator->getTimeStep() == Approx(TIME_STEP));
-  CHECK(integrator->getReferenceTemperature() == Approx(300.0));
-  CHECK(integrator->usingOldTemperature() == false);
+  CHECK(integrator->getReferenceTemperature() == Approx(298.15));
+  CHECK(integrator->usingLegacyTemperature() == false);
   CHECK(integrator->getMaxPredictorCorrectorIterations() == 3);
   CHECK(integrator->getCrystalType() == CRYSTAL::UNSET);
   CHECK(integrator->getRngSequencePos() == 0ULL);
+  CHECK(integrator->usingNoseHooverThermostat() == false);
+  CHECK(integrator->usingConstantSurfaceTension() == false);
+  CHECK(integrator->getSurfaceTension() == 0.0);
+  CHECK(integrator->getNumSurfaces() == 2);
+  CHECK(integrator->getPistonFriction() == 0.0);
+  CHECK(integrator->getCrystalTotalEnergy() == 0.0);
+  CHECK(integrator->getCrystalPotentialEnergy() == 0.0);
+  CHECK(integrator->getCrystalTemperature() == 0.0);
+  CHECK(std::string(integrator->getIntegratorName()) ==
+        "CudaLangevinPistonIntegrator");
 
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatMass()) ==
+        Approx(100.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonMass()) == Approx(-9999.9999));
+            integrator->getThermostatPosition()) == Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonVelocity()) == Approx(0.0));
+            integrator->getThermostatVelocity()) == Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonVelocityPrevious()) == Approx(0.0));
+            integrator->getThermostatVelocityOld()) == Approx(0.0));
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatForce()) ==
+        Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonForce()) == Approx(0.0));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonForcePrevious()) == Approx(0.0));
+            integrator->getThermostatForceOld()) == Approx(0.0));
 
   apo_test::CheckVectorsClose<double>(
       apo_test::CopyToHost(integrator->getReferencePressureTensor()),
       REFERENCE_PRESSURE_TENSOR, 0.0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost(integrator->getKineticEnergy()),
-      std::vector<double>{0.0, 0.0}, 0.0);
+      apo_test::CopyToHost(integrator->getKineticEnergyEstimators()),
+      std::vector<double>{0.0, 0.0, 0.0, 0.0}, 0.0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost(integrator->getAverageTemperature()),
+      apo_test::CopyToHost(integrator->getAverageTemperatureEstimators()),
       std::vector<double>{0.0, 0.0}, 0.0);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost(integrator->getAveragePressureTensor()),
-      std::vector<double>(9, 0.0), 0.0);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getAveragePressureScalar()) == Approx(0.0).margin(0.0));
+  CHECK(integrator->getAveragePressureWindowSize() == 0);
 
-  CHECK(integrator->getLangevinPistonMass().size() == 0);
+  CHECK(integrator->getPistonMass().size() == 0);
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorSettersAndCrystalType") {
@@ -251,19 +230,19 @@ TEST_CASE("CudaLangevinPistonIntegratorSettersAndCrystalType") {
 
   SECTION("RejectsPressureAndPistonSetterBeforeCrystalType") {
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({1.0}); },
+        [&]() { integrator->setPistonMass({1.0}); },
         ApoCharmmErrorCode::NotInitialized,
         "Attach a CharmmContext with a crystal type before setting the "
         "Langevin piston mass");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonFriction(1.0); },
+        [&]() { integrator->setPistonFriction(1.0); },
         ApoCharmmErrorCode::NotInitialized,
         "Attach a CharmmContext with a crystal type before setting the "
         "Langevin piston friction");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setReferencePressure({1.0, 0.0}); },
+        [&]() { integrator->setReferencePressureTensor({1.0, 0.0}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Reference pressure tensor must contain exactly 9 elements; observed "
         "2");
@@ -271,71 +250,82 @@ TEST_CASE("CudaLangevinPistonIntegratorSettersAndCrystalType") {
 
   SECTION("CubicCrystal") {
     integrator->setReferenceTemperature(REFERENCE_TEMPERATURE);
-    integrator->setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
-    integrator->setNoseHooverPistonVelocity(0.125);
-    integrator->setNoseHooverPistonVelocityPrevious(-0.25);
-    integrator->setNoseHooverPistonForce(0.5);
-    integrator->setNoseHooverPistonForcePrevious(-0.75);
+    integrator->setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+    integrator->setThermostatVelocity(0.125);
+    integrator->setThermostatVelocityOld(-0.25);
+    integrator->setThermostatForce(0.5);
+    integrator->setThermostatForceOld(-0.75);
     integrator->setMaxPredictorCorrectorIterations(
         MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-    integrator->useOldTemperature(true);
-    integrator->setReferencePressure(REFERENCE_PRESSURE_TENSOR);
-    integrator->setConstantSurfaceTension(false);
+    integrator->useLegacyTemperature(true);
+    integrator->setReferencePressureTensor(REFERENCE_PRESSURE_TENSOR);
+    integrator->useConstantSurfaceTension(false);
     integrator->setCharmmContext(CreatePistonContext(CRYSTAL::CUBIC));
-    integrator->setLangevinPistonMass({LANGEVIN_PISTON_MASS});
-    integrator->setLangevinPistonFrictionSeed(LANGEVIN_PISTON_SEED);
+    integrator->setPistonMass({LANGEVIN_PISTON_MASS});
+    integrator->setPistonRngSeed(LANGEVIN_PISTON_SEED);
     integrator->setRngSequencePos(4ULL);
-    integrator->setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION);
+    integrator->setPistonFriction(LANGEVIN_PISTON_FRICTION);
+    integrator->useNoseHooverThermostat(true);
+    integrator->setThermostatPosition(0.5);
+    integrator->useConstantSurfaceTension(true);
+    integrator->setSurfaceTension(20.0);
+    integrator->setNumSurfaces(1);
 
+    CHECK(integrator->getPistonFriction() == LANGEVIN_PISTON_FRICTION);
+    CHECK(integrator->usingNoseHooverThermostat() == true);
+    CHECK(apo_test::CopyScalarToHost<double>(
+              integrator->getThermostatPosition()) == Approx(0.5));
+    CHECK(integrator->usingConstantSurfaceTension() == true);
+    CHECK(integrator->getSurfaceTension() == 20.0);
+    CHECK(integrator->getNumSurfaces() == 1);
     CHECK(integrator->getReferenceTemperature() ==
           Approx(REFERENCE_TEMPERATURE));
-    CHECK(integrator->usingOldTemperature() == true);
+    CHECK(integrator->usingLegacyTemperature() == true);
     CHECK(integrator->getMaxPredictorCorrectorIterations() ==
           MAX_PREDICTOR_CORRECTOR_ITERATIONS);
     CHECK(integrator->getCrystalType() == CRYSTAL::CUBIC);
-    CHECK(integrator->getLangevinPistonFrictionSeed() == LANGEVIN_PISTON_SEED);
+    CHECK(integrator->getPistonRngSeed() == LANGEVIN_PISTON_SEED);
     CHECK(integrator->getRngSequencePos() == 4ULL);
 
-    CHECK(apo_test::CopyScalarToHost<double>(
-              integrator->getNoseHooverPistonMass()) ==
+    CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatMass()) ==
           Approx(NOSE_HOOVER_PISTON_MASS));
     apo_test::CheckVectorsClose<double>(
         apo_test::CopyToHost<double>(integrator->getReferencePressureTensor()),
         REFERENCE_PRESSURE_TENSOR, 0.0);
     apo_test::CheckVectorsClose<double>(
-        apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
+        apo_test::CopyToHost<double>(integrator->getPistonMass()),
         std::vector<double>{LANGEVIN_PISTON_MASS}, 0.0);
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({1.0, 2.0}); },
+        [&]() { integrator->setPistonMass({1.0, 2.0}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston mass must contain 1 element(s); observed 2");
   }
 
   SECTION("TetragonalCrystal") {
     integrator->setCharmmContext(CreatePistonContext(CRYSTAL::TETRAGONAL));
-    integrator->setLangevinPistonMass({1.0, 2.0});
+    integrator->setPistonMass({1.0, 2.0});
 
     CHECK(integrator->getCrystalType() == CRYSTAL::TETRAGONAL);
     apo_test::CheckVectorsClose<double>(
-        apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
+        apo_test::CopyToHost<double>(integrator->getPistonMass()),
         std::vector<double>{1.0, 2.0}, 0.0);
 
-    CHECK(integrator->getLangevinPistonOnStepPosition().size() == 2);
-    CHECK(integrator->getLangevinPistonDeltaPressure().size() == 2);
+    CHECK(integrator->getPistonPosition().size() == 2);
+    CHECK(integrator->getPistonPressureDifference().size() == 2);
   }
 
   SECTION("OrthorhombicCrystal") {
     integrator->setCharmmContext(CreatePistonContext(CRYSTAL::ORTHORHOMBIC));
-    integrator->setLangevinPistonMass({1.0, 2.0, 3.0});
+    integrator->setPistonMass({1.0, 2.0, 3.0});
 
     CHECK(integrator->getCrystalType() == CRYSTAL::ORTHORHOMBIC);
     apo_test::CheckVectorsClose<double>(
-        apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
+        apo_test::CopyToHost<double>(integrator->getPistonMass()),
         std::vector<double>{1.0, 2.0, 3.0}, 0.0);
 
-    CHECK(integrator->getLangevinPistonOnStepPosition().size() == 3);
-    CHECK(integrator->getLangevinPistonDeltaPressure().size() == 3);
+    CHECK(integrator->getPistonPosition().size() == 3);
+    CHECK(integrator->getPistonPressureDifference().size() == 3);
   }
 }
 
@@ -356,39 +346,54 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
         "Reference temperature must be non-negative; observed -1.000000");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonMass(infinity); },
+        [&]() { integrator->setThermostatMass(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Nose-Hoover piston mass must be finite; observed " +
+        "Thermostat mass must be finite; observed " + std::to_string(infinity));
+
+    apo_test::CheckApoCharmmError(
+        [&]() { integrator->setThermostatMass(-1.0); },
+        ApoCharmmErrorCode::InvalidArgument,
+        "Thermostat mass must be non-negative; observed -1.000000");
+
+    apo_test::CheckApoCharmmError(
+        [&]() { integrator->setThermostatPosition(infinity); },
+        ApoCharmmErrorCode::InvalidArgument,
+        "Thermostat position must be finite; observed " +
             std::to_string(infinity));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonMass(-1.0); },
+        [&]() { integrator->setThermostatVelocity(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Nose-Hoover piston mass must be non-negative; observed -1.000000");
-
-    apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonVelocity(infinity); },
-        ApoCharmmErrorCode::InvalidArgument,
-        "Nose-Hoover piston velocity must be finite; observed " +
+        "Thermostat velocity must be finite; observed " +
             std::to_string(infinity));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonVelocityPrevious(infinity); },
+        [&]() { integrator->setThermostatVelocityOld(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Previous Nose-Hoover piston velocity must be finite; observed " +
+        "Previous thermostat velocity must be finite; observed " +
             std::to_string(infinity));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonForce(infinity); },
+        [&]() { integrator->setThermostatForce(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Nose-Hoover piston force must be finite; observed " +
+        "Thermostat force must be finite; observed " +
             std::to_string(infinity));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setNoseHooverPistonForcePrevious(infinity); },
+        [&]() { integrator->setThermostatForceOld(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
-        "Previous Nose-Hoover piston force must be finite; observed " +
+        "Previous thermostat force must be finite; observed " +
             std::to_string(infinity));
+
+    apo_test::CheckApoCharmmError(
+        [&]() { integrator->setSurfaceTension(infinity); },
+        ApoCharmmErrorCode::InvalidArgument,
+        "Surface tension must be finite; observed " + std::to_string(infinity));
+
+    apo_test::CheckApoCharmmError(
+        [&]() { integrator->setNumSurfaces(0); },
+        ApoCharmmErrorCode::InvalidArgument,
+        "Number of surfaces must be positive; observed 0");
 
     apo_test::CheckApoCharmmError(
         [&]() { integrator->setMaxPredictorCorrectorIterations(0); },
@@ -398,7 +403,7 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
 
   SECTION("PressureTensor") {
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setReferencePressure({1.0, 0.0}); },
+        [&]() { integrator->setReferencePressureTensor({1.0, 0.0}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Reference pressure tensor must contain exactly 9 elements; observed "
         "2");
@@ -407,7 +412,7 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
     pressure[4] = infinity;
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setReferencePressure(pressure); },
+        [&]() { integrator->setReferencePressureTensor(pressure); },
         ApoCharmmErrorCode::InvalidArgument,
         "Reference pressure tensor values must be finite; non-finite value at "
         "index 4");
@@ -415,13 +420,13 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
 
   SECTION("PistonMassAndFriction") {
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({1.0}); },
+        [&]() { integrator->setPistonMass({1.0}); },
         ApoCharmmErrorCode::NotInitialized,
         "Attach a CharmmContext with a crystal type before setting the "
         "Langevin piston mass");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonFriction(1.0); },
+        [&]() { integrator->setPistonFriction(1.0); },
         ApoCharmmErrorCode::NotInitialized,
         "Attach a CharmmContext with a crystal type before setting the "
         "Langevin piston friction");
@@ -429,30 +434,30 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
     integrator->setCharmmContext(CreatePistonContext(CRYSTAL::CUBIC));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({1.0, 2.0}); },
+        [&]() { integrator->setPistonMass({1.0, 2.0}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston mass must contain 1 element(s); observed 2");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({infinity}); },
+        [&]() { integrator->setPistonMass({infinity}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston mass values must be finite; non-finite value at index "
         "0");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonMass({-1.0}); },
+        [&]() { integrator->setPistonMass({-1.0}); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston mass values must be non-negative; observed -1.000000 "
         "at index 0");
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonFriction(infinity); },
+        [&]() { integrator->setPistonFriction(infinity); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston friction must be finite; observed " +
             std::to_string(infinity));
 
     apo_test::CheckApoCharmmError(
-        [&]() { integrator->setLangevinPistonFriction(-1.0); },
+        [&]() { integrator->setPistonFriction(-1.0); },
         ApoCharmmErrorCode::InvalidArgument,
         "Langevin piston friction must be non-negative; observed -1.000000");
   }
@@ -567,26 +572,53 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsInvalidValues") {
         ApoCharmmErrorCode::NotInitialized,
         "CharmmContext must be set before computing instantaneous surface "
         "tension");
+
+    apo_test::CheckApoCharmmError(
+        [&]() { static_cast<void>(integrator->estimateThermostatMass()); },
+        ApoCharmmErrorCode::NotInitialized,
+        "CharmmContext must be set before estimating the thermostat mass");
+
+    apo_test::CheckApoCharmmError(
+        [&]() { static_cast<void>(integrator->estimatePistonMass()); },
+        ApoCharmmErrorCode::NotInitialized,
+        "CharmmContext must be set before estimating the Langevin piston "
+        "mass");
   }
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorResetAverages") {
+  auto ctx = CreatePistonContext(CRYSTAL::CUBIC);
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
+  integrator->setCharmmContext(ctx);
+  ConfigureIntegrator(integrator);
 
-  integrator->getAverageTemperature().set(42.0);
-  integrator->getAveragePressureTensor().set(2.0);
-  integrator->getAveragePressureScalar().set(3.0);
+  integrator->propagate(NUM_STEPS);
+
+  CHECK(integrator->getAverageTemperatureWindowSize() == NUM_STEPS);
+  CHECK(integrator->getAveragePressureWindowSize() == NUM_STEPS);
 
   integrator->resetAverages();
 
+  CHECK(integrator->getAverageTemperatureWindowSize() == 0);
+  CHECK(integrator->getAveragePressureWindowSize() == 0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getAverageTemperature()),
+      apo_test::CopyToHost<double>(
+          integrator->getAverageTemperatureEstimators()),
       std::vector<double>{0.0, 0.0}, 0.0);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getAveragePressureTensor()),
-      std::vector<double>(9, 0.0), 0.0);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getAveragePressureScalar()) == Approx(0.0).margin(0.0));
+
+  apo_test::CheckApoCharmmError(
+      [&]() { static_cast<void>(integrator->getAveragePressureTensor()); },
+      ApoCharmmErrorCode::NotInitialized,
+      "No pressure has been averaged since the averages were last reset");
+
+  apo_test::CheckApoCharmmError(
+      [&]() { static_cast<void>(integrator->getAveragePressureScalar()); },
+      ApoCharmmErrorCode::NotInitialized,
+      "No pressure has been averaged since the averages were last reset");
+
+  // The reset keeps the latest pressure.
+  apo_test::CheckFiniteVector(apo_test::CopyToHost<double>(
+      integrator->getInstantaneousPressureTensor()));
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorRequireCrystalTypeBeforeContext") {
@@ -636,11 +668,9 @@ TEST_CASE("CudaLangevinPistonIntegratorContextInitialization") {
 
   CHECK(integrator->getCharmmContext() == ctx);
   CHECK(integrator->getCoordsDelta().size() == 2);
-  CHECK(integrator->getCoordsDeltaPrevious().size() == 2);
-  CHECK(integrator->getLangevinPistonMass().size() == 1);
+  CHECK(integrator->getCoordsDeltaOld().size() == 2);
+  CHECK(integrator->getPistonMass().size() == 1);
   CHECK(integrator->getRngSequencePos() == 0ULL);
-
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
 
   apo_test::CheckApoCharmmError(
       [&]() { integrator->setCharmmContext(ctx); },
@@ -674,7 +704,7 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsFixedAtoms") {
       "do not work for constant-pressure simulations");
 }
 
-TEST_CASE("CudaLangevinPistonIntegratorAutoPistonMass") {
+TEST_CASE("CudaLangevinPistonIntegratorDefaultMasses") {
   auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
                                                 "toppar_water_ions.str");
   auto psf =
@@ -691,16 +721,22 @@ TEST_CASE("CudaLangevinPistonIntegratorAutoPistonMass") {
   ctx->assignVelocitiesAtTemperature(TEMPERATURE);
 
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
-  integrator->setLangevinPistonFrictionSeed(LANGEVIN_PISTON_SEED);
+  integrator->setPistonRngSeed(LANGEVIN_PISTON_SEED);
   integrator->setRngSequencePos(0ULL);
   integrator->setCharmmContext(ctx);
-  integrator->setLangevinPistonFriction(0.0);
+  integrator->setPistonFriction(0.0);
 
   constexpr double expectedMass = 0.02 * (22.9898 + 35.45);
+  constexpr double expectedNoseHooverMass = 0.2 * (22.9898 + 35.45);
 
-  CHECK(
-      apo_test::CopyScalarToHost<double>(integrator->getLangevinPistonMass()) ==
-      Approx(expectedMass).margin(1.0e-4));
+  // Attachment keeps the default masses; the estimates are other choices.
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getPistonMass()) == 0.0);
+  CHECK(integrator->estimatePistonMass() ==
+        Approx(expectedMass).margin(1.0e-4));
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatMass()) ==
+        Approx(100.0));
+  CHECK(integrator->estimateThermostatMass() ==
+        Approx(expectedNoseHooverMass).margin(1.0e-4));
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorShortPropagation") {
@@ -743,13 +779,15 @@ TEST_CASE("CudaLangevinPistonIntegratorShortPropagation") {
       static_cast<unsigned long long int>(MAX_PREDICTOR_CORRECTOR_ITERATIONS) *
           NUM_STEPS);
 
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
   apo_test::CheckFiniteTemperature(integrator->getInstantaneousTemperature());
+  apo_test::CheckFiniteScalar(integrator->getCrystalPotentialEnergy());
+  apo_test::CheckFiniteTemperature(integrator->getCrystalTemperature());
 
   apo_test::CheckFiniteNonnegativeVector(
-      apo_test::CopyToHost<double>(integrator->getKineticEnergy()));
-  apo_test::CheckFiniteNonnegativeVector(
-      apo_test::CopyToHost<double>(integrator->getAverageTemperature()));
+      apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators()));
+  apo_test::CheckFiniteNonnegativeVector(apo_test::CopyToHost<double>(
+      integrator->getAverageTemperatureEstimators()));
+  CHECK(integrator->getAveragePressureWindowSize() == NUM_STEPS);
   apo_test::CheckFiniteVector(apo_test::CopyToHost<double>(
       integrator->getInstantaneousPressureTensor()));
   apo_test::CheckFiniteScalar(apo_test::CopyScalarToHost<double>(
@@ -844,6 +882,27 @@ TEST_CASE("CudaLangevinPistonIntegratorDeterministicTrajectory") {
   CheckIntegratorStateMatches(integrator1, integrator2,
                               DETERMINISTIC_TOLERANCE);
 
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(
+          integrator1->getInstantaneousPressureTensor()),
+      apo_test::CopyToHost<double>(
+          integrator2->getInstantaneousPressureTensor()),
+      DETERMINISTIC_TOLERANCE);
+  CHECK(apo_test::CopyScalarToHost<double>(
+            integrator1->getInstantaneousPressureScalar()) ==
+        Approx(apo_test::CopyScalarToHost<double>(
+                   integrator2->getInstantaneousPressureScalar()))
+            .margin(DETERMINISTIC_TOLERANCE));
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(integrator1->getAveragePressureTensor()),
+      apo_test::CopyToHost<double>(integrator2->getAveragePressureTensor()),
+      DETERMINISTIC_TOLERANCE);
+  CHECK(apo_test::CopyScalarToHost<double>(
+            integrator1->getAveragePressureScalar()) ==
+        Approx(apo_test::CopyScalarToHost<double>(
+                   integrator2->getAveragePressureScalar()))
+            .margin(DETERMINISTIC_TOLERANCE));
+
   CHECK(integrator1->getCurrentPropagatedStep() == NUM_STEPS);
   CHECK(integrator2->getCurrentPropagatedStep() == NUM_STEPS);
   CHECK(
@@ -869,14 +928,15 @@ TEST_CASE("CudaLangevinPistonIntegratorUsesContextCrystalAndPreservesMass") {
   integrator->setCharmmContext(ctx);
   CHECK(integrator->getCrystalType() == ctx->getCrystalType());
   CHECK(integrator->getCrystalType() == CRYSTAL::ORTHORHOMBIC);
-  REQUIRE(integrator->getLangevinPistonMass().size() == 3);
-  integrator->setLangevinPistonMass({1.0, 2.0, 3.0});
-  integrator->setLangevinPistonFriction(LANGEVIN_PISTON_FRICTION);
+  REQUIRE(integrator->getPistonMass().size() == 3);
+  integrator->setPistonMass({1.0, 2.0, 3.0});
+  integrator->setPistonFriction(LANGEVIN_PISTON_FRICTION);
   integrator->initialize();
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
+      apo_test::CopyToHost<double>(integrator->getPistonMass()),
       std::vector<double>{1.0, 2.0, 3.0}, 0.0);
-  CHECK(integrator->m_Pgamma == LANGEVIN_PISTON_FRICTION);
+  CHECK(integrator->m_LangevinPistonBarostat.getFriction() ==
+        LANGEVIN_PISTON_FRICTION);
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorReinitializesChangedCrystalPhase") {
@@ -885,17 +945,17 @@ TEST_CASE("CudaLangevinPistonIntegratorReinitializesChangedCrystalPhase") {
   integrator->setCharmmContext(ctx);
   ConfigureIntegrator(integrator);
   integrator->propagate(2);
-  integrator->setNoseHooverPistonVelocity(2.0);
-  integrator->setNoseHooverPistonVelocityPrevious(3.0);
-  integrator->setNoseHooverPistonForce(4.0);
-  integrator->setNoseHooverPistonForcePrevious(5.0);
+  integrator->setThermostatVelocity(2.0);
+  integrator->setThermostatVelocityOld(3.0);
+  integrator->setThermostatForce(4.0);
+  integrator->setThermostatForceOld(5.0);
   const auto velocities =
       apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
   const auto completedSteps = integrator->getTotNumSteps();
   const auto sequence = integrator->getRngSequencePos();
-  const auto seed = integrator->getLangevinPistonFrictionSeed();
+  const auto seed = integrator->getPistonRngSeed();
   const std::string oldRng = integrator->getRngStates();
-  const CudaIntegrator &base = *integrator;
+  const CudaLeapFrogIntegrator &leapfrog = *integrator;
   const CudaLangevinPistonIntegrator &constant = *integrator;
 
   ctx->setCrystalType(CRYSTAL::ORTHORHOMBIC);
@@ -906,66 +966,60 @@ TEST_CASE("CudaLangevinPistonIntegratorReinitializesChangedCrystalPhase") {
         "Langevin piston state does not match the context crystal type; "
         "reinitialize the integrator");
   };
-  stale([&]() { integrator->setLangevinPistonMass({1.0, 2.0, 3.0}); });
-  stale([&]() { integrator->setLangevinPistonFriction(9.0); });
+  stale([&]() { integrator->setPistonMass({1.0, 2.0, 3.0}); });
+  stale([&]() { integrator->setPistonFriction(9.0); });
   stale([&]() { integrator->setReferenceTemperature(400.0); });
-  stale([&]() { integrator->setNoseHooverPistonVelocity(8.0); });
-  stale([&]() { integrator->setLangevinPistonFrictionSeed(12); });
+  stale([&]() { integrator->setThermostatVelocity(8.0); });
+  stale([&]() { integrator->setPistonRngSeed(12); });
   stale([&]() { integrator->setRngSequencePos(99); });
   stale([&]() { integrator->setRngStates(oldRng); });
   stale([&]() { static_cast<void>(integrator->getRngStates()); });
-  stale([&]() { static_cast<void>(integrator->getLangevinPistonMass()); });
-  stale(
-      [&]() { static_cast<void>(constant.getLangevinPistonOnStepVelocity()); });
-  stale([&]() {
-    static_cast<void>(integrator->getLangevinPistonDeltaPosition());
-  });
-  stale([&]() { static_cast<void>(base.getCoordsDeltaPrevious()); });
+  stale([&]() { static_cast<void>(integrator->getPistonMass()); });
+  stale([&]() { static_cast<void>(constant.getPistonVelocity()); });
+  stale([&]() { static_cast<void>(integrator->getPistonDelta()); });
+  stale([&]() { static_cast<void>(leapfrog.getCoordsDeltaOld()); });
   stale([&]() { static_cast<void>(integrator->getCoordsDelta()); });
   stale([&]() { integrator->initializeFromRestartFile("missing.rst"); });
-  stale([&]() { integrator->propagateOneStep(); });
   stale([&]() { integrator->propagate(1); });
-  CHECK(integrator->m_Pgamma == LANGEVIN_PISTON_FRICTION);
+  CHECK(integrator->m_LangevinPistonBarostat.getFriction() ==
+        LANGEVIN_PISTON_FRICTION);
   CHECK(integrator->m_ReferenceTemperature == REFERENCE_TEMPERATURE);
-  CHECK(integrator->m_Seed == seed);
-  CHECK(integrator->m_RngSequencePos == sequence);
+  CHECK(integrator->m_LangevinPistonBarostat.getRngSeed() == seed);
+  CHECK(integrator->m_LangevinPistonBarostat.getRngSequencePos() == sequence);
   CHECK(integrator->getTotNumSteps() == completedSteps);
 
   integrator->initialize();
-  CHECK(integrator->m_LangevinPistonDegreesOfFreedom == 3);
-  REQUIRE(integrator->getLangevinPistonMass().size() == 3);
-  double expectedMass = 0.0;
-  for (const auto &velocity : velocities)
-    expectedMass += 0.02 / velocity.w;
+  CHECK(integrator->m_LangevinPistonBarostat.getDegreesOfFreedom() == 3);
+  REQUIRE(integrator->getPistonMass().size() == 3);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
-      std::vector<double>(3, expectedMass), FLOAT_TOLERANCE);
+      apo_test::CopyToHost<double>(integrator->getPistonMass()),
+      std::vector<double>(3, 0.0), 0.0);
   apo_test::CheckVectorsClose<double4>(
       apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses()),
       velocities, 0.0);
   CHECK(integrator->getTotNumSteps() == completedSteps);
   CHECK(integrator->getRngSequencePos() == sequence);
-  CHECK(integrator->getLangevinPistonFrictionSeed() == seed);
-  CHECK(integrator->m_Pgamma == LANGEVIN_PISTON_FRICTION);
+  CHECK(integrator->getPistonRngSeed() == seed);
+  CHECK(integrator->m_LangevinPistonBarostat.getFriction() ==
+        LANGEVIN_PISTON_FRICTION);
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatMass()) ==
+        NOSE_HOOVER_PISTON_MASS);
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonMass()) == NOSE_HOOVER_PISTON_MASS);
+            integrator->getThermostatVelocity()) == 0.0);
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonVelocity()) == 0.0);
+            integrator->getThermostatVelocityOld()) == 0.0);
+  CHECK(apo_test::CopyScalarToHost<double>(integrator->getThermostatForce()) ==
+        0.0);
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonVelocityPrevious()) == 0.0);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonForce()) == 0.0);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator->getNoseHooverPistonForcePrevious()) == 0.0);
+            integrator->getThermostatForceOld()) == 0.0);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(integrator->getPistonDelta()),
+      std::vector<double>(3, 0.0), 0.0);
+  CHECK(integrator->getAveragePressureWindowSize() == 0);
+  CHECK(integrator->getAverageTemperatureWindowSize() == 0);
   apo_test::CheckVectorsClose<double>(
       apo_test::CopyToHost<double>(
-          integrator->getLangevinPistonDeltaPosition()),
-      std::vector<double>(3, 0.0), 0.0);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getAveragePressureTensor()),
-      std::vector<double>(9, 0.0), 0.0);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getAverageTemperature()),
+          integrator->getAverageTemperatureEstimators()),
       std::vector<double>(2, 0.0), 0.0);
   unsigned long long parsedSequence = 0;
   std::vector<curandStatePhilox4_32_10_t> parsedStates;
@@ -973,7 +1027,7 @@ TEST_CASE("CudaLangevinPistonIntegratorReinitializesChangedCrystalPhase") {
                                  integrator->getRngStates());
   CHECK(parsedSequence == sequence);
   CHECK(parsedStates.size() == 3);
-  integrator->setLangevinPistonMass({1.0, 2.0, 3.0});
+  integrator->setPistonMass({1.0, 2.0, 3.0});
   CHECK_NOTHROW(integrator->propagate(1));
   CHECK(integrator->getTotNumSteps() == completedSteps + 1);
 }
@@ -983,13 +1037,13 @@ TEST_CASE("CudaLangevinPistonIntegratorRejectsMutatedCrystalBox") {
   auto integrator = std::make_shared<CudaLangevinPistonIntegrator>(TIME_STEP);
   integrator->setCharmmContext(ctx);
   ctx->getBoxDimensions()[1] = 51.0;
-  apo_test::CheckApoCharmmError(
-      [&]() { integrator->initialize(); }, ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
-  apo_test::CheckApoCharmmError(
-      [&]() { integrator->propagateOneStep(); },
-      ApoCharmmErrorCode::InvalidArgument,
-      "Box dimensions are incompatible with the crystal type");
+  const std::string message =
+      "Box dimensions (50.000000, 51.000000, 50.000000) are incompatible "
+      "with the cubic (X == Y == Z) crystal type";
+  apo_test::CheckApoCharmmError([&]() { integrator->initialize(); },
+                                ApoCharmmErrorCode::InvalidArgument, message);
+  apo_test::CheckApoCharmmError([&]() { integrator->propagate(1); },
+                                ApoCharmmErrorCode::InvalidArgument, message);
 }
 
 TEST_CASE("CudaLangevinPistonIntegratorRestartValidation") {
@@ -1050,6 +1104,6 @@ TEST_CASE("CudaLangevinPistonIntegratorRestartValidation") {
 
   CHECK(integrator->getCrystalType() == CRYSTAL::CUBIC);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator->getLangevinPistonMass()),
+      apo_test::CopyToHost<double>(integrator->getPistonMass()),
       std::vector<double>{LANGEVIN_PISTON_MASS}, 0.0);
 }

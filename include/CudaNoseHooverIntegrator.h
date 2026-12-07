@@ -10,136 +10,137 @@
 
 #pragma once
 
-#include "CudaIntegrator.h"
+#include "CudaLeapFrogIntegrator.h"
 
-#include "CharmmContext.h"
 #include "CudaContainer.h"
+#include "CudaNoseHooverThermostat.h"
 
 #include <filesystem>
 #include <string>
 #include <vector_types.h>
 
 /**
- * @brief Propagates constant-temperature dynamics with Nose-Hoover coupling.
+ * @brief Propagates constant-temperature dynamics with a Nose-Hoover heat bath.
  *
- * The integrator maintains one Nose-Hoover extended variable, two kinetic
- * energy estimators, two running-temperature estimators, and a
- * predictor-corrector displacement buffer. Context attachment initializes the
- * derived state and calculates a default coupling mass when no explicit mass
- * has been supplied.
+ * A step takes the leapfrog displacement, then corrects it with the heat
+ * bath's friction, `u = u_leapfrog - dt^2 zeta v`, where `zeta` is the
+ * velocity of the bath's extended variable and `v` the on-step velocity. The
+ * correction depends on the velocity it produces, so a predictor-corrector
+ * loop repeats the bath update and the correction a configurable number of
+ * times. The first pass uses the velocities of the uncorrected displacement,
+ * whose kinetic energies are also the ones the step reports.
  *
- * @warning Treat the class as non-copyable. Its base owns CUDA streams whose
+ * After the correction, a step computes the energies of the extended system:
+ * the potential energy of the bath, `2 K_ref` times the position of the
+ * extended variable, where `K_ref` is the reference kinetic energy, and the
+ * conserved total energy, the potential and corrected on-step kinetic
+ * energies of the atoms plus the potential and kinetic energies of the bath.
+ * It then advances the position of the extended variable.
+ *
+ * The coupling mass defaults to 100 kcal/mol times AKMA time squared;
+ * `estimateThermostatMass()` gives another commonly used value, and zero
+ * turns the coupling off. The bath starts at rest at every initialization
+ * and every center-of-mass step.
+ *
+ * @warning Treat the class as non-copyable. Its base owns a CUDA stream whose
  * implicit copy semantics are unsafe.
  * @see cuda_integrators
  */
-class CudaNoseHooverIntegrator : public CudaIntegrator {
+class CudaNoseHooverIntegrator : public CudaLeapFrogIntegrator {
 public:
   /**
    * @brief Constructs an unattached Nose-Hoover integrator.
    *
    * @param[in] timeStep Finite positive time step in picoseconds.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `timeStep` is non-finite or not
-   * positive.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `timeStep` is non-finite or not positive.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if stream or
-   * fixed-state allocation fails.
+   * state allocation fails.
    * @throws std::bad_alloc If host or stream-owner allocation fails.
    *
-   * @post The reference temperature is 300 K, the maximum
-   * predictor-corrector count is three, the old-temperature selector is false,
-   * and the running averages are zero.
+   * @post The coupling mass is 100, the heat-bath state is zero, and the
+   * predictor-corrector count is three.
    */
   CudaNoseHooverIntegrator(const double timeStep);
 
 public:
   /**
-   * @brief Sets the Nose-Hoover reference temperature.
-   *
-   * @param[in] referenceTemperature Finite non-negative temperature in kelvin.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `referenceTemperature` is
-   * non-finite or negative.
-   */
-  void setReferenceTemperature(const double referenceTemperature);
-
-  /**
    * @brief Sets the scalar Nose-Hoover coupling mass.
    *
-   * @param[in] noseHooverPistonMass Finite non-negative native coupling-mass
-   * value. The repository does not establish its public dimensional
-   * convention.
+   * @param[in] mass Finite non-negative coupling mass `Q`; zero turns the
+   * temperature coupling off.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `noseHooverPistonMass` is
-   * non-finite or negative.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `mass` is non-finite or negative.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
-   *
-   * @warning Zero is currently accepted, but active propagation divides by the
-   * coupling mass.
    */
-  void setNoseHooverPistonMass(const double noseHooverPistonMass);
+  void setThermostatMass(const double mass);
 
   /**
-   * @brief Sets the current Nose-Hoover extended-variable velocity.
+   * @brief Sets the position of the extended variable.
    *
-   * @param[in] noseHooverPistonVelocity Finite native extended-state value.
-   * The repository does not establish its public dimensional convention.
+   * @param[in] position Finite dimensionless position.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
    */
-  void setNoseHooverPistonVelocity(const double noseHooverPistonVelocity);
+  void setThermostatPosition(const double position);
 
   /**
-   * @brief Sets the previous Nose-Hoover extended-variable velocity.
+   * @brief Sets the current velocity of the extended variable.
    *
-   * @param[in] noseHooverPistonVelocityPrevious Finite native previous-state
-   * value. The repository does not establish its public dimensional
-   * convention.
+   * @param[in] velocity Finite velocity in inverse AKMA time.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
    */
-  void setNoseHooverPistonVelocityPrevious(
-      const double noseHooverPistonVelocityPrevious);
+  void setThermostatVelocity(const double velocity);
 
   /**
-   * @brief Sets the current Nose-Hoover velocity-increment state.
+   * @brief Sets the previous velocity of the extended variable.
    *
-   * Despite the public name, the propagation kernel stores a change in the
-   * extended-variable velocity rather than a physical force.
+   * @param[in] velocityOld Finite velocity in inverse
+   * AKMA time.
    *
-   * @param[in] noseHooverPistonForce Finite native increment value. The
-   * repository does not establish its public dimensional convention.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
    */
-  void setNoseHooverPistonForce(const double noseHooverPistonForce);
+  void setThermostatVelocityOld(const double velocityOld);
 
   /**
-   * @brief Sets the previous Nose-Hoover velocity-increment state.
+   * @brief Sets the current velocity change of the extended variable.
    *
-   * @param[in] noseHooverPistonForcePrevious Finite native previous-increment
-   * value. The repository does not establish its public dimensional
-   * convention.
+   * Despite the name, the value is the change of the bath velocity over one
+   * step rather than a force.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if the value is non-finite.
+   * @param[in] force Finite change in inverse AKMA time.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
    * cannot be copied to device storage.
    */
-  void
-  setNoseHooverPistonForcePrevious(const double noseHooverPistonForcePrevious);
+  void setThermostatForce(const double force);
+
+  /**
+   * @brief Sets the previous velocity change of the extended variable.
+   *
+   * @param[in] forceOld Finite change in inverse AKMA time.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the value is non-finite.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the scalar
+   * cannot be copied to device storage.
+   */
+  void setThermostatForceOld(const double forceOld);
 
   /**
    * @brief Sets the number of Nose-Hoover predictor-corrector iterations.
@@ -147,83 +148,67 @@ public:
    * @param[in] maxPredictorCorrectorIterations Positive, dimensionless
    * iteration count.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
    * `maxPredictorCorrectorIterations` is not positive.
    */
   void
   setMaxPredictorCorrectorIterations(const int maxPredictorCorrectorIterations);
 
-  /**
-   * @brief Selects the on-step temperature estimator.
-   *
-   * @param[in] usingOldTemperature `true` selects array element 1, the on-step
-   * “old” estimator, for native instantaneous temperature and thermostat
-   * feedback. `false` selects element 0, the three-point “new” estimator.
-   */
-  void useOldTemperature(const bool usingOldTemperature);
-
-  /**
-   * @brief Resets both running-temperature values and their sample count.
-   *
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
-   * two-element temperature array cannot be reset on the device.
-   *
-   * @post The sample count and both temperature averages are zero.
-   */
-  void resetAverageTemperature(void);
-
 public:
   /**
-   * @brief Returns the reference temperature.
+   * @brief Returns the name of the integrator's class.
    *
-   * @return The stored temperature in kelvin.
+   * @return `"CudaNoseHooverIntegrator"`.
    */
-  double getReferenceTemperature(void) const;
-
-  /**
-   * @brief Returns the native temperature-estimator selector.
-   *
-   * @return `true` when native feedback and instantaneous temperature use
-   * element 1; `false` when they use element 0.
-   */
-  bool usingOldTemperature(void) const;
+  const char *getIntegratorName(void) const override;
 
   /**
    * @brief Returns the scalar coupling-mass container.
    *
-   * @return Borrowed const alias to a one-element integrator-owned container.
-   * The accessor performs no transfer or synchronization.
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonMass(void) const;
+  const CudaContainer<double> &getThermostatMass(void) const;
 
   /**
-   * @brief Returns the current extended-variable velocity container.
+   * @brief Returns the position of the extended variable.
    *
-   * @return Borrowed const alias to a one-element integrator-owned container.
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonVelocity(void) const;
+  const CudaContainer<double> &getThermostatPosition(void) const;
 
   /**
-   * @brief Returns the previous extended-variable velocity container.
+   * @brief Returns the current velocity of the extended variable.
    *
-   * @return Borrowed const alias to a one-element integrator-owned container.
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonVelocityPrevious(void) const;
+  const CudaContainer<double> &getThermostatVelocity(void) const;
 
   /**
-   * @brief Returns the current velocity-increment container.
+   * @brief Returns the previous velocity of the extended variable.
    *
-   * @return Borrowed const alias to a one-element integrator-owned container.
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonForce(void) const;
+  const CudaContainer<double> &getThermostatVelocityOld(void) const;
 
   /**
-   * @brief Returns the previous velocity-increment container.
+   * @brief Returns the current velocity change of the extended variable.
    *
-   * @return Borrowed const alias to a one-element integrator-owned container.
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
    */
-  const CudaContainer<double> &getNoseHooverPistonForcePrevious(void) const;
+  const CudaContainer<double> &getThermostatForce(void) const;
+
+  /**
+   * @brief Returns the previous velocity change of the extended variable.
+   *
+   * @return Borrowed const alias to a one-element container whose host value
+   * is refreshed from the device.
+   */
+  const CudaContainer<double> &getThermostatForceOld(void) const;
 
   /**
    * @brief Returns the predictor-corrector iteration count.
@@ -233,184 +218,109 @@ public:
   int getMaxPredictorCorrectorIterations(void) const;
 
   /**
-   * @brief Returns both kinetic-energy estimators.
+   * @brief Returns the conserved energy of the extended system.
    *
-   * @return Borrowed const alias to a two-element container in kilocalories per
-   * mole. Element 0 is the three-point estimator and element 1 is the on-step
-   * estimator.
+   * @return The potential and corrected on-step kinetic energies of the atoms
+   * plus the potential and kinetic energies of the heat bath, in kcal/mol, of
+   * the latest step that computed the energies; zero before such a step.
    *
-   * @note The accessor performs no device-to-host transfer.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
+   * fails.
    */
-  const CudaContainer<double> &getKineticEnergy(void) const;
+  double getCrystalTotalEnergy(void) const;
 
   /**
-   * @brief Returns both running-temperature estimators.
+   * @brief Returns the potential energy of the heat bath.
    *
-   * @return Borrowed const alias to a two-element container in kelvin. Element
-   * 0 corresponds to the three-point estimator and element 1 to the on-step
-   * estimator.
+   * @return `2 K_ref` times the position of the extended variable at the
+   * latest step, in kcal/mol, where `K_ref` is the reference kinetic energy.
    *
-   * @note The accessor performs no device-to-host transfer.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
+   * fails.
    */
-  const CudaContainer<double> &getAverageTemperature(void) const;
+  double getCrystalPotentialEnergy(void) const;
 
   /**
-   * @brief Returns mutable scalar coupling-mass storage.
+   * @brief Estimates a commonly used coupling mass.
    *
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
+   * @return `0.2` times the sum of the context atom masses.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
+   * no context is attached.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the masses
+   * cannot be copied to the host.
    */
-  CudaContainer<double> &getNoseHooverPistonMass(void);
-
-  /**
-   * @brief Returns mutable current extended-variable velocity storage.
-   *
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonVelocity(void);
-
-  /**
-   * @brief Returns mutable previous extended-variable velocity storage.
-   *
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonVelocityPrevious(void);
-
-  /**
-   * @brief Returns mutable current velocity-increment storage.
-   *
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonForce(void);
-
-  /**
-   * @brief Returns mutable previous velocity-increment storage.
-   *
-   * @return Borrowed mutable alias to the one-element container.
-   * @warning Preserve its one-element shape and host/device coherence.
-   */
-  CudaContainer<double> &getNoseHooverPistonForcePrevious(void);
-
-  /**
-   * @brief Returns mutable kinetic-energy storage.
-   *
-   * @return Borrowed mutable alias to the two-element container.
-   * @warning Preserve the two-element estimator layout.
-   */
-  CudaContainer<double> &getKineticEnergy(void);
-
-  /**
-   * @brief Returns mutable running-temperature storage.
-   *
-   * @return Borrowed mutable alias to the two-element container.
-   * @warning Preserve the two-element estimator layout.
-   */
-  CudaContainer<double> &getAverageTemperature(void);
-
-  /**
-   * @brief Computes the selected instantaneous temperature.
-   *
-   * @return The selected kinetic-energy estimator converted to kelvin.
-   *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::NotInitialized` if no context is attached.
-   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if kinetic
-   * energy cannot be transferred to the host.
-   *
-   * @note The method selects element 1 when `usingOldTemperature()` is true and
-   * element 0 otherwise.
-   */
-  double getInstantaneousTemperature(void);
+  double estimateThermostatMass(void) const;
 
 protected:
-  /** @brief Allocates and initializes Nose-Hoover state from the context. */
-  void initializeImpl(void) override;
-
   /**
-   * @brief Restores Nose-Hoover state from a CHARMM-style restart file.
-   *
-   * @param[in] rstFilePath Borrowed restart-file path. The path is not
-   * canonicalized or retained.
+   * @brief Puts the heat bath at rest, then initializes the leapfrog state.
    */
-  void initializeFromRestartFileImpl(
-      const std::filesystem::path &rstFilePath) override;
+  void initializeImpl(void) override;
 
   /** @brief Executes one synchronized Nose-Hoover propagation step. */
   void propagateOneStepImpl(void) override;
 
+  /**
+   * @brief Sizes the predicted displacements and the leapfrog arrays.
+   *
+   * @param[in] numAtoms Non-negative number of context atoms.
+   */
+  void resizeAtomArrays(const int numAtoms) override;
+
+  /**
+   * @brief Removes the center-of-mass motion of the displacements and puts
+   * the heat bath at rest.
+   */
+  void removeCenterOfMassMotion(void) override;
+
+  /**
+   * @brief Returns the integrator name recorded in apoCHARMM restart files.
+   *
+   * @return `NOSE_HOOVER`.
+   */
+  std::string getRestartKind(void) const override;
+
+  /**
+   * @brief Rejects restart files with piston displacements.
+   *
+   * @param[in] snapshot Parsed restart file.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * the snapshot carries piston displacements.
+   */
+  void
+  validateRestartSnapshot(const apo::RestartSnapshot &snapshot) const override;
+
+  /**
+   * @brief Installs the file's heat-bath position, velocity, and velocity
+   * change.
+   *
+   * @param[in] snapshot Parsed restart file.
+   */
+  void
+  restoreRestartExtendedState(const apo::RestartSnapshot &snapshot) override;
+
 protected:
-  /**
-   * @brief Computes the default numeric coupling mass.
-   *
-   * @return `0.2` times the sum of context atom masses. The exact dimensional
-   * convention of the returned extended-system value is not established by the
-   * repository.
-   */
-  double computeNoseHooverPistonMass(void);
-
-  /**
-   * @brief Removes mass-weighted center-of-mass displacement.
-   *
-   * The method synchronizes the integrator stream, transfers velocity and
-   * previous-displacement storage to the host, applies the PBC-dependent
-   * correction, and transfers the displacement storage back to the device.
-   */
-  void removeCenterOfMassMotion(void);
-
-protected:
-  /** @brief Stores the reference temperature in kelvin. */
-  double m_ReferenceTemperature;
-
-  /** @brief Stores the one-element Nose-Hoover coupling mass. */
-  CudaContainer<double> m_NoseHooverPistonMass;
-
-  /** @brief Stores the current one-element extended-variable velocity. */
-  CudaContainer<double> m_NoseHooverPistonVelocity;
-
-  /** @brief Stores the previous extended-variable velocity. */
-  CudaContainer<double> m_NoseHooverPistonVelocityPrevious;
-
-  /**
-   * @brief Stores the current extended-variable velocity increment.
-   *
-   * The propagation kernel treats this value as an increment despite the
-   * historical member name.
-   */
-  CudaContainer<double> m_NoseHooverPistonForce;
-
-  /** @brief Stores the previous extended-variable velocity increment. */
-  CudaContainer<double> m_NoseHooverPistonForcePrevious;
+  /** @brief Holds the state and kernels of the heat bath. */
+  CudaNoseHooverThermostat m_NoseHooverThermostat;
 
   /** @brief Stores one predicted `double4` displacement per context atom. */
   CudaContainer<double4> m_CoordsDeltaPredicted;
 
+  /**
+   * @brief Stores the four kinetic-energy estimates of the corrector passes
+   * and the final pass, in the order of
+   * @ref CudaIntegrator::m_KineticEnergyEstimators.
+   */
+  CudaContainer<double> m_KineticEnergyEstimatorsPredicted;
+
+  /**
+   * @brief Stores the conserved energy of the extended system and the
+   * potential energy of the heat bath, in kcal/mol.
+   */
+  CudaContainer<double> m_CrystalEnergies;
+
   /** @brief Stores the positive predictor-corrector iteration count. */
   int m_MaxPredictorCorrectorIterations;
-
-  /** @brief Stores the number of samples accumulated into running averages. */
-  int m_AverageWindowSize;
-
-  /**
-   * @brief Stores two kinetic-energy estimators in kilocalories per mole.
-   *
-   * Element 0 is the three-point estimator and element 1 is the on-step
-   * estimator.
-   */
-  CudaContainer<double> m_KineticEnergy;
-
-  /** @brief Stores per-block partial sums for both kinetic estimators. */
-  CudaContainer<double> m_KineticEnergyPartialSums;
-
-  /**
-   * @brief Stores two running-temperature estimators in kelvin.
-   *
-   * The element order matches @ref m_KineticEnergy.
-   */
-  CudaContainer<double> m_AverageTemperature;
-
-  /** @brief Selects element 1 instead of element 0 for native feedback. */
-  bool m_UsingOldTemperature;
 };

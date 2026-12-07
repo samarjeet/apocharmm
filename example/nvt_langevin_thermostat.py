@@ -27,13 +27,10 @@ def main(argc, argv):
     psf = apo.CharmmPsf("test/data/waterbox.psf")
     crd = apo.CharmmCrd("test/data/waterbox.crd")
 
-    # Setup the ForceManager
-    fm = apo.ForceManager(psf, prm)
-    fm.setBoxDimensions(box_dims)
-
     # Setup the CharmmContext
-    ctx = apo.CharmmContext(fm)
+    ctx = apo.CharmmContext(psf, prm)
     ctx.setCrystalType(apo.CrystalType.CUBIC)
+    ctx.setBoxDimensions(box_dims)
     ctx.setCoordinates(crd)
     ctx.setRandomSeed(random_seed)
     ctx.assignVelocitiesAtTemperature(temperature)
@@ -47,7 +44,7 @@ def main(argc, argv):
     integrator.setReferenceTemperature(temperature)
 
     # Create a DCD and restart file subscriber
-    dcd = apo.DcdSubscriber("tmp_nvt_langevin_thermostat.dcd")
+    dcd = apo.DcdSubscriber("tmp_nvt_langevin_thermostat.dcd", 1000)
     rst = apo.RestartSubscriber("tmp_nvt_langevin_thermostat.rst", num_steps)
 
     # Subscribe the DCD and restart subscribers to the integrator

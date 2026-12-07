@@ -6,6 +6,7 @@ set(SOURCES_UNITTESTS_TESTS
   unittest-deviceVector.cpp
   unittest-cudaContainer.cpp
   unittest-nothrowDestruction.cpp
+  unittest-timer.cpp
 
   # Manager tests
   unittest-charmmContext.cpp
@@ -27,9 +28,11 @@ set(SOURCES_UNITTESTS_TESTS
 
   # Integrator tests
   unittest-cudaIntegrator.cpp
+  unittest-cudaLeapFrogIntegrator.cpp
   unittest-cudaNoseHooverIntegrator.cpp
   unittest-cudaLangevinThermostatIntegrator.cpp
   unittest-cudaLangevinPistonIntegrator.cpp
+  unittest-cudaVelocityVerletIntegrator.cpp
 
   # Minimizer tests
   unittest-cudaMinimizer.cpp
@@ -44,6 +47,7 @@ set(SOURCES_UNITTESTS_TESTS
 set(SOURCES_CAPI_TESTS
   # Base tests
   unittest-capiError.cpp
+  unittest-capiTimer.cpp
 
   # Manager tests
   unittest-capiCharmmContext.cpp
@@ -64,8 +68,11 @@ set(SOURCES_CAPI_TESTS
 
   # Integrator tests
   unittest-capiCudaIntegrator.cpp
+  unittest-capiCudaLeapFrogIntegrator.cpp
   unittest-capiCudaLangevinThermostatIntegrator.cpp
+  unittest-capiCudaNoseHooverIntegrator.cpp
   unittest-capiCudaLangevinPistonIntegrator.cpp
+  unittest-capiCudaVelocityVerletIntegrator.cpp
 
   # Minimizer tests
   unittest-capiCudaMinimizer.cpp

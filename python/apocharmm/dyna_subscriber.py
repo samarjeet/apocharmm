@@ -66,18 +66,20 @@ class DynaSubscriber(Subscriber):
     output.
 
     Construction with a path immediately creates or truncates the text output;
-    without a path, the native writer prints the blocks to standard output, as
-    CHARMM prints them to its output unit. The blocks have the layout that
-    CHARMM prints during dynamics. When a run starts, the native writer writes
-    the header and a step-0 block, whose energies it evaluates at the starting
-    coordinates. It then writes one block after every reporting interval of the
-    run. A run starts with the first propagation after subscription or after a
-    restart load. Each block holds the values the integrator computed in the
-    step just completed; for the Langevin thermostat, Nose-Hoover, and
-    Langevin-piston integrators these describe the step before the one in the
-    step column. Restraints appear in CHARMM's lines, fields that apoCHARMM does
-    not compute print as zero, and only the Langevin piston fills the pressure
-    fields and adds the crystal-parameter lines.
+    without a path, the native writer prints the blocks to standard output. The
+    blocks have the layout that CHARMM prints during dynamics. When a run
+    starts, the native writer writes the header and a step-0 block, whose
+    energies it evaluates at the starting coordinates and whose pressure is that
+    of the starting state. It then writes one block after every reporting
+    interval of the run. A run starts with the first propagation after
+    subscription or after a restart load. Each block holds the values the
+    integrator computed in the step just completed; for the leapfrog
+    integrators, `CudaLeapFrogIntegrator` and the three derived from it, these
+    describe the step before the one in the step column, and for
+    `CudaVelocityVerletIntegrator` the step in it. Restraints appear in CHARMM's
+    lines, and fields that apoCHARMM does not compute print as zero. Every block
+    has the internal pressure, `VIRI`, and `VIRKe`; only the Langevin piston
+    adds the surface tension and the crystal-parameter lines.
 
     The wrapper owns the concrete C handle. Its `subscriber_handle` property is
     a borrowed view into that handle. Use the object as a context manager or

@@ -110,7 +110,8 @@ def check_subscription_and_short_propagation() -> None:
     integrator.propagate(10)
 
     apo_test.assert_finite_temperature(
-        "post harmonic restraint propagation", ctx.computeTemperature()
+        "post harmonic restraint propagation",
+        integrator.getInstantaneousTemperature(),
     )
 
     fm.unsubscribe(restraint)

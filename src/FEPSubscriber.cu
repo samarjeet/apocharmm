@@ -27,6 +27,8 @@ FEPSubscriber::FEPSubscriber(const std::string &fileName,
   m_NumFramesWritten = 0;
 }
 
+bool FEPSubscriber::needsEnergies(void) const { return true; }
+
 void FEPSubscriber::update(void) {
   auto fm = m_CharmmContext->getForceManager();
   auto bridgeEDSForceManager = std::dynamic_pointer_cast<FEPEIForceManager>(fm);

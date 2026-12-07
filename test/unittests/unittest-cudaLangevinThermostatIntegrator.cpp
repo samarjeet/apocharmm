@@ -49,7 +49,7 @@ class TestCudaLangevinThermostatIntegrator
     : public CudaLangevinThermostatIntegrator {
 public:
   using CudaLangevinThermostatIntegrator::CudaLangevinThermostatIntegrator;
-  using CudaLangevinThermostatIntegrator::dealloc;
+  using CudaLangevinThermostatIntegrator::freeRngStates;
 };
 
 std::string MakeRestartPrefix(const bool isApoRestart, const int natom,
@@ -121,14 +121,17 @@ void CheckIntegratorStateMatches(
         Approx(right->getThermostatFriction()).margin(tolerance));
   CHECK(left->getThermostatRngSeed() == right->getThermostatRngSeed());
   CHECK(left->getRngSequencePos() == right->getRngSequencePos());
-  CHECK(left->getAverageWindowSize() == right->getAverageWindowSize());
+  CHECK(left->getAverageTemperatureWindowSize() ==
+        right->getAverageTemperatureWindowSize());
 
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getKineticEnergy()),
-      apo_test::CopyToHost<double>(right->getKineticEnergy()), tolerance);
+      apo_test::CopyToHost<double>(left->getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(right->getKineticEnergyEstimators()),
+      tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left->getAverageTemperature()),
-      apo_test::CopyToHost<double>(right->getAverageTemperature()), tolerance);
+      apo_test::CopyToHost<double>(left->getAverageTemperatureEstimators()),
+      apo_test::CopyToHost<double>(right->getAverageTemperatureEstimators()),
+      tolerance);
 
   return;
 }
@@ -139,12 +142,14 @@ TEST_CASE("CudaLangevinThermostatIntegratorConstructorDefaults") {
   TestCudaLangevinThermostatIntegrator integrator(TIME_STEP);
 
   CHECK(integrator.getTimeStep() == Approx(TIME_STEP));
-  CHECK(integrator.getReferenceTemperature() == Approx(300.0));
+  CHECK(integrator.getReferenceTemperature() == Approx(298.15));
   CHECK(integrator.getThermostatFriction() == Approx(0.0));
   CHECK(integrator.getRngSequencePos() == 0ULL);
-  CHECK(integrator.getAverageWindowSize() == 0);
-  CHECK(integrator.getKineticEnergy().size() == 2);
-  CHECK(integrator.getAverageTemperature().size() == 2);
+  CHECK(integrator.getAverageTemperatureWindowSize() == 0);
+  CHECK(integrator.getKineticEnergyEstimators().size() == 4);
+  CHECK(integrator.getAverageTemperatureEstimators().size() == 2);
+  CHECK(std::string(integrator.getIntegratorName()) ==
+        "CudaLangevinThermostatIntegrator");
 }
 
 TEST_CASE("CudaLangevinThermostatIntegratorValidation") {
@@ -189,7 +194,7 @@ TEST_CASE("CudaLangevinThermostatIntegratorValidation") {
       ApoCharmmErrorCode::NotInitialized,
       "CharmmContext must be set before computing instantaneous temperature");
 
-  CHECK(integrator.getReferenceTemperature() == Approx(300.0));
+  CHECK(integrator.getReferenceTemperature() == Approx(298.15));
   CHECK(integrator.getThermostatFriction() == Approx(0.0));
 }
 
@@ -206,16 +211,12 @@ TEST_CASE("CudaLangevinThermostatIntegratorSettersAndReset") {
   CHECK(integrator.getThermostatRngSeed() == THERMOSTAT_SEED);
   CHECK(integrator.getRngSequencePos() == RNG_SEQUENCE_POS);
 
-  integrator.getAverageTemperature().set(42.0);
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature()),
-      std::vector<double>{42.0, 42.0}, 0.0);
+  integrator.resetAverages();
 
-  integrator.resetAverageTemperature();
-
-  CHECK(integrator.getAverageWindowSize() == 0);
+  CHECK(integrator.getAverageTemperatureWindowSize() == 0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature()),
+      apo_test::CopyToHost<double>(
+          integrator.getAverageTemperatureEstimators()),
       std::vector<double>{0.0, 0.0}, 0.0);
 }
 
@@ -243,9 +244,10 @@ TEST_CASE("CudaLangevinThermostatIntegratorContextInitialization") {
 
   CHECK(integrator->getCharmmContext() == ctx);
   CHECK(integrator->getCoordsDelta().size() == 2);
-  CHECK(integrator->getCoordsDeltaPrevious().size() == 2);
-  CHECK(integrator->getRngSequencePos() == 0ULL);
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
+  CHECK(integrator->getCoordsDeltaOld().size() == 2);
+
+  // The start-up draws one set of random forces.
+  CHECK(integrator->getRngSequencePos() == 4ULL);
 
   const std::string rngStateString = integrator->getRngStates();
   CHECK_NOTHROW(integrator->setRngStates(rngStateString));
@@ -259,23 +261,13 @@ TEST_CASE("CudaLangevinThermostatIntegratorContextInitialization") {
       ApoCharmmErrorCode::InvalidArgument,
       "RNG state count must match number of atoms; expected 2, observed 0");
 
-  CHECK_NOTHROW(integrator->dealloc());
+  CHECK_NOTHROW(integrator->freeRngStates());
 
   apo_test::CheckApoCharmmError(
       [&]() { static_cast<void>(integrator->getRngStates()); },
       ApoCharmmErrorCode::NotInitialized, "RNG states are not initialized");
 
   CHECK_NOTHROW(integrator->setThermostatRngSeed(THERMOSTAT_SEED));
-
-  integrator->getKineticEnergy().resize(0);
-
-  apo_test::CheckApoCharmmError(
-      [&]() { static_cast<void>(integrator->getInstantaneousTemperature()); },
-      ApoCharmmErrorCode::Runtime,
-      "Kinetic energy does not contain exactly 2 elements");
-
-  integrator->getKineticEnergy().resize(2);
-  integrator->getKineticEnergy().set(0.0);
 
   apo_test::CheckApoCharmmError(
       [&]() { integrator->setCharmmContext(ctx); },
@@ -329,7 +321,7 @@ TEST_CASE("CudaLangevinThermostatIntegratorShortPropagation") {
       std::make_shared<CudaLangevinThermostatIntegrator>(TIME_STEP);
   ConfigureIntegrator(integrator);
   integrator->setCharmmContext(ctx);
-  integrator->resetAverageTemperature();
+  integrator->resetAverages();
 
   const std::vector<double4> initialCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
@@ -338,33 +330,47 @@ TEST_CASE("CudaLangevinThermostatIntegratorShortPropagation") {
 
   const std::vector<double4> finalCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
-  const std::vector<double> averageTemperature =
-      apo_test::CopyToHost<double>(integrator->getAverageTemperature());
+  const std::vector<double> averageTemperature = apo_test::CopyToHost<double>(
+      integrator->getAverageTemperatureEstimators());
   const std::vector<double> kineticEnergy =
-      apo_test::CopyToHost<double>(integrator->getKineticEnergy());
+      apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators());
 
   CHECK(integrator->getCurrentPropagatedStep() == NUM_STEPS);
   CHECK(integrator->getTotNumSteps() ==
         static_cast<unsigned long long int>(NUM_STEPS));
   CHECK(integrator->getNumSteps() == NUM_STEPS);
-  CHECK(integrator->getRngSequencePos() == 4ULL * NUM_STEPS);
-  CHECK(integrator->getAverageWindowSize() == NUM_STEPS);
+  // The start-up and every step draw one set of random forces.
+  CHECK(integrator->getRngSequencePos() == 4ULL * (NUM_STEPS + 1));
+  CHECK(integrator->getAverageTemperatureWindowSize() == NUM_STEPS);
 
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
   apo_test::CheckFiniteTemperature(integrator->getInstantaneousTemperature());
 
   REQUIRE(averageTemperature.size() == 2);
   apo_test::CheckFiniteTemperature(averageTemperature[0]);
   apo_test::CheckFiniteTemperature(averageTemperature[1]);
 
-  REQUIRE(kineticEnergy.size() == 2);
+  REQUIRE(kineticEnergy.size() == 4);
   apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[0]);
   apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[1]);
+  apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[2]);
+  apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[3]);
+
+  // Langevin dynamics removes no global motion.
+  CHECK(integrator->getNumDegreesOfFreedom() == ctx->getNumDegreesOfFreedom());
 
   REQUIRE(finalCoordinates.size() == initialCoordinates.size());
   CHECK(((finalCoordinates[0].x != initialCoordinates[0].x) ||
          (finalCoordinates[0].y != initialCoordinates[0].y) ||
          (finalCoordinates[0].z != initialCoordinates[0].z)));
+
+  integrator->resetAverages();
+
+  CHECK(integrator->getAverageTemperatureWindowSize() == 0);
+  CHECK(integrator->getAverageTemperature() == 0.0);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(
+          integrator->getAverageTemperatureEstimators()),
+      std::vector<double>{0.0, 0.0}, 0.0);
 }
 
 TEST_CASE("CudaLangevinThermostatIntegratorKeepsFixedAtomsInPlace") {
@@ -524,8 +530,8 @@ TEST_CASE("CudaLangevinThermostatIntegratorDeterministicTrajectory") {
 
   CHECK(integrator1->getCurrentPropagatedStep() == NUM_STEPS);
   CHECK(integrator2->getCurrentPropagatedStep() == NUM_STEPS);
-  CHECK(integrator1->getRngSequencePos() == 4ULL * NUM_STEPS);
-  CHECK(integrator2->getRngSequencePos() == 4ULL * NUM_STEPS);
+  CHECK(integrator1->getRngSequencePos() == 4ULL * (NUM_STEPS + 1));
+  CHECK(integrator2->getRngSequencePos() == 4ULL * (NUM_STEPS + 1));
 
   CHECK(((finalCoordinates1[0].x != initialCoordinates1[0].x) ||
          (finalCoordinates1[0].y != initialCoordinates1[0].y) ||
@@ -569,7 +575,7 @@ TEST_CASE("CudaLangevinThermostatIntegratorRestartValidation") {
       "Could not open restart file: " + missingFilePath.string());
 
   const int numAtoms = ctx->getNumAtoms();
-  const int ndegf = ctx->getNumDegreesOfFreedom();
+  const int ndegf = integrator->getNumDegreesOfFreedom();
 
   const std::filesystem::path missingRngStatePath =
       "cuda_langevin_thermostat_missing_rng_state.rst";

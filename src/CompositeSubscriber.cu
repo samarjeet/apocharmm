@@ -26,6 +26,8 @@ CompositeSubscriber::CompositeSubscriber(const std::string &fileName,
   m_NumFramesWritten = 0;
 }
 
+bool CompositeSubscriber::needsEnergies(void) const { return true; }
+
 void CompositeSubscriber::update(void) {
   // We need to access the potential energy for all members of the CompositeFM
   auto fm = m_CharmmContext->getForceManager();

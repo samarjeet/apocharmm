@@ -145,6 +145,12 @@ evaluation. The RMS gradient, the `GRMS` column of the tables, is taken over
 the three components of every free atom after the force components along the
 constraints have been removed.
 
+`getMinimizationWallTime()` returns the seconds of the last completed
+`minimize()` call and `getTotalMinimizationWallTime()` their sum, in the
+native, C ABI, and Python APIs; a call that fails adds nothing. Every
+completed call also counts in the report that a program prints at exit (see
+[Timer](@ref timer)).
+
 ## Output
 
 The output has CHARMM's layout. With a nonzero print frequency, steepest
@@ -287,6 +293,7 @@ Ctrl-C takes effect only after the native call returns.
 - [ForceManager](@ref force_manager) evaluates the energy and the forces.
 - [CUDA Integrators](@ref cuda_integrators) propagate dynamics from the
   minimized coordinates.
+- [Timer](@ref timer) documents the timer report and its Minimization row.
 - [ApoCharmmError](@ref apocharmm_error) documents native error categories,
   C ABI status mapping, and Python exception behavior.
 

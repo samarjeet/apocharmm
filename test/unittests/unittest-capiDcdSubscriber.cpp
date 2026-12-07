@@ -59,7 +59,7 @@ TEST_CASE("CapiDcdSubscriberConstructionAndBaseConversion") {
     int reportFrequency = 0;
     CHECK(apo_subscriber_get_report_frequency(&reportFrequency,
                                               baseSubscriber) == APO_STATUS_OK);
-    CHECK(reportFrequency == 1000);
+    CHECK(reportFrequency == 10);
     CHECK(std::string(apo_last_error()).empty() == true);
   }
 

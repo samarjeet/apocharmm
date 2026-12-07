@@ -43,25 +43,28 @@ def main(argc: int, argv: list[str]) -> int:
 
     # NPT dynamics with the Langevin piston and Nose-Hoover temperature control.
     # The reference pressure keeps its default of 1 atm. The Nose-Hoover and
-    # piston masses are the common estimates, 0.2 and 0.02 times the total mass.
-    # The piston mass and friction follow the attachment, because the number of
-    # piston degrees of freedom comes from the context's crystal type.
+    # piston masses are the common estimates, 0.2 and 0.02 times the total mass,
+    # the piston mass per box axis. The piston mass and friction follow the
+    # attachment, because the number of piston degrees of freedom comes from the
+    # context's crystal type. Dynamics with particle-mesh Ewald needs the
+    # center-of-mass removal, here every 1000 steps.
     total_mass: float = psf.getTotalMass()
     npt_integrator = apo.CudaLangevinPistonIntegrator(time_step)
     npt_integrator.setReferenceTemperature(temperature)
     npt_integrator.useNoseHooverThermostat(True)
-    npt_integrator.setNoseHooverPistonMass(0.2 * total_mass)
-    npt_integrator.setLangevinPistonFrictionSeed(random_seed)
+    npt_integrator.setThermostatMass(0.2 * total_mass)
+    npt_integrator.setPistonRngSeed(random_seed)
+    npt_integrator.setRemoveCenterOfMassFrequency(1000)
     npt_integrator.setCharmmContext(ctx)
-    npt_integrator.setLangevinPistonMass([0.02 * total_mass])
-    npt_integrator.setLangevinPistonFriction(20.0)
+    npt_integrator.setPistonMass([0.02 * total_mass])
+    npt_integrator.setPistonFriction(20.0)
 
     # The DynaSubscriber writes CHARMM's DYNA energy blocks: the header and a
     # step-0 block when the run starts, then a block every npt_report_frequency
-    # steps. With the piston, each block also has the pressure and the crystal
-    # parameters. The piston computes its first pressure in its first step, so
-    # the step-0 block shows zero pressure, and the header, which labels the
-    # lines of the step-0 block, has no label for the XTLE> lines that follow.
+    # steps. Every block has the pressure, and the step-0 block shows the
+    # pressure of the starting state. With the piston, each block also has the
+    # extended-system energies, the piston temperature, and the surface tension
+    # in its XTLE> line, and the crystal parameters.
     with apo.DynaSubscriber(npt_path, npt_report_frequency) as dyna:
         npt_integrator.subscribe(dyna)
         npt_integrator.propagate(npt_steps)

@@ -12,6 +12,8 @@
 
 #include "ApoCharmmError.h"
 #include "ForceManager.h"
+#include "Timer.h"
+#include "TimerProfile.h"
 #include "cuda_utils.h"
 #include "gpu_utils.h"
 
@@ -35,7 +37,8 @@ CudaMinimizer::CudaMinimizer(void)
       m_PrintFrequency(10), m_EnergyTolerance(0.0), m_GradientTolerance(0.0),
       m_StepTolerance(0.0), m_OutputFilePath(), m_OutputFileStream(),
       m_GradientPartialSums(), m_GradientSquaredNorm(1),
-      m_PreviousTableEnergy(0.0), m_EnergyChange(0.0) {
+      m_PreviousTableEnergy(0.0), m_EnergyChange(0.0),
+      m_MinimizationWallTime(0.0), m_TotalMinimizationWallTime(0.0) {
   m_Stream = std::make_shared<cudaStream_t>();
   cudaCheck(cudaStreamCreate(m_Stream.get()));
 }
@@ -48,6 +51,8 @@ CudaMinimizer::~CudaMinimizer(void) noexcept {
 }
 
 void CudaMinimizer::setCharmmContext(std::shared_ptr<CharmmContext> ctx) {
+  const TimerProfile::Scope scope(TimerProfile::Row::MinimizerSetup);
+
   APOCHARMM_REQUIRE(ctx != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmContext must not be null");
 
@@ -164,6 +169,14 @@ const std::filesystem::path &CudaMinimizer::getOutputFile(void) const {
   return m_OutputFilePath;
 }
 
+double CudaMinimizer::getMinimizationWallTime(void) const {
+  return m_MinimizationWallTime;
+}
+
+double CudaMinimizer::getTotalMinimizationWallTime(void) const {
+  return m_TotalMinimizationWallTime;
+}
+
 MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
   APOCHARMM_REQUIRE(numSteps > 0, ApoCharmmErrorCode::InvalidArgument,
                     "Number of minimization steps must be positive; observed " +
@@ -186,6 +199,9 @@ MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
       3 * (m_Context->getNumAtoms() - m_Context->getNumFixedAtoms());
   APOCHARMM_REQUIRE(m_NumVariables > 0, ApoCharmmErrorCode::InvalidArgument,
                     "Minimization requires at least one free atom");
+
+  Timer minimizationTimer;
+  minimizationTimer.start();
 
   // The constraint lists follow the context's current constraint setting and
   // fixed atoms. Minimization constrains without mass weighting and never asks
@@ -228,6 +244,14 @@ MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
                     "Failed to write minimization output: " +
                         (toStandardOutput ? std::string("standard output")
                                           : m_OutputFilePath.string()));
+
+  // The final rebuild ended with a stream synchronization, so the device work
+  // is done. Only a call that reaches this point counts in the timer profile.
+  minimizationTimer.stop();
+  m_MinimizationWallTime = minimizationTimer.getElapsedTime();
+  m_TotalMinimizationWallTime += m_MinimizationWallTime;
+  TimerProfile::addTime(TimerProfile::Row::Minimization,
+                        m_MinimizationWallTime);
 
   return reason;
 }

@@ -248,7 +248,7 @@ TEST_CASE("DcdSubscriberConstructorsAndReportFrequency") {
     DcdSubscriber subscriber(filePath);
 
     CHECK(subscriber.getFilePath() == filePath);
-    CHECK(subscriber.getReportFrequency() == 1000);
+    CHECK(subscriber.getReportFrequency() == 10);
 
     subscriber.setReportFrequency(REPORT_FREQUENCY);
     CHECK(subscriber.getReportFrequency() == REPORT_FREQUENCY);
@@ -560,7 +560,7 @@ TEST_CASE("DcdSubscriberUpdateWritesOneFrame") {
   CHECK(dcd.start == 0);
   CHECK(dcd.reportFrequency == REPORT_FREQUENCY);
   CHECK(dcd.numSteps == 0);
-  CHECK(dcd.numDegreesOfFreedom == ctx->getNumDegreesOfFreedom());
+  CHECK(dcd.numDegreesOfFreedom == integrator->getNumDegreesOfFreedom());
   CHECK(dcd.timeStep == Approx(static_cast<float>(TIME_STEP / 0.0488882129))
                             .margin(FLOAT_TOLERANCE));
   CHECK(dcd.hasXtalData == 1);

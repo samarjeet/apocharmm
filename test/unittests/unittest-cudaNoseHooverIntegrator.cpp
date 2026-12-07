@@ -45,40 +45,37 @@ void CheckIntegratorStateMatches(CudaNoseHooverIntegrator &left,
                                  const double tolerance) {
   CHECK(left.getReferenceTemperature() ==
         Approx(right.getReferenceTemperature()).margin(tolerance));
-  CHECK(left.usingOldTemperature() == right.usingOldTemperature());
+  CHECK(left.usingLegacyTemperature() == right.usingLegacyTemperature());
   CHECK(left.getMaxPredictorCorrectorIterations() ==
         right.getMaxPredictorCorrectorIterations());
 
-  CHECK(apo_test::CopyScalarToHost<double>(left.getNoseHooverPistonMass()) ==
-        Approx(
-            apo_test::CopyScalarToHost<double>(right.getNoseHooverPistonMass()))
+  CHECK(apo_test::CopyScalarToHost<double>(left.getThermostatMass()) ==
+        Approx(apo_test::CopyScalarToHost<double>(right.getThermostatMass()))
             .margin(tolerance));
   CHECK(
-      apo_test::CopyScalarToHost<double>(left.getNoseHooverPistonVelocity()) ==
-      Approx(apo_test::CopyScalarToHost<double>(
-                 right.getNoseHooverPistonVelocity()))
+      apo_test::CopyScalarToHost<double>(left.getThermostatVelocity()) ==
+      Approx(apo_test::CopyScalarToHost<double>(right.getThermostatVelocity()))
           .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            left.getNoseHooverPistonVelocityPrevious()) ==
+  CHECK(apo_test::CopyScalarToHost<double>(left.getThermostatVelocityOld()) ==
         Approx(apo_test::CopyScalarToHost<double>(
-                   right.getNoseHooverPistonVelocityPrevious()))
+                   right.getThermostatVelocityOld()))
             .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(left.getNoseHooverPistonForce()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right.getNoseHooverPistonForce()))
+  CHECK(apo_test::CopyScalarToHost<double>(left.getThermostatForce()) ==
+        Approx(apo_test::CopyScalarToHost<double>(right.getThermostatForce()))
             .margin(tolerance));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            left.getNoseHooverPistonForcePrevious()) ==
-        Approx(apo_test::CopyScalarToHost<double>(
-                   right.getNoseHooverPistonForcePrevious()))
-            .margin(tolerance));
+  CHECK(
+      apo_test::CopyScalarToHost<double>(left.getThermostatForceOld()) ==
+      Approx(apo_test::CopyScalarToHost<double>(right.getThermostatForceOld()))
+          .margin(tolerance));
 
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left.getKineticEnergy()),
-      apo_test::CopyToHost<double>(right.getKineticEnergy()), tolerance);
+      apo_test::CopyToHost<double>(left.getKineticEnergyEstimators()),
+      apo_test::CopyToHost<double>(right.getKineticEnergyEstimators()),
+      tolerance);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(left.getAverageTemperature()),
-      apo_test::CopyToHost<double>(right.getAverageTemperature()), tolerance);
+      apo_test::CopyToHost<double>(left.getAverageTemperatureEstimators()),
+      apo_test::CopyToHost<double>(right.getAverageTemperatureEstimators()),
+      tolerance);
 
   return;
 }
@@ -88,27 +85,34 @@ void CheckIntegratorStateMatches(CudaNoseHooverIntegrator &left,
 TEST_CASE("CudaNoseHooverIntegratorConstructorDefaults") {
   CudaNoseHooverIntegrator integrator(TIME_STEP);
 
+  CHECK(std::string(integrator.getIntegratorName()) ==
+        "CudaNoseHooverIntegrator");
   CHECK(integrator.getTimeStep() == Approx(TIME_STEP));
-  CHECK(integrator.getReferenceTemperature() == Approx(300.0));
-  CHECK(integrator.usingOldTemperature() == false);
+  CHECK(integrator.getReferenceTemperature() == Approx(298.15));
+  CHECK(integrator.usingLegacyTemperature() == false);
   CHECK(integrator.getMaxPredictorCorrectorIterations() == 3);
 
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatMass()) ==
+        Approx(100.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonMass()) == Approx(-9999.9999));
+            integrator.getThermostatPosition()) == Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonVelocity()) == Approx(0.0));
+            integrator.getThermostatVelocity()) == Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonVelocityPrevious()) == Approx(0.0));
+            integrator.getThermostatVelocityOld()) == Approx(0.0));
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatForce()) ==
+        Approx(0.0));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonForce()) == Approx(0.0));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonForcePrevious()) == Approx(0.0));
+            integrator.getThermostatForceOld()) == Approx(0.0));
 
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getKineticEnergy()),
-      std::vector<double>{0.0, 0.0}, 0.0);
+      apo_test::CopyToHost<double>(integrator.getKineticEnergyEstimators()),
+      std::vector<double>{0.0, 0.0, 0.0, 0.0}, 0.0);
+  CHECK(integrator.getCrystalTotalEnergy() == 0.0);
+  CHECK(integrator.getCrystalPotentialEnergy() == 0.0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature()),
+      apo_test::CopyToHost<double>(
+          integrator.getAverageTemperatureEstimators()),
       std::vector<double>{0.0, 0.0}, 0.0);
 }
 
@@ -116,46 +120,47 @@ TEST_CASE("CudaNoseHooverIntegratorSettersAndReset") {
   CudaNoseHooverIntegrator integrator(TIME_STEP);
 
   integrator.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
-  integrator.setNoseHooverPistonVelocity(NOSE_HOOVER_PISTON_VELOCITY);
-  integrator.setNoseHooverPistonVelocityPrevious(
-      NOSE_HOOVER_PISTON_VELOCITY_PREVIOUS);
-  integrator.setNoseHooverPistonForce(NOSE_HOOVER_PISTON_FORCE);
-  integrator.setNoseHooverPistonForcePrevious(
-      NOSE_HOOVER_PISTON_FORCE_PREVIOUS);
+  integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
+  integrator.setThermostatPosition(0.25);
+  integrator.setThermostatVelocity(NOSE_HOOVER_PISTON_VELOCITY);
+  integrator.setThermostatVelocityOld(NOSE_HOOVER_PISTON_VELOCITY_PREVIOUS);
+  integrator.setThermostatForce(NOSE_HOOVER_PISTON_FORCE);
+  integrator.setThermostatForceOld(NOSE_HOOVER_PISTON_FORCE_PREVIOUS);
   integrator.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator.useOldTemperature(true);
+  integrator.useLegacyTemperature(true);
 
   CHECK(integrator.getReferenceTemperature() == Approx(REFERENCE_TEMPERATURE));
-  CHECK(integrator.usingOldTemperature() == true);
+  CHECK(integrator.usingLegacyTemperature() == true);
   CHECK(integrator.getMaxPredictorCorrectorIterations() ==
         MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonMass()) ==
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatMass()) ==
         Approx(NOSE_HOOVER_PISTON_MASS));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonVelocity()) ==
-        Approx(NOSE_HOOVER_PISTON_VELOCITY));
+            integrator.getThermostatPosition()) == Approx(0.25));
+  CHECK(
+      apo_test::CopyScalarToHost<double>(integrator.getThermostatVelocity()) ==
+      Approx(NOSE_HOOVER_PISTON_VELOCITY));
   CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonVelocityPrevious()) ==
+            integrator.getThermostatVelocityOld()) ==
         Approx(NOSE_HOOVER_PISTON_VELOCITY_PREVIOUS));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonForce()) ==
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatForce()) ==
         Approx(NOSE_HOOVER_PISTON_FORCE));
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonForcePrevious()) ==
-        Approx(NOSE_HOOVER_PISTON_FORCE_PREVIOUS));
+  CHECK(
+      apo_test::CopyScalarToHost<double>(integrator.getThermostatForceOld()) ==
+      Approx(NOSE_HOOVER_PISTON_FORCE_PREVIOUS));
 
-  integrator.getAverageTemperature().setToValue(42.0);
+  integrator.resetAverages();
+  CHECK(integrator.getAverageTemperatureWindowSize() == 0);
   apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature()),
-      std::vector<double>{42.0, 42.0}, 0.0);
-
-  integrator.resetAverageTemperature();
-  apo_test::CheckVectorsClose<double>(
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature()),
+      apo_test::CopyToHost<double>(
+          integrator.getAverageTemperatureEstimators()),
       std::vector<double>{0.0, 0.0}, 0.0);
+
+  apo_test::CheckApoCharmmError(
+      [&]() { static_cast<void>(integrator.estimateThermostatMass()); },
+      ApoCharmmErrorCode::NotInitialized,
+      "CharmmContext must be set before estimating the thermostat mass");
 }
 
 TEST_CASE("CudaNoseHooverIntegratorContextInitialization") {
@@ -175,20 +180,18 @@ TEST_CASE("CudaNoseHooverIntegratorContextInitialization") {
 
   CudaNoseHooverIntegrator integrator(TIME_STEP);
   integrator.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator.useOldTemperature(false);
+  integrator.useLegacyTemperature(false);
 
   integrator.setCharmmContext(ctx);
 
   CHECK(integrator.getCharmmContext() == ctx);
   CHECK(integrator.getCoordsDelta().size() == 2);
-  CHECK(integrator.getCoordsDeltaPrevious().size() == 2);
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonMass()) ==
+  CHECK(integrator.getCoordsDeltaOld().size() == 2);
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatMass()) ==
         Approx(NOSE_HOOVER_PISTON_MASS));
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
 
   apo_test::CheckApoCharmmError(
       [&]() { integrator.setCharmmContext(ctx); },
@@ -196,7 +199,7 @@ TEST_CASE("CudaNoseHooverIntegratorContextInitialization") {
       "A CharmmContext object was already set for this CudaIntegrator.");
 }
 
-TEST_CASE("CudaNoseHooverIntegratorAutoPistonMass") {
+TEST_CASE("CudaNoseHooverIntegratorDefaultThermostatMass") {
   auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
                                                 "toppar_water_ions.str");
   auto psf =
@@ -214,10 +217,12 @@ TEST_CASE("CudaNoseHooverIntegratorAutoPistonMass") {
   CudaNoseHooverIntegrator integrator(TIME_STEP);
   integrator.setCharmmContext(ctx);
 
+  // Attachment keeps the default mass; the estimate is another choice.
   const double expectedMass = 0.2 * (22.9898 + 35.45);
 
-  CHECK(apo_test::CopyScalarToHost<double>(
-            integrator.getNoseHooverPistonMass()) ==
+  CHECK(apo_test::CopyScalarToHost<double>(integrator.getThermostatMass()) ==
+        Approx(100.0));
+  CHECK(integrator.estimateThermostatMass() ==
         Approx(expectedMass).margin(1.0e-4));
 }
 
@@ -238,12 +243,13 @@ TEST_CASE("CudaNoseHooverIntegratorShortPropagation") {
 
   CudaNoseHooverIntegrator integrator(TIME_STEP);
   integrator.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator.useOldTemperature(false);
+  integrator.useLegacyTemperature(false);
+  integrator.setRemoveCenterOfMassFrequency(1000);
   integrator.setCharmmContext(ctx);
-  integrator.resetAverageTemperature();
+  integrator.resetAverages();
 
   const std::vector<double4> initialCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
@@ -252,31 +258,98 @@ TEST_CASE("CudaNoseHooverIntegratorShortPropagation") {
 
   const std::vector<double4> finalCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
-  const std::vector<double> averageTemperature =
-      apo_test::CopyToHost<double>(integrator.getAverageTemperature());
+  const std::vector<double> averageTemperature = apo_test::CopyToHost<double>(
+      integrator.getAverageTemperatureEstimators());
   const std::vector<double> kineticEnergy =
-      apo_test::CopyToHost<double>(integrator.getKineticEnergy());
+      apo_test::CopyToHost<double>(integrator.getKineticEnergyEstimators());
 
   CHECK(integrator.getCurrentPropagatedStep() == NUM_STEPS);
   CHECK(integrator.getTotNumSteps() ==
         static_cast<unsigned long long>(NUM_STEPS));
   CHECK(integrator.getNumSteps() == NUM_STEPS);
 
-  apo_test::CheckFiniteTemperature(ctx->computeTemperature());
   apo_test::CheckFiniteTemperature(integrator.getInstantaneousTemperature());
 
   REQUIRE(averageTemperature.size() == 2);
   apo_test::CheckFiniteTemperature(averageTemperature[0]);
   apo_test::CheckFiniteTemperature(averageTemperature[1]);
 
-  REQUIRE(kineticEnergy.size() == 2);
+  REQUIRE(kineticEnergy.size() == 4);
   apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[0]);
   apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[1]);
+  apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[2]);
+  apo_test::CheckFiniteNonnegativeScalar(kineticEnergy[3]);
+
+  // The bath moves, and the extended system reports its energies.
+  CHECK(apo_test::CopyScalarToHost<double>(
+            integrator.getThermostatPosition()) != 0.0);
+  apo_test::CheckFiniteScalar(integrator.getCrystalPotentialEnergy());
 
   REQUIRE(finalCoordinates.size() == initialCoordinates.size());
   CHECK((finalCoordinates[0].x != initialCoordinates[0].x ||
          finalCoordinates[0].y != initialCoordinates[0].y ||
          finalCoordinates[0].z != initialCoordinates[0].z));
+
+  integrator.resetAverages();
+
+  CHECK(integrator.getAverageTemperatureWindowSize() == 0);
+  CHECK(integrator.getAverageTemperature() == 0.0);
+  apo_test::CheckVectorsClose<double>(
+      apo_test::CopyToHost<double>(
+          integrator.getAverageTemperatureEstimators()),
+      std::vector<double>{0.0, 0.0}, 0.0);
+}
+
+TEST_CASE("CudaNoseHooverIntegratorZeroMassTurnsTheCouplingOff") {
+  const auto createContext = [](void) -> std::shared_ptr<CharmmContext> {
+    auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                  "toppar_water_ions.str");
+    auto psf =
+        std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+    auto crd =
+        std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+    auto ctx = std::make_shared<CharmmContext>(psf, prm);
+    ctx->setBoxDimensions(BOX_DIMENSIONS);
+    ctx->setCoordinates(crd);
+    ctx->useHolonomicConstraints(false);
+    ctx->setRandomSeed(RANDOM_SEED);
+    ctx->assignVelocitiesAtTemperature(TEMPERATURE);
+    return ctx;
+  };
+
+  auto noseHooverContext = createContext();
+  CudaNoseHooverIntegrator noseHoover(TIME_STEP);
+  noseHoover.setReferenceTemperature(REFERENCE_TEMPERATURE);
+  noseHoover.setThermostatMass(0.0);
+  noseHoover.setRemoveCenterOfMassFrequency(1000);
+  noseHoover.setCharmmContext(noseHooverContext);
+
+  auto leapFrogContext = createContext();
+  CudaLeapFrogIntegrator leapFrog(TIME_STEP);
+  leapFrog.setRemoveCenterOfMassFrequency(1000);
+  leapFrog.setCharmmContext(leapFrogContext);
+
+  noseHoover.propagate(NUM_STEPS);
+  leapFrog.propagate(NUM_STEPS);
+
+  // A zero mass acts as an infinite one: the heat bath stays at rest, and
+  // the atoms follow the leapfrog trajectory.
+  CHECK(apo_test::CopyScalarToHost<double>(
+            noseHoover.getThermostatPosition()) == 0.0);
+  CHECK(apo_test::CopyScalarToHost<double>(
+            noseHoover.getThermostatVelocity()) == 0.0);
+  apo_test::CheckVectorsClose<double4>(
+      apo_test::CopyToHost<double4>(
+          noseHooverContext->getCoordinatesChargesDP()),
+      apo_test::CopyToHost<double4>(leapFrogContext->getCoordinatesChargesDP()),
+      DETERMINISTIC_TOLERANCE);
+  apo_test::CheckVectorsClose<double4>(
+      apo_test::CopyToHost<double4>(
+          noseHooverContext->getVelocitiesInverseMasses()),
+      apo_test::CopyToHost<double4>(
+          leapFrogContext->getVelocitiesInverseMasses()),
+      DETERMINISTIC_TOLERANCE);
 }
 
 TEST_CASE("CudaNoseHooverIntegratorKeepsFixedAtomsInPlace") {
@@ -300,11 +373,15 @@ TEST_CASE("CudaNoseHooverIntegratorKeepsFixedAtomsInPlace") {
 
   CudaNoseHooverIntegrator integrator(TIME_STEP);
   integrator.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator.useOldTemperature(false);
+  integrator.useLegacyTemperature(false);
+  integrator.setRemoveCenterOfMassFrequency(1000);
   integrator.setCharmmContext(ctx);
+
+  // With a fixed atom, no global motion is removed.
+  CHECK(integrator.getNumDegreesOfFreedom() == ctx->getNumDegreesOfFreedom());
 
   const std::vector<double4> initialCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
@@ -362,18 +439,20 @@ TEST_CASE("CudaNoseHooverIntegratorDeterministicTrajectory") {
 
   CudaNoseHooverIntegrator integrator1(TIME_STEP);
   integrator1.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator1.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator1.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator1.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator1.useOldTemperature(false);
+  integrator1.useLegacyTemperature(false);
+  integrator1.setRemoveCenterOfMassFrequency(1000);
   integrator1.setCharmmContext(ctx1);
 
   CudaNoseHooverIntegrator integrator2(TIME_STEP);
   integrator2.setReferenceTemperature(REFERENCE_TEMPERATURE);
-  integrator2.setNoseHooverPistonMass(NOSE_HOOVER_PISTON_MASS);
+  integrator2.setThermostatMass(NOSE_HOOVER_PISTON_MASS);
   integrator2.setMaxPredictorCorrectorIterations(
       MAX_PREDICTOR_CORRECTOR_ITERATIONS);
-  integrator2.useOldTemperature(false);
+  integrator2.useLegacyTemperature(false);
+  integrator2.setRemoveCenterOfMassFrequency(1000);
   integrator2.setCharmmContext(ctx2);
 
   CheckIntegratorStateMatches(integrator1, integrator2,

@@ -48,6 +48,7 @@ DcdSubscriber::DcdSubscriber(const std::filesystem::path &filePath)
   m_HeaderTimeStep = 0.0;
   m_LastStepWritten = 0;
   m_PlannedEndStep = 0;
+  this->setReportFrequency(10);
   this->setFilePath(filePath);
   this->openFile();
 }
@@ -188,7 +189,7 @@ void DcdSubscriber::update(void) {
         m_ReportFrequency == m_HeaderReportFrequency &&
             m_Integrator->getTimeStep() == m_HeaderTimeStep &&
             numAtoms == m_HeaderNumAtoms &&
-            m_CharmmContext->getNumDegreesOfFreedom() ==
+            m_Integrator->getNumDegreesOfFreedom() ==
                 m_HeaderNumDegreesOfFreedom &&
             m_CharmmContext->getFixedAtomsRevision() ==
                 m_HeaderFixedAtomsRevision,
@@ -295,7 +296,7 @@ void DcdSubscriber::writeHeader(void) {
   control[1] = static_cast<std::int32_t>(startStep);
   control[2] = static_cast<std::int32_t>(m_ReportFrequency);
   control[7] =
-      static_cast<std::int32_t>(m_CharmmContext->getNumDegreesOfFreedom());
+      static_cast<std::int32_t>(m_Integrator->getNumDegreesOfFreedom());
   control[8] = static_cast<std::int32_t>(m_CharmmContext->getNumFixedAtoms());
   std::memcpy(&control[9], &delta, sizeof(float));
   control[10] = 1; // One symmetric unit-cell matrix record per frame
@@ -368,7 +369,7 @@ void DcdSubscriber::writeHeader(void) {
 
   m_HeaderReportFrequency = m_ReportFrequency;
   m_HeaderNumAtoms = m_CharmmContext->getNumAtoms();
-  m_HeaderNumDegreesOfFreedom = m_CharmmContext->getNumDegreesOfFreedom();
+  m_HeaderNumDegreesOfFreedom = m_Integrator->getNumDegreesOfFreedom();
   m_HeaderTimeStep = m_Integrator->getTimeStep();
   m_HeaderFixedAtomsRevision = m_CharmmContext->getFixedAtomsRevision();
   m_IsHeaderWritten = true;

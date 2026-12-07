@@ -3,6 +3,7 @@ set(PYTHON_API_TESTS
   # Utility tests
   python_api_error.py
   python_api_base.py
+  python_api_timer.py
 
   # Manager tests
   python_api_charmm_context.py
@@ -23,9 +24,11 @@ set(PYTHON_API_TESTS
 
   # Integrator tests
   python_api_cuda_integrator.py
+  python_api_cuda_leap_frog_integrator.py
   python_api_cuda_nose_hoover_integrator.py
   python_api_cuda_langevin_thermostat_integrator.py
   python_api_cuda_langevin_piston_integrator.py
+  python_api_cuda_velocity_verlet_integrator.py
 
   # Minimizer tests
   python_api_cuda_minimizer.py

@@ -44,9 +44,11 @@ from .distance_restraint_force import DistanceRestraintForce
 from .geometric_restraint_force import GeometricRestraintForce
 
 from .cuda_integrator import CudaIntegrator
+from .cuda_leap_frog_integrator import CudaLeapFrogIntegrator
 from .cuda_langevin_piston_integrator import CudaLangevinPistonIntegrator
 from .cuda_langevin_thermostat_integrator import CudaLangevinThermostatIntegrator
 from .cuda_nose_hoover_integrator import CudaNoseHooverIntegrator
+from .cuda_velocity_verlet_integrator import CudaVelocityVerletIntegrator
 
 from .cuda_minimizer import CudaMinimizer
 from .cuda_steepest_descent_minimizer import CudaSteepestDescentMinimizer
@@ -56,6 +58,9 @@ from .subscriber import Subscriber
 from .dcd_subscriber import DcdSubscriber
 from .restart_subscriber import RestartSubscriber
 from .dyna_subscriber import DynaSubscriber
+
+from .timer import Timer
+from .timer_profile import TimerProfile
 
 __all__: list[str] = [
     # Utility
@@ -92,9 +97,11 @@ __all__: list[str] = [
     "GeometricRestraintForce",
     # Integrators
     "CudaIntegrator",
+    "CudaLeapFrogIntegrator",
     "CudaLangevinPistonIntegrator",
     "CudaLangevinThermostatIntegrator",
     "CudaNoseHooverIntegrator",
+    "CudaVelocityVerletIntegrator",
     # Minimizers
     "CudaMinimizer",
     "CudaSteepestDescentMinimizer",
@@ -104,4 +111,7 @@ __all__: list[str] = [
     "DcdSubscriber",
     "RestartSubscriber",
     "DynaSubscriber",
+    # Timing
+    "Timer",
+    "TimerProfile",
 ]

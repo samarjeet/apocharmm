@@ -53,10 +53,9 @@
  *
  * A manual update without a propagation announcement uses the first snapshot's
  * completed step as its origin and the observed step span as `NSTEP`. It does
- * not invent a future run. Direct `propagateOneStep()` calls do not advance the
- * integrator's completed-step metadata. Reopening clears all pending metadata
- * and the run origin. A run origin cleared after frames exist, as a restart
- * load does, is rejected until the file is reopened under a new path.
+ * not invent a future run. Reopening clears all pending metadata and the run
+ * origin. A run origin cleared after frames exist, as a restart load does, is
+ * rejected until the file is reopened under a new path.
  *
  * @warning Changes to atom count, fixed atoms, degrees of freedom, time step,
  * or reporting frequency after the header is written are rejected. Later
@@ -84,7 +83,7 @@ public:
    * binary output file cannot be opened for writing.
    *
    * @post The file has been created or truncated, no DCD header has been
-   * written, and `getReportFrequency() == 1000`.
+   * written, and `getReportFrequency() == 10`.
    */
   DcdSubscriber(const std::filesystem::path &filePath);
 

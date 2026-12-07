@@ -97,37 +97,13 @@ TEST_CASE("CapiCudaLangevinThermostatValidation") {
   apo_status status = APO_STATUS_OK;
 
   CHECK_NOTHROW(
-      status =
-          apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-              nullptr, 300.0));
+      status = apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
+          nullptr, 1.0));
 
   apo_test::CheckStatusAndDiagnostic(
       status, APO_STATUS_INVALID_ARGUMENT,
-      "apo_cuda_langevin_thermostat_integrator_set_reference_temperature: "
+      "apo_cuda_langevin_thermostat_integrator_set_thermostat_friction: "
       "CudaLangevinThermostatIntegrator is NULL");
-
-  CHECK_NOTHROW(
-      status =
-          apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-              integrator, infinity));
-
-  apo_test::CheckNativeError(
-      status, APO_STATUS_INVALID_ARGUMENT, "InvalidArgument",
-      "apo_cuda_langevin_thermostat_integrator_set_reference_temperature",
-      "Reference temperature must be finite; observed " +
-          std::to_string(infinity),
-      "src/CudaLangevinThermostatIntegrator.cu", "setReferenceTemperature");
-
-  CHECK_NOTHROW(
-      status =
-          apo_cuda_langevin_thermostat_integrator_set_reference_temperature(
-              integrator, -1.0));
-
-  apo_test::CheckNativeError(
-      status, APO_STATUS_INVALID_ARGUMENT, "InvalidArgument",
-      "apo_cuda_langevin_thermostat_integrator_set_reference_temperature",
-      "Reference temperature must be non-negative; observed -1.000000",
-      "src/CudaLangevinThermostatIntegrator.cu", "setReferenceTemperature");
 
   CHECK_NOTHROW(
       status = apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
@@ -150,38 +126,31 @@ TEST_CASE("CapiCudaLangevinThermostatValidation") {
       "Thermostat friction must be non-negative; observed -1.000000",
       "src/CudaLangevinThermostatIntegrator.cu", "setThermostatFriction");
 
-  double temperature = 0.0;
-
-  CHECK_NOTHROW(
-      status =
-          apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature(
-              &temperature, integrator));
-
-  apo_test::CheckNativeError(
-      status, APO_STATUS_NOT_INITIALIZED, "NotInitialized",
-      "apo_cuda_langevin_thermostat_integrator_get_instantaneous_temperature",
-      "CharmmContext must be set before computing instantaneous temperature",
-      "src/CudaLangevinThermostatIntegrator.cu", "getInstantaneousTemperature");
-
   CHECK_NOTHROW(apo_cuda_langevin_thermostat_integrator_destroy(integrator));
 }
 
-TEST_CASE("CapiCudaLangevinThermostatGetterInvariants") {
+TEST_CASE("CapiCudaLangevinThermostatBaseView") {
   apo_cuda_langevin_thermostat_integrator *integrator = CreateIntegrator();
+  apo_cuda_integrator *base = nullptr;
 
-  integrator->object->getAverageTemperature().resize(0);
+  REQUIRE(apo_cuda_langevin_thermostat_integrator_as_cuda_integrator(
+              &base, integrator) == APO_STATUS_OK);
+  REQUIRE(base != nullptr);
+
+  CHECK(apo_cuda_integrator_set_reference_temperature(base, 315.0) ==
+        APO_STATUS_OK);
+  CHECK(integrator->object->getReferenceTemperature() == Approx(315.0));
 
   double temperature = 0.0;
-  apo_status status = APO_STATUS_OK;
+  CHECK(apo_cuda_integrator_get_reference_temperature(&temperature, base) ==
+        APO_STATUS_OK);
+  CHECK(temperature == Approx(315.0));
 
-  CHECK_NOTHROW(
-      status = apo_cuda_langevin_thermostat_integrator_get_average_temperature(
-          &temperature, integrator));
-
-  apo_test::CheckStatusAndDiagnostic(
-      status, APO_STATUS_RUNTIME_ERROR,
-      "apo_cuda_langevin_thermostat_integrator_get_average_temperature: "
-      "Average temperature does not contain exactly 2 elements");
+  const char *integratorName = nullptr;
+  REQUIRE(apo_cuda_integrator_get_integrator_name(&integratorName, base) ==
+          APO_STATUS_OK);
+  REQUIRE(integratorName != nullptr);
+  CHECK(std::string(integratorName) == "CudaLangevinThermostatIntegrator");
 
   CHECK_NOTHROW(apo_cuda_langevin_thermostat_integrator_destroy(integrator));
 }
