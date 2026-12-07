@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "PDB.h"
+#include "TimerProfile.h"
 
 PDB::PDB(const std::string &fileName) { this->readPDBFile(fileName); }
 
@@ -57,6 +58,8 @@ static std::vector<std::string> split(std::string line) {
 }
 
 void PDB::readPDBFile(const std::string &fileName) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
   // nelecting lines that do not contain ATOM as the first word
   std::string line;
   std::ifstream pdbFile(fileName);
@@ -70,7 +73,7 @@ void PDB::readPDBFile(const std::string &fileName) {
   }
 
   std::getline(pdbFile, line);
-  std::vector<float4> tmp;
+  std::vector<float3> tmp;
   while (line.size() != 0) {
     if (line.find("ATOM") == 0 || line.find("HETATM") == 0) {
       // std::cout << line << "\n";
@@ -78,17 +81,17 @@ void PDB::readPDBFile(const std::string &fileName) {
       const float x = std::stof(content[4]);
       const float y = std::stof(content[5]);
       const float z = std::stof(content[6]);
-      tmp.push_back(make_float4(x, y, z, 0.0f));
+      tmp.push_back(make_float3(x, y, z));
     }
     std::getline(pdbFile, line);
   }
 
   this->setNumAtoms(tmp.size());
   for (int i = 0; i < m_NumAtoms; i++) {
-    m_CoordinatesD[i] = make_double4(static_cast<double>(tmp[i].x),
-                                     static_cast<double>(tmp[i].y),
-                                     static_cast<double>(tmp[i].z), 0.0f);
-    m_CoordinatesF[i] = tmp[i];
+    m_CoordinatesDP[i] = make_double3(static_cast<double>(tmp[i].x),
+                                      static_cast<double>(tmp[i].y),
+                                      static_cast<double>(tmp[i].z));
+    m_CoordinatesSP[i] = tmp[i];
   }
 
   return;

@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -50,7 +50,7 @@ public:
    */
   Force(const char *filename);
 
-  ~Force(void);
+  ~Force(void) noexcept;
 
   /**
    * @brief Given a cudaStream_t, clear the associated GPU array

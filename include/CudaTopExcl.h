@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -48,7 +48,7 @@ public:
   CudaTopExcl();
   CudaTopExcl(const int ncoord, const int *iblo14, const int *inb14);
   CudaTopExcl(const int ncoord, std::string iblo14File, std::string inb14File);
-  ~CudaTopExcl();
+  ~CudaTopExcl() noexcept;
 
   void setFromFile(const int numAtoms, std::string iblo14File,
                    std::string inb14File);

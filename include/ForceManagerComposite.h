@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -27,7 +27,6 @@
 #include "CudaTopExcl.h"
 #include "ForceManager.h"
 #include "PBC.h"
-#include "TestForce.h"
 
 #include <algorithm>
 #include <memory>
@@ -64,7 +63,7 @@ public:
   /** @brief The selector vector contains all 0 but one 1. The index of the 1
    * (true) value is the index of the child ForceManager to be used as a
    * "driver" for the simulation */
-  virtual void setSelectorVec(const std::vector<float> &lambda);
+  virtual void setSelectorVec(const std::vector<float> &lambdas);
 
   /**
    * @brief Add a ForceManager to the composite
@@ -88,6 +87,9 @@ public:
   void setFFTGrid(const int nfftx, const int nffty, const int nfftz) override;
 
   void setPmeSplineOrder(const int pmeSplineOrder) override;
+
+  void setPeriodicBoundaryCondition(const PBC pbc) override;
+  void setVdwType(const int vdwType) override;
 
 public:
   /**
@@ -129,6 +131,12 @@ public:
    * @return True
    */
   bool isComposite(void) const override;
+
+  /**
+   * @return True when a force subscribed to this manager or to a child
+   * manager holds the system in place.
+   */
+  bool anchorsSystem(void) const override;
 
   /**
    * @deprecated Seems only adapted for a ForceManagerComposite with two

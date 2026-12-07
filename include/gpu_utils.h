@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -15,8 +15,7 @@
 
 #include <stdio.h>
 
-static const int warpsize = 32;
-// static __constant__ const int warpsize = 32;
+static constexpr int warpsize = 32;
 
 static __constant__ const float FORCE_SCALE = (float)(1ll << 40);
 static __constant__ const double INV_FORCE_SCALE =
@@ -62,8 +61,7 @@ static const double INV_FORCE_SCALE_VIR_CPU = (double)1.0 / (double)(1ll << 30);
 #endif
 
 // Double precision atomicAdd from CUDA_C_Programming_Guide.pdf (ver 5.0)
-#if (defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 600) ||                         \
-    (__CUDACC_VER_MAJOR__ < 8)
+#if !defined(__clang__) && defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 600)
 static __device__ double atomicAdd(double *address, double val) {
   unsigned long long int *address_as_ull = (unsigned long long int *)address;
   unsigned long long int old = *address_as_ull, assumed;
@@ -428,6 +426,11 @@ __forceinline__ __device__ void get_val(long long int &val, const int wid) {
 #endif
 //----------------------------------------------------------------------------------------
 
+// JEG260901
+// Preconditions:
+// - All 32 lanes in the warp execute this function uniformly.
+// - Every lane contributes a valid value, so use zero for inactive data lanes.
+// - Only lane 0 contains the complete sum.
 template <typename T> __device__ __forceinline__ T WarpReduceSum(T value) {
   value += __shfl_down_sync(0xFFFFFFFF, value, 16, warpSize);
   value += __shfl_down_sync(0xFFFFFFFF, value, 8, warpSize);
@@ -459,6 +462,168 @@ template <> __device__ __forceinline__ double4 WarpReduceSum(double4 value) {
   value.w += __shfl_down_sync(0xFFFFFFFF, value.w, 2, warpSize);
   value.w += __shfl_down_sync(0xFFFFFFFF, value.w, 1, warpSize);
   return value;
+}
+
+template <typename T, int BlockSize, int NumValues>
+struct BlockReduceSumStorage {
+  static_assert(NumValues > 0, "NumValues must be positive");
+  static_assert(BlockSize >= warpsize,
+                "BlockSize must contain at least one full warp");
+  static_assert(BlockSize <= 1024,
+                "BlockSize exceeds the supported CUDA block size");
+  static_assert(BlockSize % warpsize == 0,
+                "BlockSize must be a multiple of the warp size");
+
+  T warpSums[NumValues][BlockSize / warpsize];
+};
+
+/**
+ * @brief Independently reduces NumValues values across one full CUDA warp.
+ *
+ * Every lane must participate. Complete results are valid only in lane zero.
+ */
+template <typename T, int NumValues>
+__device__ __forceinline__ void WarpReduceSum(T (&values)[NumValues]) {
+#pragma unroll
+  for (int offset = warpsize / 2; offset > 0; offset >>= 1) {
+#pragma unroll
+    for (int i = 0; i < NumValues; i++)
+      values[i] += __shfl_down_sync(0xFFFFFFFFu, values[i], offset, warpsize);
+  }
+  return;
+}
+
+/**
+ * @brief Independently reduces NumValues values across one CUDA block.
+ *
+ * BlockSize must equal blockDim.x. Every block thread must invoke the
+ * collective uniformly. Complete results are valid only in thread zero.
+ *
+ * A block barrier is required before storage is reused for another collective.
+ */
+template <typename T, int BlockSize, int NumValues>
+__device__ __forceinline__ void
+BlockReduceSum(T (&values)[NumValues],
+               BlockReduceSumStorage<T, BlockSize, NumValues> &storage) {
+  constexpr int NUM_WARPS = BlockSize / warpsize;
+
+  const unsigned int lane =
+      static_cast<unsigned int>(threadIdx.x) & (warpsize - 1);
+  const unsigned int warpIdx =
+      static_cast<unsigned int>(threadIdx.x) / warpsize;
+
+  if constexpr (BlockSize == warpsize)
+    WarpReduceSum<T, NumValues>(values);
+  else {
+    WarpReduceSum<T, NumValues>(values);
+
+    if (lane == 0) {
+#pragma unroll
+      for (int i = 0; i < NumValues; i++)
+        storage.warpSums[i][warpIdx] = values[i];
+    }
+
+    __syncthreads();
+
+    if (warpIdx == 0) {
+#pragma unroll
+      for (int i = 0; i < NumValues; i++) {
+        values[i] =
+            (lane < NUM_WARPS) ? storage.warpSums[i][lane] : static_cast<T>(0);
+      }
+
+      WarpReduceSum<T, NumValues>(values);
+    }
+  }
+
+  return;
+}
+
+/**
+ * @brief Reduces each thread's tensor across one block and stores the block's
+ * sums.
+ *
+ * Thread zero of each block writes component `c` of the block sum to
+ * `partialSums[c * gridDim.x + blockIdx.x]`, the component-major layout that
+ * `FinalizeTensorPartialSumsKernel` reads.
+ *
+ * @tparam blockSize Number of threads in the block; it must equal `blockDim.x`.
+ * @tparam numComponents Positive number of tensor components.
+ * @param[out] partialSums Device array with `numComponents * gridDim.x`
+ * elements.
+ * @param[in,out] tensor This thread's components; the reduction overwrites
+ * them.
+ *
+ * @pre Every thread of the block calls this function.
+ */
+template <int blockSize, int numComponents>
+__device__ __forceinline__ void
+StoreTensorPartialSums(double *__restrict__ partialSums,
+                       double (&tensor)[numComponents]) {
+  __shared__ BlockReduceSumStorage<double, blockSize, numComponents> cache;
+
+  BlockReduceSum<double, blockSize, numComponents>(tensor, cache);
+
+  if (threadIdx.x == 0) {
+#pragma unroll
+    for (int i = 0; i < numComponents; i++)
+      partialSums[i * gridDim.x + blockIdx.x] = tensor[i];
+  }
+
+  return;
+}
+
+/**
+ * @brief Sums component-major block partial sums into one tensor.
+ *
+ * Thread `t` visits partial-sum indices congruent to `t` modulo `blockSize`
+ * in increasing order, loading up to two per iteration. The components are
+ * then reduced together across the block, and thread zero overwrites every
+ * output component.
+ *
+ * @tparam blockSize Number of threads in the block; it must equal `blockDim.x`.
+ * @tparam numComponents Positive number of tensor components.
+ * @param[out] tensor Device array of `numComponents` elements.
+ * @param[in] tensorPartialSums Component-major device array of
+ * `numComponents * numPartialSums` elements, as `StoreTensorPartialSums`
+ * writes them.
+ * @param[in] numPartialSums Positive number of blocks of the first pass.
+ *
+ * @pre The kernel is launched with exactly one block.
+ */
+template <int blockSize, int numComponents>
+__global__ static void
+FinalizeTensorPartialSumsKernel(double *__restrict__ tensor,
+                                const double *__restrict__ tensorPartialSums,
+                                const int numPartialSums) {
+  static_assert(numComponents > 0, "numComponents must be greater than zero");
+
+  double values[numComponents] = {};
+
+  for (int i = threadIdx.x; i < numPartialSums; i += 2 * blockSize) {
+#pragma unroll
+    for (int j = 0; j < numComponents; j++)
+      values[j] += tensorPartialSums[j * numPartialSums + i];
+
+    const int j = i + blockSize;
+    if (j < numPartialSums) {
+#pragma unroll
+      for (int k = 0; k < numComponents; k++)
+        values[k] += tensorPartialSums[k * numPartialSums + j];
+    }
+  }
+
+  __shared__ BlockReduceSumStorage<double, blockSize, numComponents> cache;
+
+  BlockReduceSum<double, blockSize, numComponents>(values, cache);
+
+  if (threadIdx.x == 0) {
+#pragma unroll
+    for (int i = 0; i < numComponents; i++)
+      tensor[i] = values[i];
+  }
+
+  return;
 }
 
 template <typename T> __device__ __forceinline__ T BlockReduceSum(T value) {

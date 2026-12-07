@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -11,6 +11,8 @@
 #include "DeviceVector.h"
 
 #include "cuda_utils.h"
+
+#include <utility>
 
 template <typename T>
 DeviceVector<T>::DeviceVector(void)
@@ -31,14 +33,6 @@ DeviceVector<T>::DeviceVector(const std::vector<T> &other)
 }
 
 template <typename T>
-DeviceVector<T>::DeviceVector(const std::vector<T> &&other)
-    : DeviceVector(other.size()) {
-  cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
-                       static_cast<const void *>(other.data()),
-                       other.size() * sizeof(T), cudaMemcpyHostToDevice));
-}
-
-template <typename T>
 DeviceVector<T>::DeviceVector(const DeviceVector<T> &other)
     : DeviceVector(other.size()) {
   cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
@@ -47,29 +41,19 @@ DeviceVector<T>::DeviceVector(const DeviceVector<T> &other)
 }
 
 template <typename T>
-DeviceVector<T>::DeviceVector(const DeviceVector<T> &&other)
-    : DeviceVector(other.size()) {
-  cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
-                       static_cast<const void *>(other.data()),
-                       other.size() * sizeof(T), cudaMemcpyDeviceToDevice));
+DeviceVector<T>::DeviceVector(DeviceVector<T> &&other) noexcept
+    : DeviceVector() {
+  this->swap(other);
 }
 
-template <typename T> DeviceVector<T>::~DeviceVector(void) {
-  this->deallocate();
+template <typename T> DeviceVector<T>::~DeviceVector(void) noexcept {
+  ::deallocate_noexcept(&m_Data);
+  m_Size = 0;
+  m_Capacity = 0;
 }
 
 template <typename T>
 DeviceVector<T> &DeviceVector<T>::operator=(const std::vector<T> &other) {
-  this->reallocate(other.capacity());
-  m_Size = other.size();
-  cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
-                       static_cast<const void *>(other.data()),
-                       other.size() * sizeof(T), cudaMemcpyHostToDevice));
-  return *this;
-}
-
-template <typename T>
-DeviceVector<T> &DeviceVector<T>::operator=(const std::vector<T> &&other) {
   this->reallocate(other.capacity());
   m_Size = other.size();
   cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
@@ -89,12 +73,12 @@ DeviceVector<T> &DeviceVector<T>::operator=(const DeviceVector<T> &other) {
 }
 
 template <typename T>
-DeviceVector<T> &DeviceVector<T>::operator=(const DeviceVector<T> &&other) {
-  this->reallocate(other.capacity());
-  m_Size = other.size();
-  cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
-                       static_cast<const void *>(other.data()),
-                       other.size() * sizeof(T), cudaMemcpyDeviceToDevice));
+DeviceVector<T> &DeviceVector<T>::operator=(DeviceVector<T> &&other) noexcept {
+  if (this != &other) {
+    DeviceVector<T> replacement(std::move(other));
+    this->swap(replacement);
+  }
+
   return *this;
 }
 
@@ -131,6 +115,21 @@ template <typename T> void DeviceVector<T>::clear(void) {
   return;
 }
 
+/**
+ * @brief Stores an appended value in the last active device slot.
+ *
+ * The current caller launches one block with one thread on the default stream.
+ * The coordinate guard makes only global thread zero perform the write.
+ *
+ * @tparam T Element representation stored by value.
+ * @param[in,out] data Device buffer containing at least `size` element slots.
+ * The pointer is borrowed for the duration of the kernel.
+ * @param[in] size One-based active length identifying the destination as
+ * `data[size - 1]`.
+ * @param[in] value Value to store in the destination slot.
+ *
+ * @pre `data` is non-null and `size` is greater than zero.
+ */
 template <typename T>
 __global__ static void SetBackKernel(T *data, const std::size_t size,
                                      const T value) {
@@ -144,9 +143,9 @@ template <typename T> void DeviceVector<T>::push_back(const T &value) {
   if (m_Size >= m_Capacity) // Increase size of memory block by 50%
     this->reallocate(m_Capacity + (m_Capacity / 2) + 1);
 
-  m_Size++;
+  cudaCheckLaunch(SetBackKernel<<<1, 1>>>(m_Data, m_Size + 1, value));
 
-  SetBackKernel<<<1, 1>>>(m_Data, m_Size, value);
+  m_Size++;
 
   return;
 }
@@ -160,35 +159,11 @@ template <typename T> void DeviceVector<T>::resize(const std::size_t count) {
   return;
 }
 
-template <typename T> void DeviceVector<T>::swap(DeviceVector<T> &other) {
-  // Copy properties and data of this DeviceVector
-  std::size_t size = m_Size;
-  std::size_t capacity = m_Capacity;
-  T *data = nullptr;
-  cudaCheck(
-      cudaMalloc(reinterpret_cast<void **>(&data), m_Capacity * sizeof(T)));
-  cudaCheck(cudaMemcpy(static_cast<void *>(data),
-                       static_cast<const void *>(m_Data),
-                       m_Capacity * sizeof(T), cudaMemcpyDeviceToDevice));
-
-  // Copy properties and data from other DeviceVector to this DeviceVector
-  this->reallocate(other.capacity());
-  m_Size = other.size();
-  cudaCheck(cudaMemcpy(static_cast<void *>(m_Data),
-                       static_cast<const void *>(other.data()),
-                       other.size() * sizeof(T), cudaMemcpyDeviceToDevice));
-
-  // Copy properties and data from copy of this DeviceVector to other
-  // DeviceVector
-  other.reallocate(capacity);
-  other.resize(size);
-  cudaCheck(cudaMemcpy(static_cast<void *>(other.data()),
-                       static_cast<const void *>(data), size * sizeof(T),
-                       cudaMemcpyDeviceToDevice));
-
-  // Free temporary memory used for copying data
-  cudaCheck(cudaFree(static_cast<void *>(data)));
-
+template <typename T>
+void DeviceVector<T>::swap(DeviceVector<T> &other) noexcept {
+  std::swap(m_Size, other.m_Size);
+  std::swap(m_Capacity, other.m_Capacity);
+  std::swap(m_Data, other.m_Data);
   return;
 }
 
@@ -203,22 +178,39 @@ void DeviceVector<T>::reallocate(const std::size_t count) {
   if (count == m_Capacity) // No need for a new memory block
     return;
 
-  // Allocate new memory block
-  std::size_t oldSize = m_Size;
+  if (count == 0) {
+    this->deallocate();
+    return;
+  }
+
+  const std::size_t copySize = (count < m_Size) ? count : m_Size;
   T *data = nullptr;
-  cudaCheck(cudaMalloc(reinterpret_cast<void **>(&data), count * sizeof(T)));
 
-  // Copy relevant data to new memory block
-  cudaCheck(cudaMemcpy(static_cast<void *>(data),
-                       static_cast<const void *>(m_Data),
-                       ((count < m_Size) ? count : m_Size) * sizeof(T),
-                       cudaMemcpyDeviceToDevice));
+  // Stage the replacement through a provisional allocation so allocation and
+  // prefix-copy failures preserve the old buffer. The old allocation is freed
+  // before the replacement metadata is committed; a cudaFree failure therefore
+  // leaves this vector reset while the catch path discards the provisional
+  // buffer with the non-throwing cleanup helper.
+  try {
+    // Allocate new memory block
+    cudaCheck(cudaMalloc(reinterpret_cast<void **>(&data), count * sizeof(T)));
 
-  // Free old memory block
-  this->deallocate();
+    // Copy relevant data to new memory block
+    if (copySize > 0) {
+      cudaCheck(cudaMemcpy(static_cast<void *>(data),
+                           static_cast<const void *>(m_Data),
+                           copySize * sizeof(T), cudaMemcpyDeviceToDevice));
+    }
+
+    // Free old memory block
+    this->deallocate();
+  } catch (...) {
+    ::deallocate_noexcept(&data);
+    throw;
+  }
 
   // Assign new memory block
-  m_Size = (count < oldSize) ? count : oldSize;
+  m_Size = copySize;
   m_Capacity = count;
   m_Data = data;
 
@@ -228,9 +220,6 @@ void DeviceVector<T>::reallocate(const std::size_t count) {
 template <typename T> void DeviceVector<T>::deallocate(void) {
   m_Size = 0;
   m_Capacity = 0;
-  if (m_Data != nullptr) {
-    cudaCheck(cudaFree(static_cast<void *>(m_Data)));
-    m_Data = nullptr;
-  }
+  ::deallocate(&m_Data);
   return;
 }

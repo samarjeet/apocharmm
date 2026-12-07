@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -122,7 +122,7 @@ private:
   cmaplist_t *cmaplist;
 
   int cmapcoef_len;
-  float2 *cmapcoef;
+  float *cmapcoef;
 
   std::shared_ptr<Force<long long int>> forceVal;
   std::shared_ptr<cudaStream_t> bondedStream;
@@ -137,7 +137,7 @@ public:
                   const char *nameUreyb, const char *nameAngle,
                   const char *nameDihe, const char *nameImdihe,
                   const char *nameCmap);
-  ~CudaBondedForce();
+  ~CudaBondedForce() noexcept;
 
   void setup_coef(const std::vector<int> &size,
                   const std::vector<std::vector<float>> &val);
@@ -150,7 +150,7 @@ public:
                   const int nanglecoef, const float2 *h_anglecoef,
                   const int ndihecoef, const float4 *h_dihecoef,
                   const int nimdihecoef, const float4 *h_imdihecoef,
-                  const int ncmapcoef, const float2 *h_cmapcoef);
+                  const int ncmapcoef, const float *h_cmapcoef);
 
   void setup_list(const int nbondlist, const bondlist_t *h_bondlist,
                   const int nureyblist, const bondlist_t *h_ureyblist,

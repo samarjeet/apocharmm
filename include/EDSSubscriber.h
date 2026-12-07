@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -23,7 +23,15 @@ class EDSSubscriber : public Subscriber {
 public:
   EDSSubscriber(const std::string &fileName);
   EDSSubscriber(const std::string &fileName, int reportFrequency);
-  ~EDSSubscriber(void);
+  ~EDSSubscriber(void) noexcept override = default;
+
+public:
+  /**
+   * @brief Reports that an update prints the energies of the step it follows.
+   *
+   * @return `true`.
+   */
+  bool needsEnergies(void) const override;
 
 public:
   void update(void) override;

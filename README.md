@@ -1,100 +1,215 @@
-## About ##
+apoCHARMM: High-performance molecular dynamics simulations on GPUs for advanced
+simulation methods
+================================================================================
 
-CHARMM GPU-only molecular dynamics package.
-N.B. : This is version 0.0.1 of the code. We are adding some bug-fixes right now (like local file radings, constant save intervals etc). Please wait for this message to go away before using apoCHARMM for your prodcution runs. 
+## About
 
-## License ##
+apoCHARMM is a GPU-only molecular dynamics package. Features that are used in
+the working unit tests (cf. run_tests.sh) can be used for performing molecular
+dynamics simulations. The Python API is under active development, and some
+apoCHARMM features may not yet be available through Python.
 
-chcuda is distributed under the
+The API and subsystem documentation is available from the
+[apoCHARMM documentation site](https://jeg7.github.io/apocharmm/).
+
+Any work that uses apoCHARMM should cite the following publication:
+
+[S. Prasad, F. Aviat, J. E. Gonzales II, and B. R. Brooks, "apoCHARMM:
+High-performance molecular dynamics simulations on GPUs for advanced simulation
+methods," J. Chem. Phys. 162, 182501
+(2025).](https://pubs.aip.org/aip/jcp/article/162/18/182501/3346618)
+
+The examples in that paper use the earlier pybind11-based Python interface. The
+last version of the repository with that interface is tagged
+`pre-merge-2026-12`.
+
+## License
+
+apoCHARMM is distributed under the
 [BSD-3-clause](https://opensource.org/licenses/BSD-3-Clause) open source
 license, as described in the LICENSE file in the top level of the repository.
-Some external dependencies are used that are licensed under different terms, as
-enumerated below.
+The repository also ships a single-header copy of
+[Catch2](https://github.com/catchorg/Catch2) for the C++ unit tests. Catch2 is
+distributed under the
+[Boost Software License 1.0](https://opensource.org/licenses/BSL-1.0).
 
-## Dependencies ##
-* [Catch2](https://github.com/catchorg/Catch2) for unit testing
-  [(BSL license)](https://opensource.org/licenses/BSL-1.0).
+## Dependencies
 
-## Authors ##
+apoCHARMM does not require any git submodules.
 
-Samarjeet Prasad (NIH)
+The C++ unit tests use the vendored single-header Catch2 file at
+`test/unittests/catch.hpp`. This file is shipped with the test sources and is
+not fetched as an external library during configuration or build.
+
+Building the API documentation additionally requires Doxygen. CMake searches for
+it only when `APOCHARMM_ENABLE_DOCUMENTATION=ON`. Normal builds do not require
+Doxygen.
+
+The source code was developed using the tool and compiler versions listed in the
+installation section below. Other versions may work.
+
+## Authors
+
+Samarjeet Prasad (Nvidia)
+
+James E. Gonzales II (NIH)
 
 Bernard R. Brooks (NIH)
-# apocharmm
 
+## Installation
 
-## Installation 
+The source code was developed using the following tool and compiler versions.
+Other versions may work.
 
+* GCC [12.2.0]
+* CUDA [12.2.140]
+* CMake [3.25.1]
 
-Preferred installation instructions:
-```
-conda create --name abuild python==3.13 netcdf4 cuda-toolkit cmake pybind11 conda-forge::gxx==13.3.0
-conda activate abuild
-pip install nvidia-nvtx-cu12==12.8.90
-pip install git+https://github.com/samarjeet/apocharmm.git 
-```
-
-Source build instructions : 
-
-Requirements:
-* gcc [10.1]
-* CUDA [11.1.1]
-* conda's netcdf
-* cmake 
-
-<!-- gcc/CUDA pairs working : 10.1//11.1.1 -->
-
-Suggested installation method using [conda](https://conda.io):
-
-1. Clone this repository via 
-```
-git clone git@github.com:samarjeet/apocharmm --recursive
-```
-(if you already cloned this repo, but forgot the `--recursive` flag, simply run `git submodule update --init --force --remote` from within the apocharmm directory).
-
-2. Create & activate the right conda environment : 
-```
-conda env create -f environment.yml
-conda activate apoenv
-```
-
-3. Finish setting up your compilation environment (make sure you have gcc [10.1] and cuda [11.1.1] available). We suggest using, for faster compilation, `export MAKEFLAGS=-j`.
-
-4. Run the installation via : 
+### 0. Clone this repository
 
 ```
-pip install -e . 
+git clone https://github.com/samarjeet/apocharmm.git
+cd apocharmm/
 ```
 
-# Generating the Python API documentation
+### 1. Compile the source code
 
-Requires [sphinx](https://www.sphinx-doc.org/en/master/usage/quickstart.html) and its "rtd" theme (both available through conda, and installed by default if you created a conda environment using the `environment.yml` file for the full installation).
+By default, the Python API and unit tests are built.
 
-Generation of the API documentation requires a GPU machine <!-- because sphinx
-is importing the module itself -->. It also requires the apocharmm package to
-be installed, i.e. the installation above to have been run.
-From the `docs` folder, run 
+For a standard release build:
+
 ```
-make html
+cmake -S . -B build
+cmake --build build --parallel
 ```
 
-Once run, open `docs/build/html/index.html`.
+For a debug build:
 
-NB: (for dev usage) changes to the documentation require a rebuild to be taken into account.
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+```
 
-# Generating the core documentation
+To build without the Python C API:
 
-Requires [Doxygen](https://doxygen.nl) (`conda install -c conda-forge doxygen`).
-To generate the core documentation, run `doxygen docs/doxygen/config/doxybis` from the base directory, then open `docs/doxygen/build/html/index.html`.
-The nice HTML theme is [doxygen-awesome](https://github.com/jothepro/doxygen-awesome-css).
+```
+cmake -S . -B build -DAPOCHARMM_ENABLE_PYTHON_API=OFF
+cmake --build build --parallel
+```
 
+To build without unit tests:
 
-## Testing
+```
+cmake -S . -B build -DBUILD_TESTING=OFF
+cmake --build build --parallel
+```
 
-Prepare tests:
+To restrict CUDA architectures, set `APOCHARMM_CUDA_ARCHITECTURES`. For example,
+to build only for NVIDIA Ampere and Hopper GPUs:
 
-* Create and move to a new directory (`mkdir debug; cd debug`)
-* Run `cmake ..` to setup the compilation within this subdir
-* Run `make` (same requirements as for the Installation)
+```
+cmake -S . -B build -DAPOCHARMM_CUDA_ARCHITECTURES="80;90"
+cmake --build build --parallel
+```
 
-Tests executable should be located within `debug/unittests/`
+### 2. Build the API documentation
+
+Documentation generation is optional and is not part of the default build.
+Ensure that `doxygen` is available by running `doxygen --version`, configure the
+project with documentation enabled, then build the documentation target
+explicitly:
+
+```
+cmake -S . -B build -DAPOCHARMM_ENABLE_DOCUMENTATION=ON
+cmake --build build --target docs
+```
+
+The generated HTML entry point is `build/docs/html/index.html`. Doxygen warnings
+are written to `build/docs/doxygen-warnings.log` and cause the documentation
+target to fail.
+
+### 3. Enable use of the Python API
+
+In your shell's configuration script (typically `~/.bashrc`) add the following
+lines to the end.
+
+**Note that you should replace the `/absolute/path/to/` with the absolute path
+that leads to the `apocharmm/` directory (i.e. Where you cloned it).**
+
+```
+# For apoCHARMM
+export APOCHARMM_LIBRARY_PATH=/absolute/path/to/apocharmm/lib/libapocharmm_c.so
+export PYTHONPATH=/absolute/path/to/apocharmm/python:$PYTHONPATH
+```
+
+## Testing and Examples
+
+apoCHARMM uses CTest to run both the C++ unit tests and the Python API tests.
+CTest is enabled when `BUILD_TESTING=ON`, which is the default CMake behavior.
+
+After configuring and building apoCHARMM run all registered tests with:
+
+```
+ctest --test-dir build --output-on-failure
+```
+
+To run only the C++ API tests:
+
+```
+ctest --test-dir build -L cpp_api --output-on-failure
+```
+
+To run only the Python API tests:
+
+```
+ctest --test-dir build -L python_api --output-on-failure
+```
+
+To run a single test, use `-R` with the test name or a regular expression.
+
+For example:
+
+```
+ctest --test-dir build -R python_api_charmm_psf --output-on-failure
+```
+
+or:
+
+```
+ctest --test-dir build -R unittest-cudaNoseHooverIntegrator --output-on-failure
+```
+
+The Python API tests are only registered when the Python C API is built. By
+default, this is enabled. To disable the Python C API and Python API tests,
+configure with:
+
+```
+cmake -S . -B build -DAPOCHARMM_ENABLE_PYTHON_API=OFF
+```
+
+To configure apoCHARMM without any tests:
+
+```
+cmake -S . -B build -DBUILD_TESTING=OFF
+```
+
+The convenience script [run_tests.sh](run_tests.sh) can also be used to run the
+test suite:
+
+```
+./run_tests.sh
+```
+
+Example scripts of how to perform simple tasks in apoCHARMM can be found in the
+[example directory](example).
+
+## Getting Help, Feature Requests, and Contributing
+
+Please report bugs and request features through the
+[issue tracker](https://github.com/samarjeet/apocharmm/issues).
+
+Please contact <james.gonzales@nih.gov> for any of the following:
+
+* Trouble installing
+* Trouble using
+* Code/feature contributions

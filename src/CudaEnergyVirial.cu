@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -31,7 +31,7 @@ CudaEnergyVirial::CudaEnergyVirial(void) : EnergyVirial() {
 //
 // Class destructor
 //
-CudaEnergyVirial::~CudaEnergyVirial(void) { this->deallocateBuffer(); }
+CudaEnergyVirial::~CudaEnergyVirial(void) noexcept { this->deallocateBuffer(); }
 
 //
 // Clears (sets to zero) energies and virials
@@ -385,16 +385,12 @@ void CudaEnergyVirial::reallocateBuffer(void) {
 //
 // Safely deallocate memory
 //
-void CudaEnergyVirial::deallocateBuffer(void) {
-  if (m_HostBuffer != NULL) {
-    m_HostBufferLength = 0;
-    deallocate_host<char>(&m_HostBuffer);
-  }
+void CudaEnergyVirial::deallocateBuffer(void) noexcept {
+  m_HostBufferLength = 0;
+  deallocate_host_noexcept<char>(&m_HostBuffer);
 
-  if (m_DeviceBuffer != NULL) {
-    m_DeviceBufferLength = 0;
-    deallocate<char>(&m_DeviceBuffer);
-  }
+  m_DeviceBufferLength = 0;
+  deallocate_noexcept<char>(&m_DeviceBuffer);
 
   return;
 }

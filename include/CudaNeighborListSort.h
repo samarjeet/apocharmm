@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -124,12 +124,12 @@ private:
   // void set_NlistParam(cudaStream_t stream);
   // void get_NlistParam();
 
-  void dealloc(void);
+  void dealloc(void) noexcept;
 
 public:
   CudaNeighborListSort(const int tilesize, const int izoneStart,
                        const int izoneEnd);
-  ~CudaNeighborListSort();
+  ~CudaNeighborListSort() noexcept;
 
   void calc_min_max_xyz(const int *zone_patom, const float4 *xyzq,
                         ZoneParam_t *h_ZoneParam, ZoneParam_t *d_ZoneParam,

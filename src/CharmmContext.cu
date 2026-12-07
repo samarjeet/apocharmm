@@ -1,275 +1,1220 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
-// Author: Samarjeet Prasad
+// Author: Samarjeet Prasad, James E. Gonzales II
 //
 // ENDLICENSE
 
 #include "CharmmContext.h"
 
-#include "CharmmCrd.h"
-#include "Checkpoint.h"
+#include "ApoCharmmError.h"
 #include "Constants.h"
+#include "Crystal.h"
+#include "EnergyTable.h"
 #include "PBC.h"
+#include "TimerProfile.h"
 #include "cuda_utils.h"
-#include "gpu_utils.h"
-#include <cstdlib>
+#include "str_utils.h"
+
+#include <cmath>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <random>
+#include <sstream>
+#include <stdexcept>
 
-CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fmIn)
-    : forceManager(fmIn) {
-
-  std::vector<int> devices = {0, 1, 2, 3};
-  start_gpu(1, 1, 0, devices);
-
-  useHolonomicConstraints(true);
-
-  kineticEnergy.resize(1);
-  virialKineticEnergyTensor.resize(9);
-
-  if (!forceManager->isInitialized()) {
-    forceManager->initialize();
-  }
-  pressure.resize(9);
-
-  // linkBackForceManager();
-
-  hasLogger = false;
-  std::random_device rd{};
-  seed = rd();
+static bool hasValidBoxDimensions(const std::vector<double> &boxDimensions) {
+  if (boxDimensions.size() != 3)
+    return false;
+  return (std::isfinite(boxDimensions[0]) && std::isfinite(boxDimensions[1]) &&
+          std::isfinite(boxDimensions[2]) && (boxDimensions[0] > 0.0) &&
+          (boxDimensions[1] > 0.0) && (boxDimensions[2] > 0.0));
 }
 
-// Copy Constructor . Does not copy CharmmContext.
-CharmmContext::CharmmContext(const CharmmContext &ctxIn)
-    : numAtoms(ctxIn.numAtoms), xyzq(ctxIn.xyzq),
-      coordsCharge(ctxIn.coordsCharge), velocityMass(ctxIn.velocityMass),
-      kineticEnergy(ctxIn.kineticEnergy), pressure(ctxIn.pressure),
-      temperature(ctxIn.temperature),
-      numDegreesOfFreedom(ctxIn.numDegreesOfFreedom),
-      usingHolonomicConstraints(ctxIn.usingHolonomicConstraints),
-      hasLogger(ctxIn.hasLogger), seed(ctxIn.seed) {}
+static bool
+hasCompatibleCrystalDimensions(const std::vector<double> &boxDimensions,
+                               const CRYSTAL crystalType) {
+  if (!hasValidBoxDimensions(boxDimensions))
+    return false;
 
-void CharmmContext::setupFromCheckpoint(
-    std::shared_ptr<Checkpoint> checkpoint) {
-  numAtoms = checkpoint->get<int>("numAtoms");
-  // coordsCharge = checkpoint->get<CudaContainer<double4>>("coordsCharge");
+  switch (crystalType) {
+  case CRYSTAL::UNSET:
+  case CRYSTAL::ORTHORHOMBIC:
+    return true;
+  case CRYSTAL::TETRAGONAL:
+    return (boxDimensions[0] == boxDimensions[1]);
+  case CRYSTAL::CUBIC:
+    return ((boxDimensions[0] == boxDimensions[1]) &&
+            (boxDimensions[0] == boxDimensions[2]));
+  }
+
+  return false;
+}
+
+// Lists box dimensions for error messages.
+static std::string
+describeBoxDimensions(const std::vector<double> &boxDimensions) {
+  std::string description = "(";
+  for (std::size_t i = 0; i < boxDimensions.size(); i++) {
+    if (i > 0)
+      description += ", ";
+    description += std::to_string(boxDimensions[i]);
+  }
+  return description + ")";
+}
+
+// Names a crystal type for error messages.
+static std::string describeCrystalType(const CRYSTAL crystalType) {
+  switch (crystalType) {
+  case CRYSTAL::CUBIC:
+    return "cubic (X == Y == Z)";
+  case CRYSTAL::TETRAGONAL:
+    return "tetragonal (X == Y)";
+  case CRYSTAL::ORTHORHOMBIC:
+    return "orthorhombic";
+  default:
+    return "unset";
+  }
+}
+
+CharmmContext::CharmmContext(void)
+    : m_RandomSeed(0), m_Psf(nullptr), m_Prm(nullptr),
+      m_BoxDimensions({-9999.9999, -9999.9999, -9999.9999}),
+      m_HasBoxDimensions(false), m_CrystalType(CRYSTAL::UNSET),
+      m_ForceManager(nullptr), m_NumAtoms(-1), m_NumDegreesOfFreedom(-1),
+      m_Pbc(PBC::P1), m_HasPbc(false), m_CoordinatesChargesSP(),
+      m_CoordinatesChargesDP(), m_HasCoordinates(false),
+      m_VelocitiesInverseMasses(), m_EnergyTableEvaluationCount(0),
+      m_PreviousPrintedPotentialEnergy(0.0),
+      m_HasPreviousPrintedPotentialEnergy(false),
+      m_UsingHolonomicConstraints(false), m_FixedAtomFlags(),
+      m_NumFixedAtoms(0), m_FixedAtomsRevision(0) {}
+
+CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
+                             std::shared_ptr<CharmmParameters> prm)
+    : CharmmContext() {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(psf != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmPSF must not be null");
+
+  APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmParameters must not be null");
+
+  // The context runs on the calling thread's current device, where the objects
+  // created before it, such as the PSF and the parameters, hold their memory. A
+  // one-element list keeps start_gpu() on that device instead of choosing the
+  // most capable one.
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  std::vector<int> devices = {device};
+  start_gpu(1, 1, 0, devices);
+
+  this->setPsf(psf);
+  this->setPrm(prm);
+  this->setForceManager(std::make_shared<ForceManager>());
+
+  this->useHolonomicConstraints(true);
+
+  std::random_device rd{};
+  m_RandomSeed = rd();
+}
+
+CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
+    : CharmmContext() {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  // The context runs on the calling thread's current device, where the objects
+  // created before it, such as the PSF and the parameters, hold their memory. A
+  // one-element list keeps start_gpu() on that device instead of choosing the
+  // most capable one.
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  std::vector<int> devices = {device};
+  start_gpu(1, 1, 0, devices);
+
+  this->setForceManager(fm);
+  this->requireForceManager();
+
+  this->syncStateFromForceManager();
+
+  if (!m_ForceManager->isInitialized() &&
+      this->hasCompleteForceManagerState()) {
+    m_ForceManager->initialize();
+    this->syncStateFromForceManager();
+    this->useHolonomicConstraints(true);
+  }
+
+  std::random_device rd{};
+  m_RandomSeed = rd();
+}
+
+CharmmContext::CharmmContext(const CharmmContext &other)
+    : std::enable_shared_from_this<CharmmContext>(other) {
+  m_Psf = other.m_Psf;
+  m_Prm = other.m_Prm;
+  m_BoxDimensions = other.m_BoxDimensions;
+  m_HasBoxDimensions = other.m_HasBoxDimensions;
+  m_CrystalType = other.m_CrystalType;
+  m_Pbc = other.m_Pbc;
+  m_HasPbc = other.m_HasPbc;
+
+  m_NumAtoms = other.m_NumAtoms;
+  m_CoordinatesChargesSP = other.m_CoordinatesChargesSP;
+  m_CoordinatesChargesDP = other.m_CoordinatesChargesDP;
+  m_HasCoordinates = other.m_HasCoordinates;
+  m_VelocitiesInverseMasses = other.m_VelocitiesInverseMasses;
+  m_EnergyTableEvaluationCount = 0;
+  m_PreviousPrintedPotentialEnergy = 0.0;
+  m_HasPreviousPrintedPotentialEnergy = false;
+  m_NumDegreesOfFreedom = other.m_NumDegreesOfFreedom;
+  m_UsingHolonomicConstraints = other.m_UsingHolonomicConstraints;
+  m_RandomSeed = other.m_RandomSeed;
+  m_FixedAtomFlags = other.m_FixedAtomFlags;
+  m_NumFixedAtoms = other.m_NumFixedAtoms;
+  m_FixedAtomsRevision = other.m_FixedAtomsRevision;
+}
+
+void CharmmContext::setPrm(std::shared_ptr<CharmmParameters> prm) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmParameters must not be null");
+
+  m_Prm = prm;
+
+  if (m_ForceManager != nullptr)
+    m_ForceManager->setPrm(m_Prm);
+
+  this->finalizeSetupIfReady();
+
+  return;
+}
+
+void CharmmContext::setPsf(std::shared_ptr<CharmmPSF> psf) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(psf != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmPSF must not be null");
+
+  APOCHARMM_REQUIRE(
+      (m_NumAtoms <= 0) || (m_NumAtoms == psf->getNumAtoms()),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Atom count mismatch between CharmmContext and CharmmPSF; expected " +
+          std::to_string(m_NumAtoms) + ", observed " +
+          std::to_string(psf->getNumAtoms()));
+
+  m_Psf = psf;
+
+  this->setNumAtoms(psf->getNumAtoms());
+  this->setCharges(psf->getCharges());
+  this->setMasses(psf->getMasses());
+  this->setFixedAtomFlags(psf->getFixedAtomFlags());
+
+  if (m_ForceManager != nullptr)
+    m_ForceManager->setPsf(m_Psf);
+
+  this->finalizeSetupIfReady();
+
+  return;
+}
+
+void CharmmContext::setForceManager(std::shared_ptr<ForceManager> fm) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(fm != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "ForceManager must not be null");
+
+  if (m_HasBoxDimensions) {
+    APOCHARMM_REQUIRE(
+        hasValidBoxDimensions(m_BoxDimensions),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed " +
+            describeBoxDimensions(m_BoxDimensions));
+    APOCHARMM_REQUIRE(
+        hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
+  } else {
+    const std::vector<double> &candidateBox = fm->getBoxDimensions();
+    APOCHARMM_REQUIRE(
+        !hasValidBoxDimensions(candidateBox) ||
+            hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions " + describeBoxDimensions(candidateBox) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
+  }
+
+  // Apply a stored periodic boundary condition to the incoming manager first: a
+  // manager whose subscribed forces reject it is refused before the context
+  // replaces its manager or pushes any other state into it.
+  if (m_HasPbc)
+    fm->setPeriodicBoundaryCondition(m_Pbc);
+
+  m_ForceManager = fm;
+
+  this->syncForceManagerFromState();
+
+  this->finalizeSetupIfReady();
+
+  return;
+}
+
+void CharmmContext::setNumAtoms(const int numAtoms) {
+  APOCHARMM_REQUIRE(numAtoms > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "Atom count must be positive; observed " +
+                        std::to_string(numAtoms));
+
+  const bool coordinatesSizeChanged =
+      (m_CoordinatesChargesSP.size() != static_cast<std::size_t>(numAtoms)) ||
+      (m_CoordinatesChargesDP.size() != static_cast<std::size_t>(numAtoms));
+
+  m_NumAtoms = numAtoms;
+
+  // If array sizes change, reallocate and set to initial values
+
+  if (coordinatesSizeChanged)
+    m_HasCoordinates = false;
+
+  if (m_CoordinatesChargesSP.size() != static_cast<std::size_t>(numAtoms)) {
+    m_CoordinatesChargesSP.resize(numAtoms);
+    m_CoordinatesChargesSP.setToValue(make_float4(0.0f, 0.0f, 0.0f, 0.0f));
+  }
+
+  if (m_CoordinatesChargesDP.size() != static_cast<std::size_t>(numAtoms)) {
+    m_CoordinatesChargesDP.resize(numAtoms);
+    m_CoordinatesChargesDP.setToValue(make_double4(0.0, 0.0, 0.0, 0.0));
+  }
+
+  if (m_VelocitiesInverseMasses.size() != static_cast<std::size_t>(numAtoms)) {
+    m_VelocitiesInverseMasses.resize(numAtoms);
+    m_VelocitiesInverseMasses.setToValue(make_double4(0.0, 0.0, 0.0, 0.0));
+  }
+
+  // A new atom count frees every atom.
+  if (m_FixedAtomFlags.size() != static_cast<std::size_t>(numAtoms)) {
+    m_FixedAtomFlags.resize(numAtoms);
+    m_FixedAtomFlags.setToValue(0);
+    m_NumFixedAtoms = 0;
+    m_FixedAtomsRevision++;
+  }
+
+  return;
+}
+
+void CharmmContext::setCoordinatesCharges(
+    const std::vector<double4> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+      "Atom count must be set before assigning coordinates and charges");
+
+  APOCHARMM_REQUIRE(coordinatesCharges.size() ==
+                        static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinate and charge count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(coordinatesCharges.size()));
+
+  if ((m_ForceManager != nullptr) && m_ForceManager->isInitialized() &&
+      !m_ForceManager->isComposite()) {
+    APOCHARMM_REQUIRE(
+        coordinatesCharges.size() ==
+            static_cast<std::size_t>(m_ForceManager->getPsf()->getNumAtoms()),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Coordinate and charge count mismatch with ForceManager; expected " +
+            std::to_string(m_ForceManager->getPsf()->getNumAtoms()) +
+            ", observed " + std::to_string(coordinatesCharges.size()));
+  }
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    const double4 &xyzq = coordinatesCharges[i];
+    m_CoordinatesChargesSP[i] =
+        make_float4(static_cast<float>(xyzq.x), static_cast<float>(xyzq.y),
+                    static_cast<float>(xyzq.z), static_cast<float>(xyzq.w));
+    m_CoordinatesChargesDP[i] = xyzq;
+  }
+
+  m_CoordinatesChargesSP.transferToDeviceAsync(cudaStreamLegacy);
+  m_CoordinatesChargesDP.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  // JEG260707: This is done to prevent building the neighbor list twice.
+  const bool forceManagerWasInitialized =
+      ((m_ForceManager != nullptr) && m_ForceManager->isInitialized());
+
+  m_HasCoordinates = true;
+
+  this->finalizeSetupIfReady();
+
+  if (forceManagerWasInitialized)
+    this->resetNeighborList();
+
+  return;
+}
+
+void CharmmContext::setCoordinatesCharges(
+    const std::vector<std::vector<double>> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  std::vector<double4> coordsCharges;
+  coordsCharges.reserve(coordinatesCharges.size());
+
+  for (const std::vector<double> &xyzq : coordinatesCharges) {
+    APOCHARMM_REQUIRE(
+        xyzq.size() == 4, ApoCharmmErrorCode::InvalidArgument,
+        "Each coordinate and charge entry must contain exactly 4 values");
+
+    coordsCharges.push_back(make_double4(xyzq[0], xyzq[1], xyzq[2], xyzq[3]));
+  }
+
+  this->setCoordinatesCharges(coordsCharges);
+
+  return;
+}
+
+void CharmmContext::setCoordinatesCharges(
+    const std::vector<double> &coordinatesCharges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      coordinatesCharges.size() % 4 == 0, ApoCharmmErrorCode::InvalidArgument,
+      "Coordinate and charge array length must be a multiple of 4; observed " +
+          std::to_string(coordinatesCharges.size()));
+
+  const std::size_t natom = coordinatesCharges.size() / 4;
+  std::vector<double4> coordsCharges(natom);
+
+  for (std::size_t i = 0; i < natom; i++) {
+    coordsCharges[i] = make_double4(
+        coordinatesCharges[i * 4 + 0], coordinatesCharges[i * 4 + 1],
+        coordinatesCharges[i * 4 + 2], coordinatesCharges[i * 4 + 3]);
+  }
+
+  this->setCoordinatesCharges(coordsCharges);
+
+  return;
+}
+
+void CharmmContext::setCoordinates(const std::vector<double3> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before assigning coordinates");
+
+  APOCHARMM_REQUIRE(coordinates.size() == static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinate count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(coordinates.size()));
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    m_CoordinatesChargesSP[i].x = static_cast<float>(coordinates[i].x);
+    m_CoordinatesChargesSP[i].y = static_cast<float>(coordinates[i].y);
+    m_CoordinatesChargesSP[i].z = static_cast<float>(coordinates[i].z);
+
+    m_CoordinatesChargesDP[i].x = coordinates[i].x;
+    m_CoordinatesChargesDP[i].y = coordinates[i].y;
+    m_CoordinatesChargesDP[i].z = coordinates[i].z;
+  }
+
+  m_CoordinatesChargesSP.transferToDeviceAsync(cudaStreamLegacy);
+  m_CoordinatesChargesDP.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  // JEG260707: This is done to prevent building the neighbor list twice.
+  const bool forceManagerWasInitialized =
+      ((m_ForceManager != nullptr) && m_ForceManager->isInitialized());
+
+  m_HasCoordinates = true;
+
+  this->finalizeSetupIfReady();
+
+  if (forceManagerWasInitialized)
+    this->resetNeighborList();
+
+  return;
+}
+
+void CharmmContext::setCoordinates(
+    const std::vector<std::vector<double>> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  std::vector<double3> coords;
+  coords.reserve(coordinates.size());
+
+  for (const std::vector<double> &xyz : coordinates) {
+    APOCHARMM_REQUIRE(xyz.size() == 3, ApoCharmmErrorCode::InvalidArgument,
+                      "Each coordinate entry must contain exactly 3 values");
+
+    coords.push_back(make_double3(xyz[0], xyz[1], xyz[2]));
+  }
+
+  this->setCoordinates(coords);
+
+  return;
+}
+
+void CharmmContext::setCoordinates(const std::vector<double> &coordinates) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      coordinates.size() % 3 == 0, ApoCharmmErrorCode::InvalidArgument,
+      "Coordinate array length must be a multiple of 3; observed " +
+          std::to_string(coordinates.size()));
+
+  const std::size_t natom = coordinates.size() / 3;
+  std::vector<double3> coords(natom);
+
+  for (std::size_t i = 0; i < natom; i++) {
+    coords[i] = make_double3(coordinates[i * 3 + 0], coordinates[i * 3 + 1],
+                             coordinates[i * 3 + 2]);
+  }
+
+  this->setCoordinates(coords);
+
+  return;
+}
+
+void CharmmContext::setCoordinates(const std::shared_ptr<Coordinates> crd) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(crd != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinates must not be null");
+
+  this->setCoordinates(crd->getCoordinatesDP());
+
+  return;
+}
+
+void CharmmContext::setCharges(const std::vector<double> &charges) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before assigning charges");
+
+  APOCHARMM_REQUIRE(charges.size() == static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Charge count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(charges.size()));
+
+  // The upload sends whole elements, so the host mirrors first take the device
+  // coordinates, which dynamics may have advanced.
+  m_CoordinatesChargesSP.transferToHost(cudaStreamLegacy);
+  m_CoordinatesChargesDP.transferToHost(cudaStreamLegacy);
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    m_CoordinatesChargesSP[i].w = static_cast<float>(charges[i]);
+    m_CoordinatesChargesDP[i].w = charges[i];
+  }
+
+  m_CoordinatesChargesSP.transferToDeviceAsync(cudaStreamLegacy);
+  m_CoordinatesChargesDP.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  return;
+}
+
+void CharmmContext::setVelocitiesInverseMasses(
+    const std::vector<double4> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+      "Atom count must be set before assigning velocities and inverse masses");
+
+  APOCHARMM_REQUIRE(velocitiesInverseMasses.size() ==
+                        static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Velocity and inverse-mass count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(velocitiesInverseMasses.size()));
+
+  for (int i = 0; i < m_NumAtoms; i++)
+    m_VelocitiesInverseMasses[i] = velocitiesInverseMasses[i];
+
+  m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  return;
+}
+
+void CharmmContext::setVelocitiesInverseMasses(
+    const std::vector<std::vector<double>> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  std::vector<double4> velMass;
+  velMass.reserve(velocitiesInverseMasses.size());
+
+  for (const std::vector<double> &xyzm : velocitiesInverseMasses) {
+    APOCHARMM_REQUIRE(
+        xyzm.size() == 4, ApoCharmmErrorCode::InvalidArgument,
+        "Each velocity and inverse-mass entry must contain exactly 4 values");
+
+    velMass.push_back(make_double4(xyzm[0], xyzm[1], xyzm[2], xyzm[3]));
+  }
+
+  this->setVelocitiesInverseMasses(velMass);
+
+  return;
+}
+
+void CharmmContext::setVelocitiesInverseMasses(
+    const std::vector<double> &velocitiesInverseMasses) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(velocitiesInverseMasses.size() % 4 == 0,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Velocity and inverse-mass array length must be a multiple "
+                    "of 4; observed " +
+                        std::to_string(velocitiesInverseMasses.size()));
+
+  const std::size_t natom = velocitiesInverseMasses.size() / 4;
+  std::vector<double4> velMass(natom);
+
+  for (std::size_t i = 0; i < natom; i++) {
+    velMass[i] = make_double4(
+        velocitiesInverseMasses[i * 4 + 0], velocitiesInverseMasses[i * 4 + 1],
+        velocitiesInverseMasses[i * 4 + 2], velocitiesInverseMasses[i * 4 + 3]);
+  }
+
+  this->setVelocitiesInverseMasses(velMass);
+
+  return;
+}
+
+void CharmmContext::setVelocities(const std::vector<double3> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before assigning velocities");
+
+  APOCHARMM_REQUIRE(velocities.size() == static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Velocity count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(velocities.size()));
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    m_VelocitiesInverseMasses[i].x = velocities[i].x;
+    m_VelocitiesInverseMasses[i].y = velocities[i].y;
+    m_VelocitiesInverseMasses[i].z = velocities[i].z;
+  }
+
+  m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  return;
+}
+
+void CharmmContext::setVelocities(
+    const std::vector<std::vector<double>> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  std::vector<double3> vels;
+  vels.reserve(velocities.size());
+
+  for (const std::vector<double> &xyz : velocities) {
+    APOCHARMM_REQUIRE(xyz.size() == 3, ApoCharmmErrorCode::InvalidArgument,
+                      "Each velocity entry must contain exactly 3 values");
+
+    vels.push_back(make_double3(xyz[0], xyz[1], xyz[2]));
+  }
+
+  this->setVelocities(vels);
+
+  return;
+}
+
+void CharmmContext::setVelocities(const std::vector<double> &velocities) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(velocities.size() % 3 == 0,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Velocity array length must be a multiple of 3; observed " +
+                        std::to_string(velocities.size()));
+
+  const std::size_t natom = velocities.size() / 3;
+  std::vector<double3> vels(natom);
+
+  for (std::size_t i = 0; i < natom; i++) {
+    vels[i] = make_double3(velocities[i * 3 + 0], velocities[i * 3 + 1],
+                           velocities[i * 3 + 2]);
+  }
+
+  this->setVelocities(vels);
+
+  return;
+}
+
+void CharmmContext::setVelocitiesFromCHARMMVelocityFile(
+    const std::string &fileName) {
+  const TimerProfile::Scope scope(TimerProfile::Row::InputFiles);
+
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before loading velocities from a "
+                    "CHARMM velocity file");
+  APOCHARMM_REQUIRE(!fileName.empty(), ApoCharmmErrorCode::InvalidArgument,
+                    "CHARMM velocity file name must not be empty");
+
+  std::ifstream fin(fileName);
+  APOCHARMM_REQUIRE(fin.is_open(), ApoCharmmErrorCode::Runtime,
+                    "Could not open CHARMM velocity file \"" + fileName + "\"");
+
+  std::string line;
+  bool foundAtomCount = false;
+  while (std::getline(fin, line)) {
+    if (!line.empty() && line[0] != '*') {
+      foundAtomCount = true;
+      break;
+    }
+  }
+
+  APOCHARMM_REQUIRE(foundAtomCount, ApoCharmmErrorCode::Runtime,
+                    "Could not read atom count from CHARMM velocity file \"" +
+                        fileName + "\"");
+
+  int fileAtomCount = 0;
+  std::stringstream atomCountStream(line);
+  APOCHARMM_REQUIRE(static_cast<bool>(atomCountStream >> fileAtomCount),
+                    ApoCharmmErrorCode::Runtime,
+                    "Could not parse atom count from CHARMM velocity file \"" +
+                        fileName + "\"");
+
+  APOCHARMM_REQUIRE(fileAtomCount == m_NumAtoms,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "CHARMM velocity atom count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(fileAtomCount));
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    APOCHARMM_REQUIRE(
+        static_cast<bool>(std::getline(fin, line)), ApoCharmmErrorCode::Runtime,
+        "Could not read velocity record " + std::to_string(i + 1) +
+            " from CHARMM velocity file \"" + fileName + "\"");
+
+    int atomId = 0;
+    int residueId = 0;
+    int residueIdInSegment = 0;
+    std::string residueName = "";
+    std::string atomName = "";
+    std::string segmentName = "";
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double bFactor = 0.0;
+
+    std::stringstream recordStream(line);
+    APOCHARMM_REQUIRE(
+        static_cast<bool>(recordStream >> atomId >> residueId >> residueName >>
+                          atomName >> x >> y >> z >> segmentName >>
+                          residueIdInSegment >> bFactor),
+        ApoCharmmErrorCode::Runtime,
+        "Could not parse velocity record " + std::to_string(i + 1) +
+            " from CHARMM velocity file \"" + fileName + "\"");
+
+    m_VelocitiesInverseMasses[i].x = x;
+    m_VelocitiesInverseMasses[i].y = y;
+    m_VelocitiesInverseMasses[i].z = z;
+  }
+
+  m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return;
 }
 
 void CharmmContext::setMasses(const std::vector<double> &masses) {
-  if (masses.size() != numAtoms) {
-    std::stringstream tmpexc;
-    tmpexc << "Masses vector size does not match numAtoms (" << masses.size()
-           << " != " << numAtoms << ")\n";
-    throw std::invalid_argument(tmpexc.str());
-  }
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
 
-  for (int i = 0; i < numAtoms; i++)
-    velocityMass[i].w = 1.0 / masses[i];
-  velocityMass.transferToDevice();
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before assigning masses");
 
-  return;
-}
+  APOCHARMM_REQUIRE(masses.size() == static_cast<std::size_t>(m_NumAtoms),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Mass count mismatch; expected " +
+                        std::to_string(m_NumAtoms) + ", observed " +
+                        std::to_string(masses.size()));
 
-void CharmmContext::setNumAtoms(const int num) { numAtoms = num; }
+  // The upload sends whole elements, so the host mirror first takes the device
+  // velocities, which dynamics may have advanced.
+  m_VelocitiesInverseMasses.transferToHost(cudaStreamLegacy);
 
-void CharmmContext::setCoordinates(const std::shared_ptr<Coordinates> crd) {
-  this->setCoordinates(crd->getCoordinatesD());
-  return;
-}
+  for (int i = 0; i < m_NumAtoms; i++)
+    m_VelocitiesInverseMasses[i].w = 1.0 / masses[i];
 
-void CharmmContext::setCoordinates(const std::vector<double4> &coords) {
-  if (!forceManager->isComposite())
-    assert(coords.size() == forceManager->getNumAtoms());
-
-  if (!forceManager->hasCharmmContext())
-    this->linkBackForceManager();
-
-  this->setNumAtoms(coords.size());
-
-  velocityMass.resize(numAtoms);
-  this->setMasses(forceManager->getPsf()->getMasses());
-
-  this->useHolonomicConstraints(usingHolonomicConstraints);
-  std::vector<double> charges = forceManager->getPsf()->getCharges();
-
-  xyzq.resize(numAtoms);
-  coordsCharge.resize(numAtoms);
-  for (int i = 0; i < numAtoms; i++) {
-    xyzq[i] = make_float4(
-        static_cast<float>(coords[i].x), static_cast<float>(coords[i].y),
-        static_cast<float>(coords[i].z), static_cast<float>(charges[i]));
-    coordsCharge[i] =
-        make_double4(coords[i].x, coords[i].y, coords[i].z, charges[i]);
-  }
-  xyzq.transferToDevice();
-  coordsCharge.transferToDevice();
-
-  this->resetNeighborList();
+  m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return;
 }
 
-std::vector<std::vector<double>> CharmmContext::getCoordinates() {
-  // auto coords = xyzq.get_xyz();
-  coordsCharge.transferFromDevice();
-  std::vector<std::vector<double>> coordsVec;
-  for (int i = 0; i < numAtoms; i++) {
-    std::vector<double> tmp = {coordsCharge[i].x, coordsCharge[i].y,
-                               coordsCharge[i].z};
-    coordsVec.push_back(tmp);
-  }
-  return coordsVec;
+void CharmmContext::setPeriodicBoundaryCondition(const PBC pbc) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      (pbc == PBC::P1) || (pbc == PBC::P21),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Periodic boundary condition must be PBC::P1 or PBC::P21; observed " +
+          std::to_string(static_cast<int>(pbc)));
+
+  // The manager validates the value against its subscribed forces before the
+  // context stores it, so a rejected change leaves the context unchanged.
+  if (m_ForceManager != nullptr)
+    m_ForceManager->setPeriodicBoundaryCondition(pbc);
+
+  m_Pbc = pbc;
+  m_HasPbc = true;
+
+  // JEG260707: This is done to prevent building the neighbor list twice.
+  const bool forceManagerWasInitialized =
+      ((m_ForceManager != nullptr) && m_ForceManager->isInitialized());
+
+  this->finalizeSetupIfReady();
+
+  if (forceManagerWasInitialized && m_HasCoordinates)
+    this->resetNeighborList();
+
+  return;
 }
 
-// void CharmmContext::setCoordinatesNumpy(pybind11::array_t<double>
-// input_array) {
-//   // Get shape and data type of array
-//   auto shape = input_array.shape();
-//   throw std::invalid_argument("setCoordinatesNumpy not implemented fully");
-//   /*std::string dtype = input_array.dtype().name();
+void CharmmContext::setCrystalType(const CRYSTAL crystalType) {
+  APOCHARMM_REQUIRE((crystalType == CRYSTAL::CUBIC) ||
+                        (crystalType == CRYSTAL::TETRAGONAL) ||
+                        (crystalType == CRYSTAL::ORTHORHOMBIC),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Crystal type must be CRYSTAL::CUBIC, CRYSTAL::TETRAGONAL, "
+                    "or CRYSTAL::ORTHORHOMBIC; observed " +
+                        std::to_string(static_cast<int>(crystalType)));
 
-//   // Print shape and data type
-//   std::cout << "Array shape: (";
-//   for (size_t i = 0; i < shape.size(); i++) {
-//     std::cout << shape[i];
-//     if (i < shape.size() - 1) {
-//       std::cout << ", ";
-//     }
-//   }
-//   std::cout << ")" << std::endl;
-//   std::cout << "Array data type: " << dtype << std::endl;
-//   */
-// }
-
-void CharmmContext::setCoords(const std::vector<float> &coords) {
-  assert(coords.size() == numAtoms * 3);
-
-  for (int i = 0; i < numAtoms; i++) {
-    xyzq[i].x = coords[i * 3 + 0];
-    xyzq[i].y = coords[i * 3 + 1];
-    xyzq[i].z = coords[i * 3 + 2];
+  if (m_HasBoxDimensions) {
+    APOCHARMM_REQUIRE(
+        hasValidBoxDimensions(m_BoxDimensions),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions must contain exactly 3 finite positive values; "
+        "observed " +
+            describeBoxDimensions(m_BoxDimensions));
+    APOCHARMM_REQUIRE(
+        hasCompatibleCrystalDimensions(m_BoxDimensions, crystalType),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(crystalType) +
+            " crystal type");
   }
-  xyzq.transferToDevice();
-  resetNeighborList();
+
+  m_CrystalType = crystalType;
+
+  return;
 }
 
-// std::vector<float> CharmmContext::getCoords() { return xyzq.get_xyz(); }
+void CharmmContext::setBoxDimensions(const std::vector<double> &boxDimensions) {
+  APOCHARMM_REQUIRE(hasValidBoxDimensions(boxDimensions),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Box dimensions must contain exactly 3 finite positive "
+                    "values; observed " +
+                        describeBoxDimensions(boxDimensions));
+  APOCHARMM_REQUIRE(
+      hasCompatibleCrystalDimensions(boxDimensions, m_CrystalType),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Box dimensions " + describeBoxDimensions(boxDimensions) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
 
-int CharmmContext::getNumAtoms() const { return numAtoms; }
+  if (m_ForceManager != nullptr)
+    m_ForceManager->setBoxDimensions(boxDimensions);
 
-/* *
-__global__ static void
-ImageCenterKernel(PBC pbc, float3 boxSize, int stride, int numGroups,
-                  const int2 *__restrict__ groups, double4 *__restrict__ xyzq,
-                  float4 *__restrict__ xyzqf, double4 *__restrict__ velMass,
-                  double *__restrict__ force) {
+  m_BoxDimensions = boxDimensions;
+  m_HasBoxDimensions = true;
 
-  int index = blockDim.x * blockIdx.x + threadIdx.x;
+  this->finalizeSetupIfReady();
 
-  if (index < numGroups) {
-    int2 group = groups[index];
-    float gx = 0.0f;
-    float gy = 0.0f;
-    float gz = 0.0f;
+  // JEG261027: Don't need to build neighbor list when box size changes. In
+  // normal dynamics, this shouldn't be an issue.
+  // if (forceManagerWasInitialized && m_HasCoordinates)
+  //   this->resetNeighborList();
 
-    for (int i = group.x; i <= group.y; ++i) {
-      gx += xyzqf[i].x;
-      gy += xyzqf[i].y;
-      gz += xyzqf[i].z;
+  return;
+}
+
+void CharmmContext::setRandomSeed(const std::uint64_t randomSeed) {
+  m_RandomSeed = randomSeed;
+  return;
+}
+
+void CharmmContext::useHolonomicConstraints(
+    const bool usingHolonomicConstraints) {
+  this->requirePsf();
+  this->requireForceManager();
+
+  m_UsingHolonomicConstraints = usingHolonomicConstraints;
+
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
+
+  // The integrators subtract the global motions they remove.
+  int ndegf = 3 * (m_NumAtoms - m_NumFixedAtoms);
+
+  // A constraint counts when it involves at least one free atom.
+  if (m_UsingHolonomicConstraints) {
+    for (const int4 &water : this->getWaterMolecules().getHostArray()) {
+      const bool oxygenFree = (fixed[water.x] == 0);
+      const bool hydrogen1Free = (fixed[water.y] == 0);
+      const bool hydrogen2Free = (fixed[water.z] == 0);
+      ndegf -= static_cast<int>(oxygenFree || hydrogen1Free);
+      ndegf -= static_cast<int>(oxygenFree || hydrogen2Free);
+      ndegf -= static_cast<int>(hydrogen1Free || hydrogen2Free);
     }
 
-    gx /= (group.y - group.x + 1);
-    gy /= (group.y - group.x + 1);
-    gz /= (group.y - group.x + 1);
-
-    if (gx < -0.5 * boxSize.x) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].x += boxSize.x;
-        xyzqf[i].x += boxSize.x;
-        if (pbc == PBC::P21) {
-          xyzq[i].y = -xyzq[i].y;
-          xyzqf[i].y = -xyzqf[i].y;
-          xyzq[i].z = -xyzq[i].z;
-          xyzqf[i].z = -xyzqf[i].z;
-
-          velMass[i].y = -velMass[i].y;
-          velMass[i].z = -velMass[i].z;
-
-          force[stride + i] = -force[stride + i];
-          force[2 * stride + i] = -force[2 * stride + i];
-
-          gy = -gy;
-          gz = -gz;
-        }
-      }
-    }
-
-    if (gx > 0.5 * boxSize.x) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].x -= boxSize.x;
-        xyzqf[i].x -= boxSize.x;
-        if (pbc == PBC::P21) {
-          xyzq[i].y = -xyzq[i].y;
-          xyzqf[i].y = -xyzqf[i].y;
-          xyzq[i].z = -xyzq[i].z;
-          xyzqf[i].z = -xyzqf[i].z;
-
-          velMass[i].y = -velMass[i].y;
-          velMass[i].z = -velMass[i].z;
-
-          force[stride + i] = -force[stride + i];
-          force[2 * stride + i] = -force[2 * stride + i];
-
-          gy = -gy;
-          gz = -gz;
-        }
-      }
-    }
-
-    if (gy < -0.5 * boxSize.y) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].y += boxSize.y;
-        xyzqf[i].y += boxSize.y;
-      }
-    }
-
-    if (gy > 0.5 * boxSize.y) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].y -= boxSize.y;
-        xyzqf[i].y -= boxSize.y;
-      }
-    }
-
-    if (gz < -0.5 * boxSize.z) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].z += boxSize.z;
-        xyzqf[i].z += boxSize.z;
-      }
-    }
-
-    if (gz > 0.5 * boxSize.z) {
-      for (int i = group.x; i <= group.y; ++i) {
-        xyzq[i].z -= boxSize.z;
-        xyzqf[i].z -= boxSize.z;
+    for (const int4 &group : m_ForceManager->getShakeAtoms().getHostArray()) {
+      const bool heavyAtomFree = (fixed[group.x] == 0);
+      for (const int hydrogen : {group.y, group.z, group.w}) {
+        if (hydrogen != -1 && (heavyAtomFree || fixed[hydrogen] == 0))
+          ndegf--;
       }
     }
   }
-}
-* */
 
+  // At least one degree of freedom is reported, so temperatures stay finite and
+  // positive.
+  if (ndegf <= 0)
+    ndegf = 1;
+
+  m_NumDegreesOfFreedom = ndegf;
+
+  return;
+}
+
+void CharmmContext::setFixedAtoms(const AtomSelection &selection) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before fixing atoms");
+
+  APOCHARMM_REQUIRE(selection.getNumAtoms() == m_NumAtoms,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Fixed-atom selection size mismatch; expected " +
+                        std::to_string(m_NumAtoms) + " atoms, observed " +
+                        std::to_string(selection.getNumAtoms()));
+
+  std::vector<int> fixedAtomFlags(m_NumAtoms, 0);
+  for (const int atomIndex : selection.getAtomIndices())
+    fixedAtomFlags[atomIndex] = 1;
+
+  this->setFixedAtomFlags(fixedAtomFlags);
+
+  if (m_ForceManager != nullptr && m_ForceManager->isInitialized())
+    this->useHolonomicConstraints(m_UsingHolonomicConstraints);
+
+  return;
+}
+
+void CharmmContext::setKappa(const float kappa) {
+  this->requireForceManager();
+  m_ForceManager->setKappa(kappa);
+  return;
+}
+
+void CharmmContext::setCutoff(const float cutoff) {
+  this->requireForceManager();
+  m_ForceManager->setCutoff(cutoff);
+  return;
+}
+
+void CharmmContext::setCtonnb(const float ctonnb) {
+  this->requireForceManager();
+  m_ForceManager->setCtonnb(ctonnb);
+  return;
+}
+
+void CharmmContext::setCtofnb(const float ctofnb) {
+  this->requireForceManager();
+  m_ForceManager->setCtofnb(ctofnb);
+  return;
+}
+
+void CharmmContext::setFFTGrid(const int nfftx, const int nffty,
+                               const int nfftz) {
+  this->requireForceManager();
+  m_ForceManager->setFFTGrid(nfftx, nffty, nfftz);
+  return;
+}
+
+void CharmmContext::setPmeSplineOrder(const int pmeSplineOrder) {
+  this->requireForceManager();
+  m_ForceManager->setPmeSplineOrder(pmeSplineOrder);
+  return;
+}
+
+void CharmmContext::setVdwType(const int vdwType) {
+  this->requireForceManager();
+  m_ForceManager->setVdwType(vdwType);
+  return;
+}
+
+int CharmmContext::getNumAtoms(void) const { return m_NumAtoms; }
+
+int CharmmContext::getNumDegreesOfFreedom(void) const {
+  return m_NumDegreesOfFreedom;
+}
+
+const CudaContainer<float4> &
+CharmmContext::getCoordinatesChargesSP(void) const {
+  return m_CoordinatesChargesSP;
+}
+
+const CudaContainer<double4> &
+CharmmContext::getCoordinatesChargesDP(void) const {
+  return m_CoordinatesChargesDP;
+}
+
+const CudaContainer<double4> &
+CharmmContext::getVelocitiesInverseMasses(void) const {
+  return m_VelocitiesInverseMasses;
+}
+
+PBC CharmmContext::getPeriodicBoundaryCondition(void) const { return m_Pbc; }
+
+CRYSTAL CharmmContext::getCrystalType(void) const { return m_CrystalType; }
+
+const std::vector<double> &CharmmContext::getBoxDimensions(void) const {
+  return m_BoxDimensions;
+}
+
+std::uint64_t CharmmContext::getRandomSeed(void) const { return m_RandomSeed; }
+
+bool CharmmContext::usingHolonomicConstraints(void) const {
+  return m_UsingHolonomicConstraints;
+}
+
+AtomSelection CharmmContext::getFixedAtoms(void) const {
+  APOCHARMM_REQUIRE(m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+                    "Atom count must be set before querying fixed atoms");
+
+  AtomSelection selection(m_NumAtoms);
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
+  for (int i = 0; i < m_NumAtoms; i++) {
+    if (fixed[i] != 0)
+      selection.set(i);
+  }
+
+  return selection;
+}
+
+int CharmmContext::getNumFixedAtoms(void) const { return m_NumFixedAtoms; }
+
+std::uint64_t CharmmContext::getFixedAtomsRevision(void) const {
+  return m_FixedAtomsRevision;
+}
+
+const CudaContainer<int> &CharmmContext::getFixedAtomFlags(void) const {
+  return m_FixedAtomFlags;
+}
+
+double CharmmContext::getVolume(void) const {
+  APOCHARMM_REQUIRE(
+      m_HasBoxDimensions && hasValidBoxDimensions(m_BoxDimensions),
+      ApoCharmmErrorCode::NotInitialized, "Box dimensions are not set");
+
+  return (m_BoxDimensions[0] * m_BoxDimensions[1] * m_BoxDimensions[2]);
+}
+
+const std::vector<Bond> &CharmmContext::getBonds(void) const {
+  this->requirePsf();
+  return m_Psf->getBonds();
+}
+
+const CudaContainer<int4> &CharmmContext::getWaterMolecules(void) const {
+  this->requirePsf();
+  return m_Psf->getWaterMolecules();
+}
+
+const CudaContainer<int4> &CharmmContext::getShakeAtoms(void) const {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getShakeAtoms();
+}
+
+const CudaContainer<float4> &CharmmContext::getShakeParams(void) const {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getShakeParams();
+}
+
+float CharmmContext::getKappa(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getKappa();
+}
+
+float CharmmContext::getCutoff(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getCutoff();
+}
+
+float CharmmContext::getCtonnb(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getCtonnb();
+}
+
+float CharmmContext::getCtofnb(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getCtofnb();
+}
+
+std::vector<int> CharmmContext::getFFTGrid(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getFFTGrid();
+}
+
+int CharmmContext::getPmeSplineOrder(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getPmeSplineOrder();
+}
+
+int CharmmContext::getVdwType(void) const {
+  this->requireForceManager();
+  return m_ForceManager->getVdwType();
+}
+
+int CharmmContext::getForceStride(void) const {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getForceStride();
+}
+
+CudaContainer<float4> &CharmmContext::getCoordinatesChargesSP(void) {
+  return m_CoordinatesChargesSP;
+}
+
+CudaContainer<double4> &CharmmContext::getCoordinatesChargesDP(void) {
+  return m_CoordinatesChargesDP;
+}
+
+CudaContainer<double4> &CharmmContext::getVelocitiesInverseMasses(void) {
+  return m_VelocitiesInverseMasses;
+}
+
+std::vector<double> &CharmmContext::getBoxDimensions(void) {
+  return m_BoxDimensions;
+}
+
+std::shared_ptr<CharmmPSF> CharmmContext::getPsf(void) { return m_Psf; }
+
+std::shared_ptr<CharmmParameters> CharmmContext::getPrm(void) { return m_Prm; }
+
+std::shared_ptr<ForceManager> CharmmContext::getForceManager(void) {
+  return m_ForceManager;
+}
+
+CudaContainer<double> &CharmmContext::getPotentialEnergy(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getPotentialEnergy();
+}
+
+float CharmmContext::getPotentialEnergies(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getPotentialEnergies();
+}
+
+std::shared_ptr<Force<double>> CharmmContext::getForces(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getForces();
+}
+
+CudaContainer<double> &CharmmContext::getVirial(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getVirial();
+}
+
+std::vector<Bond> &CharmmContext::getBonds(void) {
+  this->requirePsf();
+  return m_Psf->getBonds();
+}
+
+CudaContainer<int4> &CharmmContext::getWaterMolecules(void) {
+  this->requirePsf();
+  return m_Psf->getWaterMolecules();
+}
+
+CudaContainer<int4> &CharmmContext::getShakeAtoms(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getShakeAtoms();
+}
+
+CudaContainer<float4> &CharmmContext::getShakeParams(void) {
+  this->requireInitializedForceManager();
+  return m_ForceManager->getShakeParams();
+}
+
+void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
+  APOCHARMM_REQUIRE(
+      m_NumAtoms > 0, ApoCharmmErrorCode::NotInitialized,
+      "Atom count must be set before assigning velocities at a temperature");
+
+  APOCHARMM_REQUIRE(std::isfinite(temperature) && (temperature >= 0.0),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Temperature must be finite and non-negative; observed " +
+                        std::to_string(temperature));
+
+  const double kbt = charmm::constants::kBoltz * temperature;
+
+  std::mt19937 rng{m_RandomSeed};
+
+  const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
+
+  for (int i = 0; i < m_NumAtoms; i++) {
+    const double sd = std::sqrt(kbt * m_VelocitiesInverseMasses[i].w);
+    std::normal_distribution<double> dist(0, sd);
+
+    m_VelocitiesInverseMasses[i].x = dist(rng);
+    m_VelocitiesInverseMasses[i].y = dist(rng);
+    m_VelocitiesInverseMasses[i].z = dist(rng);
+
+    // The components are drawn first so the velocities of free atoms do not
+    // depend on which atoms are fixed.
+    if (fixed[i] != 0) {
+      m_VelocitiesInverseMasses[i].x = 0.0;
+      m_VelocitiesInverseMasses[i].y = 0.0;
+      m_VelocitiesInverseMasses[i].z = 0.0;
+    }
+  }
+
+  m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
+  return;
+}
+
+/**
+ * @brief Images contiguous PSF groups on device storage.
+ *
+ * Each `int2` group is interpreted as an inclusive atom-index range. The
+ * kernel computes the arithmetic coordinate center of the range and translates
+ * every member by one box length when that center lies outside a half-box
+ * boundary. It updates both coordinate precisions in place.
+ *
+ * For `PBC::P21`, crossing an X boundary additionally reflects Y and Z
+ * coordinates, Y and Z velocities, and Y and Z force components. Translational
+ * Y and Z imaging is applied after the possible X transformation.
+ *
+ * The caller launches this kernel on the default stream and performs a
+ * device-wide synchronization. Host mirrors are intentionally not updated.
+ */
 __global__ static void ImageCenteringKernel(
-    double4 *__restrict__ coordsChargesD, float4 *__restrict__ coordsChargesF,
-    double4 *__restrict__ velMass, double *__restrict__ forces,
+    double4 *__restrict__ coordinatesChargesDP,
+    float4 *__restrict__ coordinatesChargesSP,
+    double4 *__restrict__ velocitiesInverseMasses, double *__restrict__ forces,
     const int forceStride, const int2 *__restrict__ groups, const int numGroups,
     const double boxX, const double boxY, const double boxZ, const PBC pbc) {
   const int index = blockIdx.x * blockDim.x + threadIdx.x;
@@ -278,86 +1223,91 @@ __global__ static void ImageCenteringKernel(
   for (int i = index; i < numGroups; i += stride) {
     const int2 group = groups[i];
 
-    double gx = 0.0, gy = 0.0, gz = 0.0;
+    double gx = 0.0;
+    double gy = 0.0;
+    double gz = 0.0;
     for (int j = group.x; j <= group.y; j++) {
-      gx += coordsChargesD[j].x;
-      gy += coordsChargesD[j].y;
-      gz += coordsChargesD[j].z;
+      gx += coordinatesChargesDP[j].x;
+      gy += coordinatesChargesDP[j].y;
+      gz += coordinatesChargesDP[j].z;
     }
+
     const double ng = static_cast<double>(group.y - group.x + 1);
     gx /= ng;
     gy /= ng;
     gz /= ng;
 
-    // -X Recenter
     if (gx < -0.5 * boxX) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].x += boxX;
-        coordsChargesF[j].x += static_cast<float>(boxX);
+        coordinatesChargesDP[j].x += boxX;
+        coordinatesChargesSP[j].x += static_cast<float>(boxX);
         if (pbc == PBC::P21) {
-          coordsChargesD[j].y = -coordsChargesD[j].y;
-          coordsChargesD[j].z = -coordsChargesD[j].z;
-          coordsChargesF[j].y = -coordsChargesF[j].y;
-          coordsChargesF[j].z = -coordsChargesF[j].z;
-          velMass[j].y = -velMass[j].y;
-          velMass[j].z = -velMass[j].z;
+          coordinatesChargesDP[j].y = -coordinatesChargesDP[j].y;
+          coordinatesChargesDP[j].z = -coordinatesChargesDP[j].z;
+          coordinatesChargesSP[j].y = -coordinatesChargesSP[j].y;
+          coordinatesChargesSP[j].z = -coordinatesChargesSP[j].z;
+          velocitiesInverseMasses[j].y = -velocitiesInverseMasses[j].y;
+          velocitiesInverseMasses[j].z = -velocitiesInverseMasses[j].z;
           forces[1 * forceStride + j] = -forces[1 * forceStride + j];
           forces[2 * forceStride + j] = -forces[2 * forceStride + j];
-          gy = -gy;
-          gz = -gz;
         }
+      }
+
+      // The screw axis reflects the whole group, and with it its center.
+      if (pbc == PBC::P21) {
+        gy = -gy;
+        gz = -gz;
       }
     }
 
-    // +X Recenter
     if (gx > 0.5 * boxX) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].x -= boxX;
-        coordsChargesF[j].x -= static_cast<float>(boxX);
+        coordinatesChargesDP[j].x -= boxX;
+        coordinatesChargesSP[j].x -= static_cast<float>(boxX);
         if (pbc == PBC::P21) {
-          coordsChargesD[j].y = -coordsChargesD[j].y;
-          coordsChargesD[j].z = -coordsChargesD[j].z;
-          coordsChargesF[j].y = -coordsChargesF[j].y;
-          coordsChargesF[j].z = -coordsChargesF[j].z;
-          velMass[j].y = -velMass[j].y;
-          velMass[j].z = -velMass[j].z;
+          coordinatesChargesDP[j].y = -coordinatesChargesDP[j].y;
+          coordinatesChargesDP[j].z = -coordinatesChargesDP[j].z;
+          coordinatesChargesSP[j].y = -coordinatesChargesSP[j].y;
+          coordinatesChargesSP[j].z = -coordinatesChargesSP[j].z;
+          velocitiesInverseMasses[j].y = -velocitiesInverseMasses[j].y;
+          velocitiesInverseMasses[j].z = -velocitiesInverseMasses[j].z;
           forces[1 * forceStride + j] = -forces[1 * forceStride + j];
           forces[2 * forceStride + j] = -forces[2 * forceStride + j];
-          gy = -gy;
-          gz = -gz;
         }
       }
+
+      // The screw axis reflects the whole group, and with it its center.
+      if (pbc == PBC::P21) {
+        gy = -gy;
+        gz = -gz;
+      }
     }
 
-    // -Y Recenter
     if (gy < -0.5 * boxY) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].y += boxY;
-        coordsChargesF[j].y += static_cast<float>(boxY);
+        coordinatesChargesDP[j].y += boxY;
+        coordinatesChargesSP[j].y += static_cast<float>(boxY);
       }
     }
 
-    // +Y Recenter
     if (gy > 0.5 * boxY) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].y -= boxY;
-        coordsChargesF[j].y -= static_cast<float>(boxY);
+        coordinatesChargesDP[j].y -= boxY;
+        coordinatesChargesSP[j].y -= static_cast<float>(boxY);
       }
     }
 
-    // -Z Recenter
     if (gz < -0.5 * boxZ) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].z += boxZ;
-        coordsChargesF[j].z += static_cast<float>(boxZ);
+        coordinatesChargesDP[j].z += boxZ;
+        coordinatesChargesSP[j].z += static_cast<float>(boxZ);
       }
     }
 
-    // +Z Recenter
     if (gz > 0.5 * boxZ) {
       for (int j = group.x; j <= group.y; j++) {
-        coordsChargesD[j].z -= boxZ;
-        coordsChargesF[j].z -= static_cast<float>(boxZ);
+        coordinatesChargesDP[j].z -= boxZ;
+        coordinatesChargesSP[j].z -= static_cast<float>(boxZ);
       }
     }
   }
@@ -366,686 +1316,461 @@ __global__ static void ImageCenteringKernel(
 }
 
 void CharmmContext::imageCentering(void) {
-  const double boxx = forceManager->getBoxDimensions()[0];
-  const double boxy = forceManager->getBoxDimensions()[1];
-  const double boxz = forceManager->getBoxDimensions()[2];
+  this->requireInitializedForceManager();
+  this->requirePsf();
+  APOCHARMM_REQUIRE(
+      m_HasBoxDimensions && hasValidBoxDimensions(m_BoxDimensions),
+      ApoCharmmErrorCode::NotInitialized, "Box dimensions are not set");
 
   double *forces = this->getForces()->xyz();
   const int forceStride = this->getForceStride();
 
-  const CudaContainer<int2> &groups = forceManager->getPsf()->getGroups();
+  const CudaContainer<int2> &groups = m_Psf->getGroups();
   const int numGroups = groups.size();
+
+  if (numGroups == 0)
+    return;
 
   constexpr int numThreads = 128;
   const int numBlocks = (numGroups + numThreads - 1) / numThreads;
 
-  ImageCenteringKernel<<<numBlocks, numThreads>>>(
-      coordsCharge.getDeviceArray().data(), xyzq.getDeviceArray().data(),
-      velocityMass.getDeviceArray().data(), forces, forceStride,
-      groups.getDeviceArray().data(), numGroups, boxx, boxy, boxz,
-      forceManager->getPeriodicBoundaryCondition());
+  cudaCheckLaunch(ImageCenteringKernel<<<numBlocks, numThreads>>>(
+      m_CoordinatesChargesDP.getDeviceArray().data(),
+      m_CoordinatesChargesSP.getDeviceArray().data(),
+      m_VelocitiesInverseMasses.getDeviceArray().data(), forces, forceStride,
+      groups.getDeviceArray().data(), numGroups, m_BoxDimensions[0],
+      m_BoxDimensions[1], m_BoxDimensions[2], m_Pbc));
 
   cudaCheck(cudaDeviceSynchronize());
 
-  // coordsCharge.transferToHost();
-  // xyzq.transferToHost();
-  // for (int i = 0; i < numAtoms; i++) {
-  //   std::cout << "i = " << i << std::endl;
-  //   std::cout << "D: " << coordsCharge[i].x << ", " << coordsCharge[i].y <<
-  //   ", "
-  //             << coordsCharge[i].z << ", " << coordsCharge[i].w << std::endl;
-  //   std::cout << "F: " << xyzq[i].x << ", " << xyzq[i].y << ", " << xyzq[i].z
-  //             << ", " << xyzq[i].w << std::endl;
-  // }
-
   return;
 }
 
-void CharmmContext::resetNeighborList() {
+void CharmmContext::resetNeighborList(void) {
+  this->requireInitializedForceManager();
+
   this->imageCentering();
-  forceManager->resetNeighborList(xyzq.getDeviceArray().data());
+
+  m_ForceManager->resetNeighborList(
+      m_CoordinatesChargesSP.getDeviceArray().data());
+
   return;
 }
 
-void CharmmContext::calculateForces(bool reset, bool calcEnergy,
-                                    bool calcVirial) {
-  forceManager->calcForce(xyzq.getDeviceArray().data(), reset, calcEnergy,
-                          calcVirial);
+void CharmmContext::calculatePotentialEnergy(const bool reset,
+                                             const bool print) {
+  this->requireInitializedForceManager();
+
+  APOCHARMM_REQUIRE(
+      !print || !m_ForceManager->isComposite(),
+      ApoCharmmErrorCode::NotImplemented,
+      "Energy-table printing is not implemented for composite ForceManagers");
+
+  m_ForceManager->calcForce(m_CoordinatesChargesSP.getDeviceArray().data(),
+                            reset, true, true);
+  this->zeroFixedAtomForces();
+
+  if (print)
+    this->printEnergyTable();
+
   return;
 }
 
-float CharmmContext::getPotentialEnergies() {
-  return forceManager->getPotentialEnergies();
-}
+void CharmmContext::calculateForces(const bool reset, const bool calcEnergy,
+                                    const bool calcVirial) {
+  this->requireInitializedForceManager();
 
-std::shared_ptr<Force<double>> CharmmContext::getForces() {
-  return forceManager->getForces();
-}
+  m_ForceManager->calcForce(m_CoordinatesChargesSP.getDeviceArray().data(),
+                            reset, calcEnergy, calcVirial);
+  this->zeroFixedAtomForces();
 
-float CharmmContext::getTemperature() { return temperature; }
-
-void CharmmContext::setTemperature(const float temp) { temperature = temp; }
-
-__global__ void
-calculateCenterOfMassMomemtumKernel(int numAtoms,
-                                    double4 *__restrict__ velmass) {
-
-  // int idx = blockIdx.x * blockDim.x + threadIdx.x;
-  // float4 com;
-  // for (int i = idx; i < numAtoms; i += blockDim.x * gridDim.x) {
-  //   auto mass = 1.0 / velmass[i].w;
-  //   com.x = velmass[i].x * mass;
-  //   com.y = velmass[i].y * mass;
-  //   com.z = velmass[i].z * mass;
-  // }
   return;
 }
 
-void CharmmContext::removeCenterOfMassMotion() {
-  /*
-  // TODO : do this in the kernel rather than the host side
-  velocityMass.transferFromDevice();
+void CharmmContext::writeCoordinates(
+    const std::filesystem::path &filePath) const {
+  APOCHARMM_REQUIRE(!filePath.empty(), ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinate file path must not be empty");
 
-  // Remove the center of mass velocity
-  float3 com = {0.0, 0.0, 0.0};
-  float totalMass = 0.0;
-  for (int i = 0; i < numAtoms; ++i) {
-    com.x += velocityMass[i].x / velocityMass[i].w;
-    com.y += velocityMass[i].y / velocityMass[i].w;
-    com.z += velocityMass[i].z / velocityMass[i].w;
-    totalMass += 1 / velocityMass[i].w;
+  this->requirePsf();
+
+  APOCHARMM_REQUIRE(m_HasCoordinates, ApoCharmmErrorCode::NotInitialized,
+                    "Coordinates must be set before they are written");
+
+  m_CoordinatesChargesDP.transferToHost(cudaStreamLegacy);
+  const std::vector<double4> &xyzq = m_CoordinatesChargesDP.getHostArray();
+
+  const std::vector<std::string> &segmentIdentifiers =
+      m_Psf->getSegmentIdentifiers();
+  const std::vector<int> &residueIdentifiers = m_Psf->getResidueIdentifiers();
+  const std::vector<std::string> &residueNames = m_Psf->getResidueNames();
+  const std::vector<std::string> &atomNames = m_Psf->getAtomNames();
+
+  // The card holds the title, the atom count followed by EXT, and one
+  // (2I10,2X,A8,2X,A8,3F20.10,2X,A8,2X,A8,F20.10) record per atom. An A8 field
+  // holds the first eight characters, left-justified.
+  std::ostringstream output;
+  output << "* GENERATED BY APOCHARMM\n*\n"
+         << std::setw(10) << std::to_string(m_NumAtoms) << "  EXT\n";
+
+  int residueNumber = 0;
+  for (int i = 0; i < m_NumAtoms; i++) {
+    if (i == 0 || segmentIdentifiers[i] != segmentIdentifiers[i - 1] ||
+        residueIdentifiers[i] != residueIdentifiers[i - 1])
+      residueNumber++;
+
+    output << std::setw(10) << std::to_string(i + 1) << std::setw(10)
+           << std::to_string(residueNumber) << "  " << std::left << std::setw(8)
+           << residueNames[i].substr(0, 8) << "  " << std::setw(8)
+           << atomNames[i].substr(0, 8) << std::right
+           << apo::format_fortran_fixed(xyzq[i].x, 20, 10)
+           << apo::format_fortran_fixed(xyzq[i].y, 20, 10)
+           << apo::format_fortran_fixed(xyzq[i].z, 20, 10) << "  " << std::left
+           << std::setw(8) << segmentIdentifiers[i].substr(0, 8) << "  "
+           << std::setw(8) << std::to_string(residueIdentifiers[i]).substr(0, 8)
+           << std::right << apo::format_fortran_fixed(0.0, 20, 10) << '\n';
   }
-  com.x /= totalMass;
-  com.y /= totalMass;
-  com.z /= totalMass;
 
-  for (int i = 0; i < numAtoms; ++i) {
-    velocityMass[i].x -= com.x;
-    velocityMass[i].y -= com.y;
-    velocityMass[i].z -= com.z;
-  }
+  std::ofstream file(filePath);
+  APOCHARMM_REQUIRE(file.is_open(), ApoCharmmErrorCode::Runtime,
+                    "Failed to open coordinate file for writing: " +
+                        filePath.string());
 
-  velocityMass.transferToDevice();
-  */
+  file << output.str();
+  file.flush();
+
+  APOCHARMM_REQUIRE(file.good(), ApoCharmmErrorCode::Runtime,
+                    "Failed to write coordinate file: " + filePath.string());
+
+  return;
 }
 
-void CharmmContext::assignVelocitiesAtTemperature(float temp) {
-  if (numAtoms == -1) {
-    throw std::invalid_argument(
-        "numAtoms = -1 in CharmmContext::assignVelocitiesAtTemperature -- This "
-        "Context object was not initialized properly (no Coordinate given "
-        "?).\n Make sure you used setCoordinates before trying to "
-        "assignVelocities.");
-  }
-  setTemperature(temp);
-  double boltz = charmm::constants::kBoltz * temperature;
+void CharmmContext::linkBackForceManager(void) {
+  this->requireForceManager();
 
-  // std::random_device rd{};
-  //  std::mt19937 gen{rd()};
-  // std::cout << "seed = " << seed << std::endl;
-  std::mt19937 gen{seed};
+  std::shared_ptr<CharmmContext> self = this->weak_from_this().lock();
+  if (self == nullptr)
+    return;
 
-  for (int i = 0; i < numAtoms; i++) {
-    double sd = boltz * velocityMass[i].w;
-    sd = sqrt(sd);
+  m_ForceManager->setContext(self);
 
-    std::normal_distribution<> d(0, sd);
-
-    velocityMass[i].x = d(gen);
-    velocityMass[i].y = d(gen);
-    velocityMass[i].z = d(gen);
-  }
-
-  velocityMass.transferToDevice();
-  removeCenterOfMassMotion();
-
-  float kineticEnergy = 0.0;
-  for (int i = 0; i < numAtoms; ++i) {
-    kineticEnergy += 1.0 / velocityMass[i].w *
-                     (pow(velocityMass[i].x, 2) + pow(velocityMass[i].y, 2) +
-                      pow(velocityMass[i].z, 2));
-  }
-  kineticEnergy *= 0.5;
-  int ndegf = getDegreesOfFreedom();
-
-  // std::cout << "Velocities assigned at temperature " << temp << "\n";
-
-  // std::cout << "dof : " << ndegf << "\n";
-  float backTemp =
-      kineticEnergy / (1 / 2.0 * ndegf * charmm::constants::kBoltz);
-  // std::cout << "calculated temp from ke (host) : " << backTemp << "\n";
-
-  velocityMass.transferToDevice();
-  // std::cout << "calculated temp from ke : " << computeTemperature() <<
-  // "\n";
+  return;
 }
 
-static std::vector<std::string> split(std::string line) {
-  std::stringstream ss(line);
-  std::string atomId, resId, resName, atom, x, y, z;
-  ss >> atomId >> resId >> resName >> atom >> x >> y >> z;
-  std::vector<std::string> content = {atomId, resId, resName, atom, x, y, z};
+void CharmmContext::requireCrystalBox(void) const {
+  APOCHARMM_REQUIRE((m_CrystalType == CRYSTAL::CUBIC) ||
+                        (m_CrystalType == CRYSTAL::TETRAGONAL) ||
+                        (m_CrystalType == CRYSTAL::ORTHORHOMBIC),
+                    ApoCharmmErrorCode::NotInitialized,
+                    "Crystal type must be configured before this operation");
 
-  return content;
+  APOCHARMM_REQUIRE(
+      m_HasBoxDimensions && hasValidBoxDimensions(m_BoxDimensions),
+      ApoCharmmErrorCode::NotInitialized,
+      "Crystal box requires exactly 3 finite positive dimensions; observed " +
+          (m_HasBoxDimensions ? describeBoxDimensions(m_BoxDimensions)
+                              : std::string("none")));
+
+  APOCHARMM_REQUIRE(
+      hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
+
+  return;
 }
 
-void CharmmContext::assignVelocitiesFromCHARMMVelocityFile(
-    std::string fileName) {
-  std::ifstream fin(fileName);
+/**
+ * @brief Implements the CHARMM energy table and its print history.
+ *
+ * The table comes from apo::WriteEnergyTable(), the layout of CHARMM's PRINTE.
+ * The helper transfers total potential energy to host, synchronizes and
+ * extracts forces, and computes GRMS as the square root of the sum of squared
+ * force components divided by the atom count.
+ *
+ * The first printed delta is zero. Later deltas are measured relative to the
+ * previous table printed by this context, not relative to the previous force
+ * evaluation.
+ */
+void CharmmContext::printEnergyTable(void) {
+  CudaContainer<double> &potentialEnergy = m_ForceManager->getPotentialEnergy();
+  potentialEnergy.transferToHost(cudaStreamLegacy);
 
-  if (!fin.is_open()) {
-    throw std::invalid_argument("Could not open CHARMM velocity file ");
-    exit(0);
+  const std::shared_ptr<Force<double>> forces = m_ForceManager->getForces();
+  const std::size_t numAtoms = static_cast<std::size_t>(m_NumAtoms);
+
+  std::vector<double> forceX(numAtoms);
+  std::vector<double> forceY(numAtoms);
+  std::vector<double> forceZ(numAtoms);
+
+  forces->getXYZ(forceX.data(), forceY.data(), forceZ.data());
+
+  double squaredGradientNorm = 0.0;
+  for (std::size_t i = 0; i < numAtoms; i++) {
+    squaredGradientNorm +=
+        forceX[i] * forceX[i] + forceY[i] * forceY[i] + forceZ[i] * forceZ[i];
   }
 
-  std::string line;
-  //  comment lines
-  while (1) {
-    std::getline(fin, line);
-    if (line[0] != '*')
-      break;
-  }
+  apo::EnergyProperties properties;
+  properties.potentialEnergy = potentialEnergy[0];
+  properties.energyChange =
+      m_HasPreviousPrintedPotentialEnergy
+          ? properties.potentialEnergy - m_PreviousPrintedPotentialEnergy
+          : 0.0;
+  properties.gradientRms =
+      std::sqrt(squaredGradientNorm / static_cast<double>(numAtoms));
 
-  int nAtoms = std::stoul(line);
-  assert(nAtoms == numAtoms);
+  std::ostringstream output;
+  apo::WriteEnergyTable(output, apo::EnergyTableType::ENER, true,
+                        m_EnergyTableEvaluationCount, 0.0, properties,
+                        m_ForceManager->getEnergyComponents());
 
-  int i = 0;
+  std::cout << output.str() << std::flush;
 
-  std::getline(fin, line);
-  while (i < numAtoms) {
-    if (line.size() == 0) {
-      // std::cerr << "ERROR: Blank line read in " << fileName << "\n.
-      // Exiting\n";
-      throw std::invalid_argument("ERROR: Blank line read in " + fileName +
-                                  "\n. Exiting\n");
-      exit(0);
+  m_PreviousPrintedPotentialEnergy = properties.potentialEnergy;
+  m_HasPreviousPrintedPotentialEnergy = true;
+  m_EnergyTableEvaluationCount++;
+
+  return;
+}
+
+void CharmmContext::syncStateFromForceManager(void) {
+  this->requireForceManager();
+
+  std::shared_ptr<CharmmPSF> psf = m_ForceManager->getPsf();
+  if (psf != nullptr) {
+    const bool needToInitializeAtoms = (m_NumAtoms != psf->getNumAtoms());
+
+    m_Psf = psf;
+    this->setNumAtoms(psf->getNumAtoms());
+
+    if (needToInitializeAtoms) {
+      this->setCharges(psf->getCharges());
+      this->setMasses(psf->getMasses());
+      this->setFixedAtomFlags(psf->getFixedAtomFlags());
     }
-    auto content = split(line);
-    int atomId, resId, resIdInSeg;
-    std::string resName, atomName, segName;
-    float x, y, z, bFactor;
-
-    std::stringstream ss(line);
-    ss >> atomId >> resId >> resName >> atomName >> x >> y >> z >> segName >>
-        resIdInSeg >> bFactor;
-
-    velocityMass[i].x = x;
-    velocityMass[i].y = y;
-    velocityMass[i].z = z;
-
-    std::getline(fin, line);
-    ++i;
   }
 
-  float kineticEnergy = 0.0;
-  for (int i = 0; i < numAtoms; ++i) {
-    kineticEnergy += 1.0 / velocityMass[i].w *
-                     (pow(velocityMass[i].x, 2) + pow(velocityMass[i].y, 2) +
-                      pow(velocityMass[i].z, 2));
-  }
-  kineticEnergy *= 0.5;
-  // int ndegf = numAtoms; // This is only for water molecules
-  int ndegf = getDegreesOfFreedom();
+  std::shared_ptr<CharmmParameters> prm = m_ForceManager->getPrm();
+  if (prm != nullptr)
+    m_Prm = prm;
 
-  std::cout << "dof : " << ndegf << "\n";
-  float backTemp =
-      kineticEnergy / (1 / 2.0 * ndegf * charmm::constants::kBoltz);
-  std::cout << "calculated temp from ke (host) : " << backTemp << "\n";
+  const std::vector<double> &candidateBox = m_ForceManager->getBoxDimensions();
+  APOCHARMM_REQUIRE(
+      !hasValidBoxDimensions(candidateBox) ||
+          hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Box dimensions " + describeBoxDimensions(candidateBox) +
+          " are incompatible with the " + describeCrystalType(m_CrystalType) +
+          " crystal type");
+  m_BoxDimensions = candidateBox;
+  m_HasBoxDimensions = hasValidBoxDimensions(m_BoxDimensions);
 
-  velocityMass.transferToDevice();
-  std::cout << "calculated temp from ke : " << computeTemperature() << "\n";
+  m_Pbc = m_ForceManager->getPeriodicBoundaryCondition();
+  m_HasPbc = true;
+
+  return;
 }
 
-void CharmmContext::assignVelocities(const std::vector<double> velIn) {
-  assert(velIn.size() == numAtoms * 3);
-  for (int i = 0; i < numAtoms; ++i) {
-    velocityMass[i].x = velIn[i * 3];
-    velocityMass[i].y = velIn[i * 3 + 1];
-    velocityMass[i].z = velIn[i * 3 + 2];
-  }
-  velocityMass.transferToDevice();
-}
+void CharmmContext::syncForceManagerFromState(void) {
+  this->requireForceManager();
 
-void CharmmContext::assignVelocities(
-    const std::vector<std::vector<double>> velIn) {
-  assert(velIn.size() == numAtoms);
-  for (int i = 0; i < numAtoms; ++i) {
-    assert(velIn[i].size() == 3);
-    velocityMass[i].x = velIn[i][0];
-    velocityMass[i].y = velIn[i][1];
-    velocityMass[i].z = velIn[i][2];
-  }
-  velocityMass.transferToDevice();
-}
+  if (m_Psf != nullptr)
+    m_ForceManager->setPsf(m_Psf);
+  else {
+    std::shared_ptr<CharmmPSF> psf = m_ForceManager->getPsf();
+    if (psf != nullptr) {
+      const bool needToInitializeAtoms = (m_NumAtoms != psf->getNumAtoms());
 
-CudaContainer<double4> &CharmmContext::getVelocityMass() {
-  return velocityMass;
-}
+      m_Psf = psf;
+      this->setNumAtoms(psf->getNumAtoms());
 
-CudaContainer<double4> &CharmmContext::getCoordinatesCharges() {
-  return coordsCharge;
-}
-
-const CudaContainer<float4> &CharmmContext::getXYZQ(void) const { return xyzq; }
-
-CudaContainer<float4> &CharmmContext::getXYZQ(void) { return xyzq; }
-
-int CharmmContext::getForceStride() const {
-  return forceManager->getForceStride();
-}
-
-// JEG250506: THIS HAS A RACE CONDITION
-/* *
-// Cuda Kernel to compute kinetic energy
-__global__ void
-calculateKineticEnergyKernel(int numAtoms, const double4 *__restrict__ velMass,
-                             double *__restrict__ kineticEnergy) {
-  constexpr int blockSize = 128;
-  __shared__ double sdata[blockSize];
-  int threadId = threadIdx.x;
-  sdata[threadId] = 0.0;
-  size_t index = threadIdx.x + blockDim.x * blockIdx.x;
-
-  if (index == 0)
-    kineticEnergy[0] = 0.0;
-
-  while (index < numAtoms) {
-    sdata[threadId] += 0.5 *
-                       ((velMass[index].x * velMass[index].x) +
-                        (velMass[index].y * velMass[index].y) +
-                        (velMass[index].z * velMass[index].z)) /
-                       velMass[index].w;
-    index += gridDim.x * blockDim.x; // grid stride to load data
+      if (needToInitializeAtoms) {
+        this->setCharges(psf->getCharges());
+        this->setMasses(psf->getMasses());
+      }
+    }
   }
 
-  for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {
-    __syncthreads();
-    if (threadId < s) // parallel sweep reduction
-      sdata[threadId] += sdata[threadId + s];
+  if (m_Prm != nullptr)
+    m_ForceManager->setPrm(m_Prm);
+  else {
+    std::shared_ptr<CharmmParameters> prm = m_ForceManager->getPrm();
+    if (prm != nullptr)
+      m_Prm = prm;
   }
 
-  if (threadId == 0)
-    atomicAdd(kineticEnergy, sdata[0]);
+  if (m_HasBoxDimensions) {
+    APOCHARMM_REQUIRE(
+        hasCompatibleCrystalDimensions(m_BoxDimensions, m_CrystalType),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions " + describeBoxDimensions(m_BoxDimensions) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
+    m_ForceManager->setBoxDimensions(m_BoxDimensions);
+  } else {
+    const std::vector<double> &candidateBox =
+        m_ForceManager->getBoxDimensions();
+    APOCHARMM_REQUIRE(
+        !hasValidBoxDimensions(candidateBox) ||
+            hasCompatibleCrystalDimensions(candidateBox, m_CrystalType),
+        ApoCharmmErrorCode::InvalidArgument,
+        "Box dimensions " + describeBoxDimensions(candidateBox) +
+            " are incompatible with the " + describeCrystalType(m_CrystalType) +
+            " crystal type");
+    m_BoxDimensions = candidateBox;
+    m_HasBoxDimensions = hasValidBoxDimensions(m_BoxDimensions);
+  }
+
+  if (m_HasPbc)
+    m_ForceManager->setPeriodicBoundaryCondition(m_Pbc);
+  else {
+    m_Pbc = m_ForceManager->getPeriodicBoundaryCondition();
+    m_HasPbc = true;
+  }
+
+  return;
 }
 
-void CharmmContext::calculateKineticEnergy() {
-  int numThreads = 128; // this is the blockSize
-  int numBlocks = 64;
-
-  calculateKineticEnergyKernel<<<numBlocks, numThreads>>>(
-      numAtoms, velocityMass.getDeviceArray().data(),
-      kineticEnergy.getDeviceArray().data());
-
-  cudaCheck(cudaDeviceSynchronize()); // TODO fix this
+bool CharmmContext::hasCompleteForceManagerState(void) const {
+  return ((m_ForceManager != nullptr) && (m_Psf != nullptr) &&
+          (m_Prm != nullptr) && (m_HasBoxDimensions) &&
+          (hasValidBoxDimensions(m_BoxDimensions)));
 }
-* */
+
+void CharmmContext::initializeForceManagerIfReady(void) {
+  if (m_ForceManager == nullptr)
+    return;
+
+  if (m_ForceManager->isInitialized())
+    return;
+
+  if (!this->hasCompleteForceManagerState())
+    return;
+
+  m_ForceManager->initialize();
+  this->syncStateFromForceManager();
+
+  return;
+}
+
+void CharmmContext::requirePsf(void) const {
+  APOCHARMM_REQUIRE(m_Psf != nullptr, ApoCharmmErrorCode::NotInitialized,
+                    "CharmmPSF is not set");
+  return;
+}
+
+void CharmmContext::requireForceManager(void) const {
+  APOCHARMM_REQUIRE(m_ForceManager != nullptr,
+                    ApoCharmmErrorCode::NotInitialized,
+                    "ForceManager is not set");
+  return;
+}
+
+void CharmmContext::requireInitializedForceManager(void) const {
+  this->requireForceManager();
+
+  APOCHARMM_REQUIRE(m_ForceManager->isInitialized(),
+                    ApoCharmmErrorCode::NotInitialized,
+                    "ForceManager is not initialized");
+
+  return;
+}
+
+/**
+ * @brief Implements the context-to-force-manager setup transition.
+ *
+ * A present manager first receives a weak backlink when possible. Complete
+ * state then triggers one initialization transition. Every initialized state
+ * recomputes degree-of-freedom accounting, and a transition that occurs after
+ * coordinates were supplied performs one image-centering and neighbor-list
+ * rebuild.
+ *
+ * The `forceManagerWasInitialized` and
+ * `forceManagerWasInitializedHere` flags prevent the initialization path from
+ * rebuilding the neighbor list twice.
+ */
+void CharmmContext::finalizeSetupIfReady(void) {
+  if (m_ForceManager == nullptr)
+    return;
+
+  const bool forceManagerWasInitialized = m_ForceManager->isInitialized();
+
+  if (!m_ForceManager->hasCharmmContext())
+    this->linkBackForceManager();
+
+  this->initializeForceManagerIfReady();
+
+  const bool forceManagerWasInitializedHere =
+      (!forceManagerWasInitialized && m_ForceManager->isInitialized());
+
+  if (m_ForceManager->isInitialized())
+    this->useHolonomicConstraints(m_UsingHolonomicConstraints);
+
+  // The first neighbor list after the initialization is context set-up. Later
+  // calls, such as the piston's box update in every step, take other branches.
+  if (forceManagerWasInitializedHere && m_HasCoordinates) {
+    const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+    this->resetNeighborList();
+  }
+
+  return;
+}
+
+void CharmmContext::setFixedAtomFlags(const std::vector<int> &fixedAtomFlags) {
+  APOCHARMM_REQUIRE(
+      fixedAtomFlags.size() == static_cast<std::size_t>(m_NumAtoms),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Fixed-atom flag count mismatch; expected " + std::to_string(m_NumAtoms) +
+          ", observed " + std::to_string(fixedAtomFlags.size()));
+
+  std::vector<int> flags(fixedAtomFlags.size(), 0);
+  int numFixedAtoms = 0;
+  for (std::size_t i = 0; i < fixedAtomFlags.size(); i++) {
+    if (fixedAtomFlags[i] != 0) {
+      flags[i] = 1;
+      numFixedAtoms++;
+    }
+  }
+
+  m_FixedAtomFlags.set(flags);
+  m_NumFixedAtoms = numFixedAtoms;
+  m_FixedAtomsRevision++;
+
+  return;
+}
 
 __global__ static void
-CalculateKineticEnergyKernel(double *__restrict__ kineticEnergy,
-                             const double4 *__restrict__ velMass,
-                             const int numAtoms) {
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+ZeroFixedAtomForcesKernel(double *__restrict__ forces, const int forceStride,
+                          const int *__restrict__ fixedAtomFlags,
+                          const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
   const int stride = gridDim.x * blockDim.x;
 
-  double ke = 0.0;
-  for (int i = idx; i < numAtoms; i += stride) {
-    ke += 0.5 *
-          ((velMass[i].x * velMass[i].x) + (velMass[i].y * velMass[i].y) +
-           (velMass[i].z * velMass[i].z)) /
-          velMass[i].w;
+  for (int i = index; i < numAtoms; i += stride) {
+    if (fixedAtomFlags[i] != 0) {
+      forces[0 * forceStride + i] = 0.0;
+      forces[1 * forceStride + i] = 0.0;
+      forces[2 * forceStride + i] = 0.0;
+    }
   }
-
-  ke = BlockReduceSum<double>(ke);
-
-  if (threadIdx.x == 0)
-    atomicAdd(kineticEnergy, ke);
 
   return;
 }
 
-void CharmmContext::calculateKineticEnergy(void) {
-  cudaCheck(
-      cudaMemset(static_cast<void *>(kineticEnergy.getDeviceArray().data()), 0,
-                 sizeof(double)));
-  CalculateKineticEnergyKernel<<<1, 1024>>>(
-      kineticEnergy.getDeviceArray().data(),
-      velocityMass.getDeviceArray().data(), numAtoms);
+void CharmmContext::zeroFixedAtomForces(void) {
+  if (m_NumFixedAtoms == 0)
+    return;
 
-  cudaCheck(cudaDeviceSynchronize());
+  constexpr int numThreads = 256;
+  const int numBlocks = (m_NumAtoms + numThreads - 1) / numThreads;
 
-  return;
-}
-
-double CharmmContext::getKineticEnergy() {
-  calculateKineticEnergy();
-  kineticEnergy.transferFromDevice();
-  return kineticEnergy.getHostArray()[0];
-}
-
-float CharmmContext::computeTemperature() {
-  // auto kineticEnergy = calculateKineticEnergy();
-  if (numAtoms == -1 || velocityMass.size() == 0) {
-    throw std::invalid_argument(
-        "No atoms in the system -- coordinates have not been loaded and/or "
-        "velocities not assigned.");
-  }
-  double ke = getKineticEnergy();
-  int numDegreesOfFreedom = getDegreesOfFreedom();
-  return ke / (0.5 * numDegreesOfFreedom * charmm::constants::kBoltz);
-}
-
-void CharmmContext::setPeriodicBoundaryCondition(const PBC _pbc) {
-  forceManager->setPeriodicBoundaryCondition(_pbc);
-  resetNeighborList();
-}
-
-PBC CharmmContext::getPeriodicBoundaryCondition() {
-  return forceManager->getPeriodicBoundaryCondition();
-}
-
-const std::vector<double> &CharmmContext::getBoxDimensions(void) const {
-  return forceManager->getBoxDimensions();
-}
-
-std::vector<double> &CharmmContext::getBoxDimensions(void) {
-  return forceManager->getBoxDimensions();
-}
-
-void CharmmContext::setBoxDimensions(const std::vector<double> &boxDimensions) {
-  forceManager->setBoxDimensions(boxDimensions);
-}
-
-std::vector<Bond> CharmmContext::getBonds() {
-  return forceManager->getPsf()->getBonds();
-}
-
-int CharmmContext::getDegreesOfFreedom() { return numDegreesOfFreedom; }
-
-void CharmmContext::calculatePotentialEnergy(bool reset, bool print) {
-  forceManager->calcForce(xyzq.getDeviceArray().data(), reset, true, true);
-  return;
-}
-CudaContainer<double> &CharmmContext::getPotentialEnergy() {
-  return forceManager->getPotentialEnergy();
-}
-
-double CharmmContext::getVolume() const {
-  auto boxSize = forceManager->getBoxDimensions();
-  double boxx = boxSize[0];
-  double boxy = boxSize[1];
-  double boxz = boxSize[2];
-
-  return boxx * boxy * boxz;
-}
-
-// calculate Kinetic component to the pressure
-static __global__ void
-calculateKineticKernel(int numAtoms, const double4 *__restrict__ velMass,
-                       double *accumulant) {
-  // TODO : convert this to a logn summation like KE in charmmcontext
-  constexpr int blockSize = 128 * 9;
-  __shared__ double sdata[blockSize];
-  int threadId = threadIdx.x;
-
-  for (int i = 0; i < 9; ++i)
-    sdata[9 * threadId + i] = 0.0;
-
-  int index = threadIdx.x + blockIdx.x * blockDim.x;
-
-  for (int i = index; i < numAtoms; i += blockDim.x)
-    if (index < numAtoms) {
-      double rvc = 0.5 / velMass[index].w;
-      sdata[threadId + 0] = rvc * velMass[i].x * velMass[i].x;
-      sdata[threadId + 1] = rvc * velMass[i].x * velMass[i].y;
-      sdata[threadId + 2] = rvc * velMass[i].x * velMass[i].z;
-      sdata[threadId + 3] = rvc * velMass[i].y * velMass[i].x;
-      sdata[threadId + 4] = rvc * velMass[i].y * velMass[i].y;
-      sdata[threadId + 5] = rvc * velMass[i].y * velMass[i].z;
-      sdata[threadId + 6] = rvc * velMass[i].z * velMass[i].x;
-      sdata[threadId + 7] = rvc * velMass[i].z * velMass[i].y;
-      sdata[threadId + 8] = rvc * velMass[i].z * velMass[i].z;
-    }
-
-  for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {
-    __syncthreads();
-    if (threadId < s) {
-      sdata[threadId + 0] += sdata[threadId + s * 9 + 0];
-      sdata[threadId + 1] += sdata[threadId + s * 9 + 1];
-      sdata[threadId + 2] += sdata[threadId + s * 9 + 2];
-      sdata[threadId + 3] += sdata[threadId + s * 9 + 3];
-      sdata[threadId + 4] += sdata[threadId + s * 9 + 4];
-      sdata[threadId + 5] += sdata[threadId + s * 9 + 5];
-      sdata[threadId + 6] += sdata[threadId + s * 9 + 6];
-      sdata[threadId + 7] += sdata[threadId + s * 9 + 7];
-      sdata[threadId + 8] += sdata[threadId + s * 9 + 8];
-    }
-  }
-
-  if (threadId == 0) {
-#pragma unroll
-    for (int i = 0; i < 9; i++)
-      atomicAdd(accumulant + i, sdata[i]);
-  }
-}
-
-void CharmmContext::computePressure() {
-  auto ke = getKineticEnergy();
-
-  // TODO : put this a separate stream
-  // TODO: the kinetic component computed here is wrong (accumulates over
-  // time.)
-  calculateKineticKernel<<<1, 1024>>>(
-      numAtoms, velocityMass.getDeviceArray().data(),
-      virialKineticEnergyTensor.getDeviceArray().data());
-
-  cudaCheck(cudaDeviceSynchronize());
-
-  auto vcell = charmm::constants::patmos / getVolume();
-  // std::cout << "[CTX] vcell : " << vcell << "\n";
-
-  // TODO : calculate the non-diagonal entries
-
-  // get the virial from force manager
-  auto virial = forceManager->getVirial();
-  virial.transferFromDevice();
-
-  virialKineticEnergyTensor.transferFromDevice();
-
-  for (int i = 0; i < 9; ++i) {
-    pressure[i] = (2.0 * virialKineticEnergyTensor.getHostArray()[i] +
-                   virial.getHostArray()[i]) /
-                  vcell;
-  }
-
-  /* Debug printing
-    std::cout << "-------------------------------" << std::endl;
-    std::cout << "[CTX] Pressure" << std::endl;
-    int k = 0;
-    for (int i = 0; i < 3; i++) {
-      std::cout << "[CTX] ";
-      for (int j = 0; j < 3; j++)
-        std::cout <<  pressure[k++] << " ";
-      std::cout << "\n";
-    }
-    std::cout << "[CTX] virialKineticEnergyTensor " << std::endl;
-    k=0;
-    for (int i = 0; i < 3; i++) {
-      std::cout << "[CTX] ";
-      for (int j = 0; j < 3; j++)
-        std::cout <<  virialKineticEnergyTensor.getHostArray()[k++] << " ";
-      std::cout << "\n";
-    }
-
-    std::cout << "[CTX] virial " << std::endl;
-    k=0;
-    for (int i = 0; i < 3; i++) {
-      std::cout << "[CTX] ";
-      for (int j = 0; j < 3; j++)
-        std::cout <<  virial.getHostArray()[k++] << " ";
-      std::cout << "\n";
-    }
-    std::cout << "[CTX] vcell: " << vcell << "\n";
-  */
-
-  pressure.transferToDevice();
+  cudaCheckLaunch(
+      ZeroFixedAtomForcesKernel<<<numBlocks, numThreads, 0, cudaStreamLegacy>>>(
+          m_ForceManager->getForces()->xyz(), this->getForceStride(),
+          m_FixedAtomFlags.getDeviceArray().data(), m_NumAtoms));
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return;
 }
-
-CudaContainer<double> &CharmmContext::getVirial() {
-  return forceManager->getVirial();
-}
-
-CudaContainer<int4> CharmmContext::getWaterMolecules() {
-  return forceManager->getPsf()->getWaterMolecules();
-}
-
-CudaContainer<int4> CharmmContext::getShakeAtoms() {
-  return forceManager->getShakeAtoms();
-}
-
-CudaContainer<float4> CharmmContext::getShakeParams() {
-  return forceManager->getShakeParams();
-}
-
-void CharmmContext::useHolonomicConstraints(bool set) {
-  usingHolonomicConstraints = set;
-  int ndegf = numAtoms * 3;
-  auto pbc = forceManager->getPeriodicBoundaryCondition();
-  if (pbc == PBC::P1) {
-    ndegf -= 3;
-  } else if (pbc == PBC::P21) {
-    ndegf -= 1;
-  } else {
-  }
-
-  if (usingHolonomicConstraints) {
-    ndegf -= getWaterMolecules().size() * 3;
-    int numShakeConstraints = 0;
-    auto shakeAtoms = forceManager->getShakeAtoms().getHostArray();
-    for (int i = 0; i < shakeAtoms.size(); ++i) {
-      ++numShakeConstraints;
-      if (shakeAtoms[i].z != -1)
-        ++numShakeConstraints;
-      if (shakeAtoms[i].w != -1)
-        ++numShakeConstraints;
-    }
-    ndegf -= numShakeConstraints;
-  }
-
-  // TODO : other restraints need to be accounted for as well
-  numDegreesOfFreedom = ndegf;
-}
-
-void CharmmContext::orient() {}
-
-void CharmmContext::setForceManager(std::shared_ptr<ForceManager> fm) {
-  forceManager = fm;
-}
-
-void CharmmContext::linkBackForceManager() {
-  forceManager->setCharmmContext(shared_from_this());
-}
-
-void CharmmContext::writeCrd(std::string fileName) {
-
-  std::ofstream fout(fileName);
-
-  if (!fout.is_open()) {
-    throw std::invalid_argument("ERROR! Can't open the crd file to write \n");
-  }
-}
-
-/* *
-void CharmmContext::readRestart(std::string fileName) {
-  std::ifstream restartFile(fileName);
-  std::string line, sectionString = "!VX";
-
-  if (!restartFile.is_open()) {
-    throw std::invalid_argument("ERROR: Cannot open the file " + fileName +
-                                "\nExiting\n");
-    exit(0);
-  }
-
-  // find numAtoms
-  int lineCount = 0;
-  while (std::getline(restartFile, line)) {
-    lineCount++;
-    if (line.find(sectionString) != std::string::npos) {
-      break;
-    }
-  }
-  numAtoms = (lineCount - 3);
-  restartFile.clear();
-  restartFile.seekg(0);
-
-  if (numAtoms == -1) {
-    throw std::invalid_argument("ERROR: numAtoms is still -1.\n");
-  }
-
-  // First line SHOULD BE a comment saying !XOLD, YOLD, ZOLD
-  std::getline(restartFile, line);
-
-  // Extract the positions to a float3 vector, then create a CharmmCrd file
-  // from it
-  std::vector<double4> crds(numAtoms);
-
-  for (int i = 0; i < numAtoms; i++) {
-    std::getline(restartFile, line);
-    std::stringstream ss(line);
-    crds[i] = make_double4(0.0, 0.0, 0.0, 0.0);
-    ss >> crds[i].x >> crds[i].y >> crds[i].z;
-  }
-  this->setCoordinates(crds);
-
-  // Pass the blank line & the comment-title line
-  std::getline(restartFile, line);
-  std::getline(restartFile, line);
-  double vx, vy, vz;
-  // Extract the velocities
-  for (int count = 0; count < numAtoms; count++) {
-    std::getline(restartFile, line);
-    std::stringstream ss(line);
-    ss >> vx >> vy >> vz;
-    // Save somewhere !
-    double4 vm = velocityMass[count];
-    vm.x = vx;
-    vm.y = vy;
-    vm.z = vz;
-    velocityMass[count] = vm;
-  }
-  velocityMass.transferToDevice();
-
-  // Find the box dimension line
-  while (std::getline(restartFile, line)) {
-    if (line.find("!BOXX") != std::string::npos) {
-      break;
-    }
-  }
-  if (std::getline(restartFile, line)) {
-    std::stringstream ss(line);
-    ss >> x >> y >> z;
-    setBoxDimensions({x, y, z});
-  }
-}
-* */
-
-int CharmmContext::getNumDegreesOfFreedom() { return numDegreesOfFreedom; }
-
-void CharmmContext::setLogger() {
-  logger = std::make_shared<Logger>(shared_from_this());
-  hasLogger = true;
-}
-void CharmmContext::setLogger(std::string logFileName) {
-  logger = std::make_shared<Logger>(shared_from_this(), logFileName);
-  hasLogger = true;
-}
-
-std::shared_ptr<Logger> CharmmContext::getLogger() {
-  if (not hasLogger) {
-    throw std::invalid_argument("ERROR: Logger not set. \n");
-  }
-  return logger;
-}
-
-bool CharmmContext::hasLoggerSet() const { return hasLogger; }

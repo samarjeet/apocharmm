@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -1289,35 +1289,36 @@ CudaNeighborListBuild<tilesize>::CudaNeighborListBuild(const int n_int_zone_max,
     : n_int_zone_max(n_int_zone_max), izoneStart(izoneStart),
       izoneEnd(izoneEnd) {
   this->init();
-  load(filename);
+  try {
+    load(filename);
+  } catch (...) {
+    this->dealloc();
+    throw;
+  }
 }
 
 //
 // Class destructor
 //
 template <int tilesize>
-CudaNeighborListBuild<tilesize>::~CudaNeighborListBuild() {
-  if (tile_excl != NULL)
-    deallocate<tile_excl_t<tilesize>>(&tile_excl);
-  if (ientry_raw != NULL)
-    deallocate<ientry_t>(&ientry_raw);
-  if (ientry != NULL)
-    deallocate<ientry_t>(&ientry);
-  if (tile_indj != NULL)
-    deallocate<int>(&tile_indj);
-  if (exclAtomHeap != NULL)
-    deallocate<int>(&exclAtomHeap);
-  deallocate<int>(&bucketPos);
-  if (bucketIndex != NULL)
-    deallocate<int>(&bucketIndex);
+CudaNeighborListBuild<tilesize>::~CudaNeighborListBuild() noexcept {
+  this->dealloc();
+}
+
+template <int tilesize>
+void CudaNeighborListBuild<tilesize>::dealloc(void) noexcept {
+  deallocate_noexcept<tile_excl_t<tilesize>>(&tile_excl);
+  deallocate_noexcept<ientry_t>(&ientry_raw);
+  deallocate_noexcept<ientry_t>(&ientry);
+  deallocate_noexcept<int>(&tile_indj);
+  deallocate_noexcept<int>(&exclAtomHeap);
+  deallocate_noexcept<int>(&bucketPos);
+  deallocate_noexcept<int>(&bucketIndex);
 #ifdef USE_SPARSE
   // Sparse
-  if (pairs != NULL)
-    deallocate<pairs_t<tilesize>>(&pairs);
-  if (ientry_sparse != NULL)
-    deallocate<ientry_t>(&ientry_sparse);
-  if (tile_indj_sparse != NULL)
-    deallocate<int>(&tile_indj_sparse);
+  deallocate_noexcept<pairs_t<tilesize>>(&pairs);
+  deallocate_noexcept<ientry_t>(&ientry_sparse);
+  deallocate_noexcept<int>(&tile_indj_sparse);
 #endif
 }
 
@@ -2076,7 +2077,7 @@ void CudaNeighborListBuild<tilesize>::test_build(
               // if (abs(npair_tile1 - npair_tile2) > 0) {
               if (!compare<tilesize>(tileinfo, tileinfo2, ijvec)) {
                 bool ok = true;
-                for (int k = 0; k < ijvec.size(); k++) {
+                for (std::size_t k = 0; k < ijvec.size(); k++) {
                   int it = ijvec.at(k).x;
                   int jt = ijvec.at(k).y;
                   tileinfo_t tileinfo_val;
@@ -2111,7 +2112,7 @@ void CudaNeighborListBuild<tilesize>::test_build(
                 // fprintf(stderr,"tileinfo2:\n");
                 // print_excl<tilesize>(tileinfo2);
 
-                for (int k = 0; k < ijvec.size(); k++) {
+                for (std::size_t k = 0; k < ijvec.size(); k++) {
                   int it = ijvec.at(k).x;
                   int jt = ijvec.at(k).y;
 
@@ -2383,7 +2384,8 @@ void CudaNeighborListBuild<tilesize>::build_excl(
   unsigned int base_tid = 0;
 
   while (nblock_tot != 0) {
-    int nblock = (nblock_tot > max_nblock) ? max_nblock : nblock_tot;
+    int nblock =
+        (nblock_tot > static_cast<int>(max_nblock)) ? max_nblock : nblock_tot;
     nblock_tot -= nblock;
 
     build_excl_kernel<tilesize><<<nblock, nthread, shmem_size, stream>>>(
@@ -2698,7 +2700,7 @@ void CudaNeighborListBuild<tilesize>::load(const char *filename) {
     }
 
     file.close();
-  } catch (std::ifstream::failure e) {
+  } catch (const std::ifstream::failure &e) {
     // std::cerr << "Error opening/reading/closing file " << filename <<
     // std::endl;
     std::stringstream invalar;

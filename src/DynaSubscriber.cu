@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -10,210 +10,265 @@
 
 #include "DynaSubscriber.h"
 
+#include "ApoCharmmError.h"
+#include "CharmmContext.h"
+#include "Crystal.h"
+#include "CudaContainer.h"
 #include "CudaLangevinPistonIntegrator.h"
-#include "CudaLangevinThermostatIntegrator.h"
 #include "CudaLeapFrogIntegrator.h"
-#include "CudaNoseHooverThermostatIntegrator.h"
-#include "CudaVMMSVelocityVerletIntegrator.h"
+#include "CudaNoseHooverIntegrator.h"
 #include "CudaVelocityVerletIntegrator.h"
-#include "CudaVerletIntegrator.h"
+#include "EnergyTable.h"
+#include "ForceManager.h"
+#include "cuda_utils.h"
+#include "gpu_utils.h"
+#include "str_utils.h"
 
-#include <iomanip>
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <string>
+#include <string_view>
+#include <vector>
 
-#include <iostream> // TEMP
-
-DynaSubscriber::DynaSubscriber(const std::string &fileName)
-    : Subscriber(fileName) {
-  m_HasWrittenHeader = false;
+// Without a file path, the blocks go to standard output.
+DynaSubscriber::DynaSubscriber(void) : Subscriber() {
+  this->setReportFrequency(10);
 }
 
-DynaSubscriber::DynaSubscriber(const std::string &fileName,
+DynaSubscriber::DynaSubscriber(const int reportFrequency) : Subscriber() {
+  this->setReportFrequency(reportFrequency);
+}
+
+// CHARMM prints DYNA> lines every NPRINT = 10 steps by default.
+DynaSubscriber::DynaSubscriber(const std::filesystem::path &filePath)
+    : Subscriber(filePath, 10) {}
+
+DynaSubscriber::DynaSubscriber(const std::filesystem::path &filePath,
                                const int reportFrequency)
-    : Subscriber(fileName, reportFrequency) {
-  m_HasWrittenHeader = false;
-}
+    : Subscriber(filePath, reportFrequency) {}
 
-DynaSubscriber::~DynaSubscriber(void) {
-  m_FileStream.flush();
-  m_FileStream.close();
-}
+bool DynaSubscriber::needsEnergies(void) const { return true; }
+
+bool DynaSubscriber::needsPressure(void) const { return true; }
 
 void DynaSubscriber::update(void) {
-  if (!m_HasWrittenHeader)
-    this->writeHeader();
-  if (m_Integrator == nullptr) {
-    throw std::invalid_argument("DynaSubscriber has not been subscribed to"
-                                " an integrator!");
-  }
+  this->writeBlock();
+  return;
+}
 
-  auto lp =
-      std::dynamic_pointer_cast<CudaLangevinPistonIntegrator>(m_Integrator);
-  auto lt =
-      std::dynamic_pointer_cast<CudaLangevinThermostatIntegrator>(m_Integrator);
-  auto lf = std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(m_Integrator);
-  auto nht = std::dynamic_pointer_cast<CudaNoseHooverThermostatIntegrator>(
-      m_Integrator);
-  auto vv =
-      std::dynamic_pointer_cast<CudaVelocityVerletIntegrator>(m_Integrator);
-  auto v = std::dynamic_pointer_cast<CudaVerletIntegrator>(m_Integrator);
-  auto vmmsvv =
-      std::dynamic_pointer_cast<CudaVMMSVelocityVerletIntegrator>(m_Integrator);
+void DynaSubscriber::onPropagationStart(const unsigned long long int startStep,
+                                        const int numSteps) {
+  static_cast<void>(startStep);
+  static_cast<void>(numSteps);
 
-  if (lp != nullptr) { // CudaLangevinPistonIntegrator
-    int iStep = lp->getCurrentPropagatedStep() + 1;
-    double iTime =
-        static_cast<double>(iStep) * static_cast<double>(lp->getTimeStep());
-    double totke = m_CharmmContext->getKineticEnergy();
-    CudaContainer<double> totpecc = m_CharmmContext->getPotentialEnergy();
-    totpecc.transferFromDevice();
-    double totpe = totpecc.getHostArray()[0];
-    float temp = m_CharmmContext->computeTemperature();
-    // double pressi = lp->getInstantaneousPressureScalar();
-    double pressi = 0.0;
-
-    // Calculate volume
-    std::vector<double> boxDims = m_CharmmContext->getBoxDimensions();
-    double volu = -9999.9999;
-    // switch (lp->getCrystalType()) {
-    CRYSTAL c = CRYSTAL::CUBIC;
-    switch (c) {
-    case CRYSTAL::CUBIC:
-      volu = boxDims[0] * boxDims[0] * boxDims[0];
-      break;
-    case CRYSTAL::TETRAGONAL:
-      volu = boxDims[0] * boxDims[0] * boxDims[1];
-      break;
-    case CRYSTAL::ORTHORHOMBIC:
-      volu = boxDims[0] * boxDims[1] * boxDims[2];
-      break;
-    default:
-      break;
-    }
-
-    std::shared_ptr<ForceManager> fm = m_CharmmContext->getForceManager();
-    std::map<std::string, double> energyDecompositionMap =
-        fm->getEnergyComponents();
-    double bond = energyDecompositionMap["bond"];
-    double angl = energyDecompositionMap["angle"];
-    double urey = energyDecompositionMap["ureyb"];
-    double dihe = energyDecompositionMap["dihe"];
-    double impr = energyDecompositionMap["imdihe"];
-    double vdwl = energyDecompositionMap["vdw"];
-    double elec = energyDecompositionMap["elec"];
-    double ewks = energyDecompositionMap["ewks"];
-    double ewse = energyDecompositionMap["ewse"];
-    double ewex = energyDecompositionMap["ewex"];
-    CudaContainer<double> viricc = fm->getVirial();
-    viricc.transferFromDevice();
-    double viri = viricc.getHostArray()[0];
-
-    m_FileStream << "DYNA>" << std::setw(9) << iStep << std::setw(13)
-                 << std::fixed << std::setprecision(5) << iTime << std::setw(13)
-                 << std::fixed << std::setprecision(5) << totpe + totke
-                 << std::setw(13) << std::fixed << std::setprecision(5) << totke
-                 << std::setw(13) << std::fixed << std::setprecision(5) << totpe
-                 << std::setw(13) << std::fixed << std::setprecision(5) << temp
-                 << "\n";
-    m_FileStream << "DYNA PROP>    " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << "\n";
-    m_FileStream << "DYNA INTERN>  " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << bond << std::setw(13) << std::fixed
-                 << std::setprecision(5) << angl << std::setw(13) << std::fixed
-                 << std::setprecision(5) << urey << std::setw(13) << std::fixed
-                 << std::setprecision(5) << dihe << std::setw(13) << std::fixed
-                 << std::setprecision(5) << impr << "\n";
-    m_FileStream << "DYNA CROSS>   " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << "\n";
-    m_FileStream << "DYNA EXTERN>  " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << vdwl << std::setw(13) << std::fixed
-                 << std::setprecision(5) << elec << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << "\n";
-    m_FileStream << "DYNA EWALD>   " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << ewks << std::setw(13) << std::fixed
-                 << std::setprecision(5) << ewse << std::setw(13) << std::fixed
-                 << std::setprecision(5) << ewex << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << "\n";
-    m_FileStream << "DYNA PRESS>   " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << viri << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << pressi << std::setw(13)
-                 << std::fixed << std::setprecision(5) << volu << "\n";
-    m_FileStream << "DYNA XTLE>                 " << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << std::setw(13) << std::fixed
-                 << std::setprecision(5) << 0.0 << "\n";
-  } else if (lt != nullptr) { // CudaLangevinThermostatIntegrator
-    throw std::invalid_argument("DynaSubscriber::ERROR: Langevin Thermostat "
-                                "Integrator is not supported!\n");
-  } else if (lf != nullptr) { // CudaLeapFrogIntegrator
-    throw std::invalid_argument(
-        "DynaSubscriber::ERROR: Leap Frog Integrator is not supported!\n");
-  } else if (nht != nullptr) { // CudaNoseHooverThermostatIntegrator
-    throw std::invalid_argument("DynaSubscriber::ERROR: Nose-Hoover Thermostat "
-                                "Integrator is not supported!\n");
-  } else if (vv != nullptr) { // CudaVelocityVerletIntegrator
-    throw std::invalid_argument("DynaSubscriber::ERROR: Velocity Verlet "
-                                "Integrator is not supported!\n");
-  } else if (v != nullptr) { // CudaVerletIntegrator
-    throw std::invalid_argument(
-        "DynaSubscriber::ERROR: Verlet Integrator is not supported!\n");
-  } else if (vmmsvv != nullptr) { // CudaVMMSVelocityVerletIntegrator
-    throw std::invalid_argument("DynaSubscriber::ERROR: VMMS Velocity Verlet "
-                                "Integrator is not supported!\n");
-  } else
-    std::cout << "DynaSubscriber::WARNING: Unrecogonized integrator!"
-              << std::endl;
-
-  m_FileStream
-      << " ----------       ---------    ---------    ---------    ---------"
-      << "    ---------\n"
-      << std::endl;
+  // An empty origin marks a new run.
+  if (!m_StartStep.has_value())
+    this->writeBlock();
 
   return;
 }
 
-void DynaSubscriber::writeHeader(void) {
-  m_FileStream
-      << "DYNA DYN: Step         Time      TOTEner        TOTKe       ENERgy"
-      << "  TEMPerature\n";
-  m_FileStream
-      << "DYNA PROP:             GRMS      HFCTote        HFCKe       EHFCor"
-      << "        VIRKe\n";
-  m_FileStream
-      << "DYNA INTERN:          BONDs       ANGLes       UREY-b    DIHEdrals"
-      << "    IMPRopers\n";
-  m_FileStream
-      << "DYNA CROSS:           CMAPs        PMF1D        PMF2D        PRIMO"
-      << "             \n";
-  m_FileStream
-      << "DYNA EXTERN:        VDWaals         ELEC       HBONds          ASP"
-      << "         USER\n";
-  m_FileStream
-      << "DYNA EWALD:          EWKSum       EWSElf       EWEXcl       EWQCor"
-      << "       EWUTil\n";
-  m_FileStream
-      << "DYNA PRESS:            VIRE         VIRI       PRESSE       PRESSI"
-      << "       VOLUme\n";
-  m_FileStream
-      << "DYNA XTLE:                       XTLTe         SURFtension  XTLPe "
-      << "       XTLtemp\n";
-  m_FileStream
-      << " ----------       ---------    ---------    ---------    ---------"
-      << "    ---------\n";
+template <int blockSize>
+__global__ static void
+SquaredForcePartialSumsKernel(double *__restrict__ squaredForcePartialSums,
+                              const double *__restrict__ forces,
+                              const int forceStride, const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
 
-  m_HasWrittenHeader = true;
+  double sum[1] = {0.0};
+  for (int i = index; i < numAtoms; i += stride) {
+    const double fx = forces[0 * forceStride + i];
+    const double fy = forces[1 * forceStride + i];
+    const double fz = forces[2 * forceStride + i];
+    sum[0] += fx * fx + fy * fy + fz * fz;
+  }
+
+  StoreTensorPartialSums<blockSize, 1>(squaredForcePartialSums, sum);
+
+  return;
+}
+
+void DynaSubscriber::writeBlock(void) {
+  APOCHARMM_REQUIRE(m_CharmmContext != nullptr,
+                    ApoCharmmErrorCode::NotInitialized,
+                    "DynaSubscriber requires a CharmmContext before update");
+
+  APOCHARMM_REQUIRE(m_Integrator != nullptr, ApoCharmmErrorCode::NotInitialized,
+                    "DynaSubscriber requires an integrator before update");
+
+  // Without a file path, the blocks go to standard output.
+  const bool toStandardOutput = m_FilePath.empty();
+  APOCHARMM_REQUIRE(toStandardOutput || m_FileStream.is_open(),
+                    ApoCharmmErrorCode::NotInitialized,
+                    "DynaSubscriber output file is not open for writing: " +
+                        m_FilePath.string());
+  std::ostream &output =
+      toStandardOutput ? std::cout : static_cast<std::ostream &>(m_FileStream);
+
+  // These integrators compute the energies and the pressure in each step that
+  // ends on a report, so a block never shows stale values.
+  const bool velocityVerlet =
+      (std::dynamic_pointer_cast<CudaVelocityVerletIntegrator>(m_Integrator) !=
+       nullptr);
+  APOCHARMM_REQUIRE(
+      velocityVerlet || std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(
+                            m_Integrator) != nullptr,
+      ApoCharmmErrorCode::NotImplemented,
+      "DynaSubscriber supports only CudaLeapFrogIntegrator, the integrators "
+      "derived from it (CudaLangevinThermostatIntegrator, "
+      "CudaNoseHooverIntegrator, and CudaLangevinPistonIntegrator), and "
+      "CudaVelocityVerletIntegrator");
+  const std::shared_ptr<CudaLangevinPistonIntegrator> piston =
+      std::dynamic_pointer_cast<CudaLangevinPistonIntegrator>(m_Integrator);
+  const std::shared_ptr<CudaNoseHooverIntegrator> noseHoover =
+      std::dynamic_pointer_cast<CudaNoseHooverIntegrator>(m_Integrator);
+
+  CudaContainer<double> &potentialEnergy =
+      m_CharmmContext->getPotentialEnergy();
+  const std::shared_ptr<ForceManager> forceManager =
+      m_CharmmContext->getForceManager();
+  APOCHARMM_REQUIRE(!forceManager->isComposite(),
+                    ApoCharmmErrorCode::NotImplemented,
+                    "DynaSubscriber does not support composite ForceManagers");
+
+  // With the piston, a block also has the crystal parameters.
+  std::string_view crystal;
+  if (piston != nullptr) {
+    switch (m_CharmmContext->getCrystalType()) {
+    case CRYSTAL::CUBIC:
+      crystal = "CUBI";
+      break;
+    case CRYSTAL::TETRAGONAL:
+      crystal = "TETR";
+      break;
+    case CRYSTAL::ORTHORHOMBIC:
+      crystal = "ORTH";
+      break;
+    default:
+      APOCHARMM_THROW(ApoCharmmErrorCode::NotInitialized,
+                      "DynaSubscriber requires a CUBIC, TETRAGONAL, or "
+                      "ORTHORHOMBIC crystal type for the Langevin piston");
+    }
+  }
+
+  const unsigned long long int completedSteps = m_Integrator->getTotNumSteps();
+  const bool startsRun = !m_StartStep.has_value();
+
+  // When propagate() starts a run, the integrator has computed the state the
+  // run starts from. A manual update() reports the latest values the integrator
+  // holds.
+  potentialEnergy.transferToHost(cudaStreamLegacy);
+
+  // The internal virial of the step's pressure, holonomic constraints included.
+  const CudaContainer<double> &virial = m_Integrator->getInternalVirial();
+
+  // The root mean square of the force components.
+  const int numAtoms = m_CharmmContext->getNumAtoms();
+  constexpr int numThreads = 256;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+  CudaContainer<double> squaredForcePartialSums(numBlocks);
+  CudaContainer<double> squaredForceSum(1);
+  cudaCheckLaunch(SquaredForcePartialSumsKernel<numThreads>
+                  <<<numBlocks, numThreads>>>(
+                      squaredForcePartialSums.getDeviceArray().data(),
+                      m_CharmmContext->getForces()->xyz(),
+                      m_CharmmContext->getForceStride(), numAtoms));
+  cudaCheckLaunch(
+      FinalizeTensorPartialSumsKernel<numThreads, 1><<<1, numThreads>>>(
+          squaredForceSum.getDeviceArray().data(),
+          squaredForcePartialSums.getDeviceArray().data(), numBlocks));
+  squaredForceSum.transferToHost(cudaStreamLegacy);
+
+  // The kinetic energy of the estimator that the integrator reports.
+  const CudaContainer<double> &kineticEnergies =
+      m_Integrator->getKineticEnergyEstimators();
+
+  apo::EnergyProperties properties;
+  properties.kineticEnergy =
+      kineticEnergies[m_Integrator->usingLegacyTemperature() ? 1 : 0];
+  properties.potentialEnergy = potentialEnergy[0];
+  properties.totalEnergy =
+      properties.potentialEnergy + properties.kineticEnergy;
+  properties.temperature = m_Integrator->getInstantaneousTemperature();
+  // CHARMM divides by three times the number of free atoms for velocity Verlet
+  // and by the degrees of freedom for the leapfrog integrators. Fixed atoms
+  // have no force in either case.
+  const double numComponents =
+      velocityVerlet
+          ? 3.0 * static_cast<double>(numAtoms -
+                                      m_CharmmContext->getNumFixedAtoms())
+          : static_cast<double>(m_Integrator->getNumDegreesOfFreedom());
+  properties.gradientRms = (numComponents > 0.0)
+                               ? std::sqrt(squaredForceSum[0] / numComponents)
+                               : 0.0;
+  properties.hfcTotalEnergy =
+      m_Integrator->getHighFrequencyCorrectedTotalEnergy();
+  properties.hfcKineticEnergy =
+      m_Integrator->getHighFrequencyCorrectedKineticEnergy();
+  properties.hfcCorrection = m_Integrator->getHighFrequencyCorrection();
+  properties.internalVirial = (virial[0] + virial[4] + virial[8]) / 3.0;
+  properties.virialKineticEnergy =
+      -1.5 * (properties.internalVirial + properties.externalVirial);
+  properties.volume = m_CharmmContext->getVolume();
+  properties.internalPressure =
+      m_Integrator->getInstantaneousPressureScalar()[0];
+
+  const CudaContainer<double> &pressureTensor =
+      m_Integrator->getInstantaneousPressureTensor();
+  if (piston != nullptr) {
+    properties.surfaceTension = m_Integrator->getInstantaneousSurfaceTension();
+    properties.crystalTotalEnergy = piston->getCrystalTotalEnergy();
+    properties.crystalPotentialEnergy = piston->getCrystalPotentialEnergy();
+    properties.crystalTemperature = piston->getCrystalTemperature();
+  } else if (noseHoover != nullptr) {
+    properties.crystalTotalEnergy = noseHoover->getCrystalTotalEnergy();
+    properties.crystalPotentialEnergy = noseHoover->getCrystalPotentialEnergy();
+  }
+
+  const unsigned long long int runStart = m_StartStep.value_or(completedSteps);
+  const double time =
+      m_Integrator->getTimeStep() * static_cast<double>(completedSteps);
+
+  apo::WriteEnergyTable(output, apo::EnergyTableType::DYNA, startsRun,
+                        completedSteps - runStart, time, properties,
+                        forceManager->getEnergyComponents());
+
+  // PRNXTLD (source/image/crystal.F90) writes these lines. apoCHARMM boxes are
+  // orthogonal, and it has no lattice gradient, whose norm prints as zero.
+  if (piston != nullptr) {
+    const std::vector<double> &box = m_CharmmContext->getBoxDimensions();
+    output << " Crystal Parameters : Crystal Type = " << crystal << '\n'
+           << "      DYNA A     = " << apo::format_fortran_fixed(box[0], 10, 5)
+           << " B    = " << apo::format_fortran_fixed(box[1], 10, 5)
+           << " C     = " << apo::format_fortran_fixed(box[2], 10, 5) << '\n'
+           << "      DYNA Alpha = " << apo::format_fortran_fixed(90.0, 10, 5)
+           << " Beta = " << apo::format_fortran_fixed(90.0, 10, 5)
+           << " Gamma = " << apo::format_fortran_fixed(90.0, 10, 5) << '\n'
+           << "      DYNA PIXX =  "
+           << apo::format_fortran_fixed(pressureTensor[0], 10, 2)
+           << " PIYY = " << apo::format_fortran_fixed(pressureTensor[4], 10, 2)
+           << " PIZZ = " << apo::format_fortran_fixed(pressureTensor[8], 10, 2)
+           << '\n'
+           << "      DYNA PIXY =  "
+           << apo::format_fortran_fixed(pressureTensor[1], 10, 2)
+           << " PIXZ = " << apo::format_fortran_fixed(pressureTensor[2], 10, 2)
+           << " PIYZ = " << apo::format_fortran_fixed(pressureTensor[5], 10, 2)
+           << '\n'
+           << "      DYNA Gradient Norm = "
+           << apo::format_fortran_fixed(0.0, 10, 5) << "\n\n";
+  }
+
+  output.flush();
+  APOCHARMM_REQUIRE(output.good(), ApoCharmmErrorCode::Runtime,
+                    "Failed to write DYNA output: " +
+                        (toStandardOutput ? std::string("standard output")
+                                          : m_FilePath.string()));
+
+  m_StartStep = runStart;
 
   return;
 }

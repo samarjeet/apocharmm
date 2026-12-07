@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -40,7 +40,7 @@ public:
            const int ysize, const int zsize, T *ext_data = NULL);
   Matrix3d(const int nx, const int ny, const int nz, const char *filename,
            T *ext_data = NULL);
-  ~Matrix3d();
+  ~Matrix3d() noexcept;
 
   void print_info();
 

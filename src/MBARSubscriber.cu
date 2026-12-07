@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -37,11 +37,11 @@ void MBARSubscriber::update(void) {
   // float4 *xyzqPointer = xyzq->xyzq;
   // tempfm->ForceManagerComposite::calcForce(xyzqPointer, false, true, false);
   // // fm->ForceManagerComposite::calc_force(xyzqPointer, false, true, false);
-  m_CharmmContext->getXYZQ().transferToHost();
   tempfm->ForceManagerComposite::calcForce(
-      m_CharmmContext->getXYZQ().getDeviceArray().data(), false, true, false);
+      m_CharmmContext->getCoordinatesChargesSP().getDeviceArray().data(), false,
+      true, false);
   auto peCC = tempfm->getPotentialEnergy();
-  peCC.transferFromDevice();
+  peCC.transferToHost(cudaStreamLegacy);
 
   for (std::size_t i = 0; i < peCC.getHostArray().size(); i++)
     m_FileStream << std::setw(12) << peCC[i] << "\t";

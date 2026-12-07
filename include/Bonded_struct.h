@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -129,7 +129,8 @@ struct dihelist_t {
 };
 
 struct cmaplist_t {
-  int i1, j1, k1, l1, i2, j2, k2, l2, itype, ishift1, ishift2, ishift3;
+  int i1, j1, k1, l1, i2, j2, k2, l2, itype;
+  int ishift1, ishift2, ishift3, ishift4, ishift5, ishift6;
 };
 
 struct xx14list_t {

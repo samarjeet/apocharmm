@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -21,7 +21,7 @@ ForceManagerComposite::ForceManagerComposite(void) : ForceManager() {
 
 ForceManagerComposite::ForceManagerComposite(
     const std::vector<std::shared_ptr<ForceManager>> &fmList) {
-  for (int i = 0; i < fmList.size(); i++)
+  for (std::size_t i = 0; i < fmList.size(); i++)
     this->addForceManager(fmList[i]);
 }
 
@@ -44,7 +44,7 @@ void ForceManagerComposite::addForceManager(std::shared_ptr<ForceManager> fm) {
   const int numAtoms = m_Psf->getNumAtoms();
 
   if (m_Children.size() > 0)
-    assert(numAtoms == fm->getNumAtoms());
+    assert(numAtoms == fm->getPsf()->getNumAtoms());
 
   m_Children.push_back(fm);
 
@@ -65,45 +65,84 @@ void ForceManagerComposite::addForceManager(std::shared_ptr<ForceManager> fm) {
 }
 
 void ForceManagerComposite::setBoxDimensions(const std::vector<double> &size) {
-  for (auto child : m_Children)
+  ForceManager::setBoxDimensions(size);
+
+  for (const auto &child : m_Children)
     child->setBoxDimensions(size);
+
   return;
 }
 
 void ForceManagerComposite::setKappa(const float kappa) {
-  for (auto child : m_Children)
+  ForceManager::setKappa(kappa);
+
+  for (const auto &child : m_Children)
     child->setKappa(kappa);
+
   return;
 }
 
 void ForceManagerComposite::setCutoff(const float cutoff) {
-  for (auto child : m_Children)
+  ForceManager::setCutoff(cutoff);
+
+  for (const auto &child : m_Children)
     child->setCutoff(cutoff);
+
   return;
 }
 
 void ForceManagerComposite::setCtonnb(const float ctonnb) {
-  for (auto child : m_Children)
+  ForceManager::setCtonnb(ctonnb);
+
+  for (const auto &child : m_Children)
     child->setCtonnb(ctonnb);
+
   return;
 }
 
 void ForceManagerComposite::setCtofnb(const float ctofnb) {
-  for (auto child : m_Children)
+  ForceManager::setCtofnb(ctofnb);
+
+  for (const auto &child : m_Children)
     child->setCtofnb(ctofnb);
+
   return;
 }
 
 void ForceManagerComposite::setFFTGrid(const int nfftx, const int nffty,
                                        const int nfftz) {
-  for (auto child : m_Children)
+  ForceManager::setFFTGrid(nfftx, nffty, nfftz);
+
+  for (const auto &child : m_Children)
     child->setFFTGrid(nfftx, nffty, nfftz);
+
   return;
 }
 
 void ForceManagerComposite::setPmeSplineOrder(const int pmeSplineOrder) {
-  for (auto child : m_Children)
+  ForceManager::setPmeSplineOrder(pmeSplineOrder);
+
+  for (const auto &child : m_Children)
     child->setPmeSplineOrder(pmeSplineOrder);
+
+  return;
+}
+
+void ForceManagerComposite::setPeriodicBoundaryCondition(const PBC pbc) {
+  ForceManager::setPeriodicBoundaryCondition(pbc);
+
+  for (const auto &child : m_Children)
+    child->setPeriodicBoundaryCondition(pbc);
+
+  return;
+}
+
+void ForceManagerComposite::setVdwType(const int vdwType) {
+  ForceManager::setVdwType(vdwType);
+
+  for (const auto &child : m_Children)
+    child->setVdwType(vdwType);
+
   return;
 }
 
@@ -216,6 +255,18 @@ CudaContainer<double> &ForceManagerComposite::getVirial(void) {
 
 bool ForceManagerComposite::isComposite(void) const { return true; }
 
+bool ForceManagerComposite::anchorsSystem(void) const {
+  if (ForceManager::anchorsSystem())
+    return true;
+
+  for (const std::shared_ptr<ForceManager> &child : m_Children) {
+    if (child->anchorsSystem())
+      return true;
+  }
+
+  return false;
+}
+
 float ForceManagerComposite::getLambda(void) const { return m_Lambda; }
 
 int ForceManagerComposite::getCompositeSize(void) const {
@@ -263,13 +314,21 @@ ForceManagerComposite::computeAllChildrenPotentialEnergy(const float4 *xyzq) {
   // Compute potential energy for each child
   for (std::size_t i = 0; i < m_Children.size(); i++) {
     m_Children[i]->calcForce(xyzq, false, true, false);
-    m_Children[i]->getPotentialEnergy().transferFromDevice();
+    m_Children[i]->getPotentialEnergy().transferToHost(cudaStreamLegacy);
     m_ChildrenPotentialEnergy[i] = m_Children[i]->getPotentialEnergy()[0];
     // std::cout << "Child " << i << " potential energy : " <<
     // m_ChildrenPotentialEnergy[i] << std::endl;
   }
   // TODO: this is kind of a hotfix. Not sure this is ideal.
-  m_ChildrenPotentialEnergy.transferToDevice();
+  // The next call writes the host mirror only after its child reads have
+  // synchronized the same stream, which completes this upload.
+  m_ChildrenPotentialEnergy.transferToDeviceAsync(cudaStreamLegacy);
+
+  // JEG261118: Same as the base ForceManager. I don't know if this actually
+  // needs to be here, but I would rather be safe than trying to chase down a
+  // race condition later in life...
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
+
   return m_ChildrenPotentialEnergy;
 }
 
@@ -306,17 +365,16 @@ void ForceManagerComposite::calcForce(const float4 *xyzq, const bool reset,
   cudaStreamSynchronize(*m_CompositeStream);
 
   for (int i = 0; i < numChildren; i++) {
-    m_Children[i]->calcForcePart1(m_XYZQs[i].getDeviceArray().data(), reset,
+    m_Children[i]->calcForcePart1(reset, calcEnergy, calcVirial);
+  }
+
+  for (int i = 0; i < numChildren; i++) {
+    m_Children[i]->calcForcePart2(m_XYZQs[i].getDeviceArray().data(),
                                   calcEnergy, calcVirial);
   }
 
   for (int i = 0; i < numChildren; i++) {
-    m_Children[i]->calcForcePart2(m_XYZQs[i].getDeviceArray().data(), reset,
-                                  calcEnergy, calcVirial);
-  }
-
-  for (int i = 0; i < numChildren; i++) {
-    m_Children[i]->calcForcePart3(m_XYZQs[i].getDeviceArray().data(), reset,
+    m_Children[i]->calcForcePart3(m_XYZQs[i].getDeviceArray().data(),
                                   calcEnergy, calcVirial);
   }
 

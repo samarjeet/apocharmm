@@ -1,3 +1,13 @@
+// BEGINLICENSE
+//
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
+// license, as described in the LICENSE file in the top level directory of this
+// project.
+//
+// Author: Antti-Pekka Hynninen, Samarjeet Prasad
+//
+// ENDLICENSE
+
 #include "NeighborListSort.h"
 #include "cuda_utils.h"
 #include "gpu_utils.h"

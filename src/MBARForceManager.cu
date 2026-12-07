@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -8,11 +8,13 @@
 //
 // ENDLICENSE
 
-#include "CharmmContext.h"
-#include "ForceManager.h"
 #include "MBARForceManager.h"
+
+#include "CharmmContext.h"
+
 #include <cassert>
 #include <numeric>
+#include <stdexcept>
 
 MBARForceManager::MBARForceManager() { nonZeroLambdaIndex = -1; }
 
@@ -51,8 +53,8 @@ void MBARForceManager::setSelectorVec(const std::vector<float> &lambdas) {
   auto it = std::find(lambdas.begin(), lambdas.end(), 1.0);
   assert(it != lambdas.end());
   nonZeroLambdaIndex = it - lambdas.begin();
-  for (int i = 0; i < lambdas.size(); ++i) {
-    if (i != nonZeroLambdaIndex)
+  for (std::size_t i = 0; i < lambdas.size(); i++) {
+    if (static_cast<int>(i) != nonZeroLambdaIndex)
       // assert((lambdas[i] == 0.0) && "Only one of the entries in the
       // selectorVec should be 1.");
       if (lambdas[i] != 0.0) {
@@ -74,9 +76,15 @@ void MBARForceManager::setSelectorVec(const std::vector<float> &lambdas) {
   int numThreads = 128;
   int numBlocks = (charges.size() + numThreads - 1) / numThreads;
 
-  float4 *xyzq = m_Context->getXYZQ().getDeviceArray().data();
+  std::shared_ptr<CharmmContext> ctx = this->getContext();
+  if (ctx == nullptr) {
+    throw std::runtime_error(
+        "MBARForceManager::setSelectorVec: CharmmContext is not set");
+  }
+
+  float4 *xyzq = ctx->getCoordinatesChargesSP().getDeviceArray().data();
   double4 *coordsCharge =
-      m_Context->getCoordinatesCharges().getDeviceArray().data();
+      ctx->getCoordinatesChargesDP().getDeviceArray().data();
 
   updateChargeInCharmmContext<<<numBlocks, numThreads>>>(
       charges.size(), d_charges, xyzq, coordsCharge);

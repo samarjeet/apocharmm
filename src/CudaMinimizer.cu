@@ -1,391 +1,426 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
-// Author: Samarjeet Prasad
+// Author: James E. Gonzales II
 //
 // ENDLICENSE
 
-// #include "CharmmContext.h"
 #include "CudaMinimizer.h"
-// #include <Eigen/Core>
+
+#include "ApoCharmmError.h"
+#include "ForceManager.h"
+#include "Timer.h"
+#include "TimerProfile.h"
+#include "cuda_utils.h"
+#include "gpu_utils.h"
+
 #include <cmath>
 #include <iostream>
+#include <string>
 
-// #include <LBFGS.h>
+namespace {
 
-CudaMinimizer::CudaMinimizer() : CudaIntegrator(0.0) {
-  nsteps = 100; // default number of steps
-  method = "sd";
-  verboseFlag = false;
+// Threads per block and atoms per thread of the gradient sum.
+constexpr int GRADIENT_BLOCK_SIZE = 256;
+constexpr int GRADIENT_ATOMS_PER_THREAD = 4;
+
+} // namespace
+
+// Defaults: a step of 0.02 angstroms, a table every 10 cycles, and no
+// tolerances.
+CudaMinimizer::CudaMinimizer(void)
+    : m_Context(nullptr), m_HolonomicConstraint(nullptr), m_Stream(nullptr),
+      m_NumVariables(0), m_Energy(0.0), m_GradientRms(0.0), m_StepSize(0.02),
+      m_PrintFrequency(10), m_EnergyTolerance(0.0), m_GradientTolerance(0.0),
+      m_StepTolerance(0.0), m_OutputFilePath(), m_OutputFileStream(),
+      m_GradientPartialSums(), m_GradientSquaredNorm(1),
+      m_PreviousTableEnergy(0.0), m_EnergyChange(0.0),
+      m_MinimizationWallTime(0.0), m_TotalMinimizationWallTime(0.0) {
+  m_Stream = std::make_shared<cudaStream_t>();
+  cudaCheck(cudaStreamCreate(m_Stream.get()));
 }
 
-// void CudaMinimizer::setCharmmContext(std::shared_ptr<CharmmContext> csc) {
-//   context = csc;
-// }
-
-static __global__ void updateSPKernel(int numAtoms, float4 *__restrict__ xyzq,
-                                      const double4 *__restrict__ coords) {
-  int index = blockIdx.x * blockDim.x + threadIdx.x;
-  if (index < numAtoms) {
-    xyzq[index].x = (float)coords[index].x;
-    xyzq[index].y = (float)coords[index].y;
-    xyzq[index].z = (float)coords[index].z;
+CudaMinimizer::~CudaMinimizer(void) noexcept {
+  if (m_Stream != nullptr) {
+    destroy_cuda_stream_noexcept(m_Stream.get());
+    m_Stream.reset();
   }
 }
 
-// class Energy {
-// private:
-//   int numAtoms;
-//   int stride;
-//   std::shared_ptr<CharmmContext> context;
-//   std::shared_ptr<Force<double>> force;
-//   std::vector<double> forceVec;
-//   std::vector<float> gradVec;
-//   // std::vector<float> coords;
-//   std::vector<float> energies;
+void CudaMinimizer::setCharmmContext(std::shared_ptr<CharmmContext> ctx) {
+  const TimerProfile::Scope scope(TimerProfile::Row::MinimizerSetup);
 
-//   float prevEnergy;
-//   int iter;
+  APOCHARMM_REQUIRE(ctx != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmContext must not be null");
 
-// public:
-//   Energy(std::shared_ptr<CharmmContext> csc) {
-//     context = csc;
-//     numAtoms = context->getNumAtoms();
-//     stride = context->getForceStride();
+  APOCHARMM_REQUIRE(
+      m_Context == nullptr, ApoCharmmErrorCode::InvalidArgument,
+      "A CharmmContext object was already set for this CudaMinimizer.");
 
-//     context->calculatePotentialEnergy();
-//     force = context->getForces();
+  m_Context = ctx;
 
-//     // coords.resize(numAtoms * 3);
-//     forceVec.resize(stride * 3);
-//     gradVec.resize(numAtoms * 3);
-//     prevEnergy = 0.0f;
-//     iter = 0;
-//   }
-
-/*
-  Takes the coordinates as numAtoms*3 sized Eigen::VectorXd
-  fills in grad with the gradient
-  and returns the energy
-
-  TODO : This is a very inefficient way of doing this.
-  - use the double precision coords rather than xyzq float
-
-  - An even more efficient way would be to use a GPU to perform the L-BFGS
-  update.
-*/
-//   double operator()(const Eigen::VectorXd &x, Eigen::VectorXd &grad) {
-
-//     auto coordsContainer = context->getCoordinatesCharges();
-//     auto xyzq = context->getXYZQ()->getDeviceXYZQ();
-
-//     for (int i = 0; i < numAtoms; ++i) {
-//       coordsContainer[i].x = x[3 * i];
-//       coordsContainer[i].y = x[3 * i + 1];
-//       coordsContainer[i].z = x[3 * i + 2];
-//     }
-//     std::cout << "x[0] : " << x[0] << " " << x[1] << " " << x[2] << "\n";
-
-//     coordsContainer.transferToDevice();
-//     auto coords = coordsContainer.getDeviceArray().data();
-//     int numThreads = 256;
-//     int numBlocks = (numAtoms - 1) / numThreads + 1;
-//     updateSPKernel<<<numBlocks, numThreads>>>(numAtoms, xyzq, coords);
-//     cudaCheck(cudaDeviceSynchronize());
-
-//     // context->calculatePotentialEnergy();
-//     // context->calculateForces();
-//     // force = context->getForces();
-//     // energies = context->getPotentialEnergies();
-//     context->resetNeighborList();
-//     auto e = context->calculatePotentialEnergy(true);
-//     force = context->getForces();
-//     std::cout << "[Min] Energy : " << ++iter << " " << e << " "
-//               << prevEnergy - e << "\n";
-//     prevEnergy = e;
-//     cudaMemcpy(forceVec.data(), force->xyz(), stride * 3 * sizeof(double),
-//                cudaMemcpyDeviceToHost);
-
-//     for (int i = 0; i < numAtoms; i++) {
-//       grad[3 * i] = forceVec[i];
-//       grad[3 * i + 1] = forceVec[i + stride];
-//       grad[3 * i + 2] = forceVec[i + 2 * stride];
-//     }
-//     // return (double)energies[0];
-//     return (double)e;
-//   }
-// };
-
-__global__ void steepestDescentKernel(int numAtoms, double stepSize, int stride,
-                                      double4 *__restrict__ velMass,
-                                      double4 *__restrict__ coords,
-                                      const double *__restrict__ force) {
-  int index = blockIdx.x * blockDim.x + threadIdx.x;
-  if (index < numAtoms) {
-    double fx = -force[index];
-    double fy = -force[index + stride];
-    double fz = -force[index + 2 * stride];
-
-    coords[index].x += stepSize * fx; //* velMass[index].w;
-    coords[index].y += stepSize * fy; //* velMass[index].w;
-    coords[index].z += stepSize * fz; //* velMass[index].w;
-  }
+  return;
 }
 
-__global__ void norm(int numAtoms, int stride, const double *__restrict__ force,
-                     double *__restrict__ result) {
+void CudaMinimizer::setStepSize(const double stepSize) {
+  APOCHARMM_REQUIRE(
+      std::isfinite(stepSize) && stepSize > 0.0,
+      ApoCharmmErrorCode::InvalidArgument,
+      "Minimization step size must be finite and positive; observed " +
+          std::to_string(stepSize));
 
-  extern __shared__ double sdata[];
+  m_StepSize = stepSize;
 
-  size_t tid = threadIdx.x;
-  size_t index = blockIdx.x * blockDim.x + tid;
+  return;
+}
 
-  sdata[tid] = 0.0;
+void CudaMinimizer::setPrintFrequency(const int printFrequency) {
+  APOCHARMM_REQUIRE(
+      printFrequency >= 0, ApoCharmmErrorCode::InvalidArgument,
+      "Minimization print frequency must not be negative; observed " +
+          std::to_string(printFrequency));
 
-  for (int i = index; i < numAtoms; i += blockDim.x * gridDim.x) {
-    double fx = force[i];
-    double fy = force[i + stride];
-    double fz = force[i + 2 * stride];
+  m_PrintFrequency = printFrequency;
 
-    sdata[tid] += fx * fx + fy * fy + fz * fz;
-  }
+  return;
+}
 
-  __syncthreads();
+void CudaMinimizer::setEnergyTolerance(const double tolerance) {
+  APOCHARMM_REQUIRE(std::isfinite(tolerance) && tolerance >= 0.0,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Minimization energy tolerance must be finite and "
+                    "non-negative; observed " +
+                        std::to_string(tolerance));
 
-  for (int s = blockDim.x / 2; s > 0; s >>= 1) {
-    if (threadIdx.x < s) {
-      sdata[threadIdx.x] += sdata[threadIdx.x + s];
+  m_EnergyTolerance = tolerance;
+
+  return;
+}
+
+void CudaMinimizer::setGradientTolerance(const double tolerance) {
+  APOCHARMM_REQUIRE(std::isfinite(tolerance) && tolerance >= 0.0,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Minimization gradient tolerance must be finite and "
+                    "non-negative; observed " +
+                        std::to_string(tolerance));
+
+  m_GradientTolerance = tolerance;
+
+  return;
+}
+
+void CudaMinimizer::setStepTolerance(const double tolerance) {
+  APOCHARMM_REQUIRE(
+      std::isfinite(tolerance) && tolerance >= 0.0,
+      ApoCharmmErrorCode::InvalidArgument,
+      "Minimization step tolerance must be finite and non-negative; observed " +
+          std::to_string(tolerance));
+
+  m_StepTolerance = tolerance;
+
+  return;
+}
+
+void CudaMinimizer::setOutputFile(const std::filesystem::path &filePath) {
+  if (m_OutputFileStream.is_open())
+    m_OutputFileStream.close();
+
+  m_OutputFileStream.clear();
+  m_OutputFilePath.clear();
+
+  // Without a file path, the output goes to standard output.
+  if (filePath.empty())
+    return;
+
+  m_OutputFileStream.open(filePath, std::ios::out);
+
+  APOCHARMM_REQUIRE(m_OutputFileStream.is_open() && m_OutputFileStream.good(),
+                    ApoCharmmErrorCode::Runtime,
+                    "Failed to open minimization output file for writing: " +
+                        filePath.string());
+
+  m_OutputFilePath = filePath;
+
+  return;
+}
+
+std::shared_ptr<CharmmContext> CudaMinimizer::getCharmmContext(void) const {
+  return m_Context;
+}
+
+double CudaMinimizer::getStepSize(void) const { return m_StepSize; }
+
+int CudaMinimizer::getPrintFrequency(void) const { return m_PrintFrequency; }
+
+double CudaMinimizer::getEnergyTolerance(void) const {
+  return m_EnergyTolerance;
+}
+
+double CudaMinimizer::getGradientTolerance(void) const {
+  return m_GradientTolerance;
+}
+
+double CudaMinimizer::getStepTolerance(void) const { return m_StepTolerance; }
+
+const std::filesystem::path &CudaMinimizer::getOutputFile(void) const {
+  return m_OutputFilePath;
+}
+
+double CudaMinimizer::getMinimizationWallTime(void) const {
+  return m_MinimizationWallTime;
+}
+
+double CudaMinimizer::getTotalMinimizationWallTime(void) const {
+  return m_TotalMinimizationWallTime;
+}
+
+MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
+  APOCHARMM_REQUIRE(numSteps > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "Number of minimization steps must be positive; observed " +
+                        std::to_string(numSteps));
+
+  APOCHARMM_REQUIRE(m_Context != nullptr, ApoCharmmErrorCode::NotInitialized,
+                    "CharmmContext must be set before minimization");
+
+  const std::shared_ptr<ForceManager> forceManager =
+      m_Context->getForceManager();
+  APOCHARMM_REQUIRE(forceManager != nullptr && forceManager->isInitialized(),
+                    ApoCharmmErrorCode::NotInitialized,
+                    "Minimization requires an initialized ForceManager");
+
+  APOCHARMM_REQUIRE(!forceManager->isComposite(),
+                    ApoCharmmErrorCode::NotImplemented,
+                    "Minimization does not support composite ForceManagers");
+
+  m_NumVariables =
+      3 * (m_Context->getNumAtoms() - m_Context->getNumFixedAtoms());
+  APOCHARMM_REQUIRE(m_NumVariables > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "Minimization requires at least one free atom");
+
+  Timer minimizationTimer;
+  minimizationTimer.start();
+
+  // The constraint lists follow the context's current constraint setting and
+  // fixed atoms. Minimization constrains without mass weighting and never asks
+  // for the velocity correction, the only use of the time step.
+  if (m_Context->usingHolonomicConstraints()) {
+    if (m_HolonomicConstraint == nullptr) {
+      m_HolonomicConstraint = std::make_shared<CudaHolonomicConstraint>();
+      m_HolonomicConstraint->setCharmmContext(m_Context);
+      m_HolonomicConstraint->setStream(m_Stream);
     }
-    __syncthreads();
-  }
+    m_HolonomicConstraint->setup(0.0, false);
+  } else
+    m_HolonomicConstraint.reset();
 
-  if (tid == 0) {
-    atomicAdd(result, sdata[0]);
-  }
+  // Image centering runs once, before the first evaluation; the evaluations
+  // then rebuild the list without it (see the class documentation).
+  m_Context->resetNeighborList();
+
+  // A print frequency greater than the number of cycles leaves only the final
+  // table.
+  const int printFrequency =
+      (m_PrintFrequency > numSteps) ? 0 : m_PrintFrequency;
+
+  // Without a file path, the output goes to standard output.
+  const bool toStandardOutput = m_OutputFilePath.empty();
+  std::ostream &output = toStandardOutput
+                             ? std::cout
+                             : static_cast<std::ostream &>(m_OutputFileStream);
+
+  const MinimizationExitReason reason =
+      this->minimizeImpl(output, numSteps, printFrequency);
+
+  // The next evaluation starts from the final coordinates.
+  this->updateSinglePrecisionCoordinates();
+  forceManager->resetNeighborList(
+      m_Context->getCoordinatesChargesSP().getDeviceArray().data());
+
+  output.flush();
+  APOCHARMM_REQUIRE(output.good(), ApoCharmmErrorCode::Runtime,
+                    "Failed to write minimization output: " +
+                        (toStandardOutput ? std::string("standard output")
+                                          : m_OutputFilePath.string()));
+
+  // The final rebuild ended with a stream synchronization, so the device work
+  // is done. Only a call that reaches this point counts in the timer profile.
+  minimizationTimer.stop();
+  m_MinimizationWallTime = minimizationTimer.getElapsedTime();
+  m_TotalMinimizationWallTime += m_MinimizationWallTime;
+  TimerProfile::addTime(TimerProfile::Row::Minimization,
+                        m_MinimizationWallTime);
+
+  return reason;
 }
 
-void CudaMinimizer::initialize() {}
+//
+// Each block sums the squared force components of a contiguous range of atoms
+// in a fixed order and writes one partial sum.
+//
+template <int blockSize, int atomsPerThread>
+__global__ static void GradientSquaredNormPartialSumsKernel(
+    double *__restrict__ partialSums, const double *__restrict__ forces,
+    const int forceStride, const int numAtoms) {
+  constexpr int ATOMS_PER_BLOCK = blockSize * atomsPerThread;
 
-void CudaMinimizer::minimize(int numSteps) {
-  // exit with messgae that it's still building
-  // std::cout << "Minimize not implemented yet. Exiting.\n";
-  // exit(1);
+  const int blockStart = blockIdx.x * ATOMS_PER_BLOCK;
 
-  // numSteps = 1000;
-  double tol = 0.00001 / 1000000;
-  bool toleranceReached = false;
-  if (method == "sd") {
-    // context->calculateForces(true, true, true);
-    // auto pe = context->getPotentialEnergy();
-    // pe.transferFromDevice();
+  double sum[1] = {0.0};
 
-    float prevEnergy = 0.0;
-    float bestEnergy = prevEnergy;
-    float bestGradientNorm = 0.0;
+#pragma unroll
+  for (int i = 0; i < atomsPerThread; i++) {
+    const int idx = i * blockSize + threadIdx.x + blockStart;
 
-    double stepSize = 0.02;
-    double s = 1.0;
-    int converged = 0;
-    double stepSizeTolerance = 0.0;
-    double gradientTolerance = 0.0;
+    if (idx < numAtoms) {
+      const double fx = forces[0 * forceStride + idx];
+      const double fy = forces[1 * forceStride + idx];
+      const double fz = forces[2 * forceStride + idx];
 
-    float4 *xyzq = m_Context->getXYZQ().getDeviceArray().data();
-    double4 *coords =
-        m_Context->getCoordinatesCharges().getDeviceArray().data();
-    double4 *velMass = m_Context->getVelocityMass().getDeviceArray().data();
-
-    int numAtoms = m_Context->getNumAtoms();
-    int stride = m_Context->getForceStride();
-    int numThreads = 128;
-    int numBlocks = (numAtoms - 1) / numThreads + 1;
-
-    double *d_forceNorm;
-    cudaMalloc(&d_forceNorm, sizeof(double));
-
-    for (int iter = 0; iter < numSteps; ++iter) {
-
-      verboseFlag = true;
-      if (verboseFlag) {
-        std::cout << "Iter : " << iter // << " stepSize : " << stepSize
-                  << " ";
-      }
-
-      // cudaCheck(cudaStreamSynchronize(*integratorMemcpyStream));
-      // cudaCheck(cudaDeviceSynchronize());
-
-      if (m_UsingHolonomicConstraints) {
-        copy_DtoD_async<double4>(coords, m_CoordsRef.getDeviceArray().data(),
-                                 numAtoms, *m_IntegratorMemcpyStream);
-
-        cudaCheck(cudaStreamSynchronize(*m_IntegratorMemcpyStream));
-        cudaCheck(cudaDeviceSynchronize());
-
-        m_HolonomicConstraint->handleHolonomicConstraints(
-            m_CoordsRef.getDeviceArray().data());
-        updateSPKernel<<<numBlocks, numThreads>>>(numAtoms, xyzq, coords);
-
-        cudaCheck(cudaStreamSynchronize(*m_IntegratorMemcpyStream));
-        cudaCheck(cudaDeviceSynchronize());
-      }
-
-      m_Context->resetNeighborList();
-      //  context->calculateForces();
-      m_Context->calculateForces(true, true, true);
-
-      if (m_UsingHolonomicConstraints) {
-        m_HolonomicConstraint->removeForceAlongHolonomicConstraints();
-      }
-
-      auto pe = m_Context->getPotentialEnergy();
-      pe.transferFromDevice();
-      float energy = pe[0];
-
-      if (verboseFlag) {
-        std::cout << "Energy : " << energy << " ";
-      }
-
-      auto force = m_Context->getForces();
-      // calculate the force norm
-      // TODO : calculate the force norm sqrt( <f,f>/dim)
-      int numThreads = 1024;
-      int numBlocks = 256;
-
-      // set d_forceNorm to 0
-      cudaMemset(d_forceNorm, 0, sizeof(double));
-      norm<<<numBlocks, numThreads, numThreads * sizeof(double)>>>(
-          numAtoms, stride, force->xyz(), d_forceNorm);
-      cudaDeviceSynchronize();
-
-      double h_forceNorm;
-      cudaMemcpy(&h_forceNorm, d_forceNorm, sizeof(double),
-                 cudaMemcpyDeviceToHost);
-      // std::cout << "Force Norm : " << h_forceNorm << " ";
-
-      double gradientNorm = std::sqrt(h_forceNorm / (3.0 * numAtoms));
-      if (verboseFlag) {
-        std::cout << " gradientNorm : " << gradientNorm << " ";
-      }
-
-      if (iter == 0) {
-        prevEnergy = energy;
-        bestEnergy = energy;
-        bestGradientNorm = gradientNorm;
-      }
-      stepSize = 0.5 * stepSize;
-      if (energy < prevEnergy) {
-        stepSize = 2.4 * stepSize;
-      }
-
-      if (energy < bestEnergy) {
-        bestEnergy = energy;
-        // TODO : copy the best coordinates
-      }
-
-      if (iter > 0) {
-
-        if (stepSize < stepSizeTolerance) {
-          converged = 1;
-        }
-        if (gradientNorm < gradientTolerance) {
-          converged = 2;
-        }
-        if (std::abs(energy - prevEnergy) < tol) {
-          converged = 3;
-        }
-
-        if (stepSize < tol) {
-          // std::cout << "[Minimization] Minimized till tolerance
-          // criterion.\n";
-          //  toleranceReached = true;
-          //  break;
-        }
-      }
-
-      s = stepSize / std::max(gradientNorm, 1e-10);
-      if (verboseFlag) {
-        std::cout << " stepSize : " << stepSize << " " << bestGradientNorm
-                  << " " << converged;
-      }
-
-      // s = 0.0;
-
-      // cudaCheck(cudaDeviceSynchronize());
-      steepestDescentKernel<<<numBlocks, numThreads>>>(
-          numAtoms, s, stride, velMass, coords, force->xyz());
-
-      cudaCheck(cudaDeviceSynchronize());
-      updateSPKernel<<<numBlocks, numThreads, 0, *m_IntegratorStream>>>(
-          numAtoms, xyzq, coords);
-      cudaCheck(cudaStreamSynchronize(*m_IntegratorStream));
-      cudaCheck(cudaDeviceSynchronize());
-
-      prevEnergy = energy;
-
-      if (verboseFlag) {
-        std::cout << "\n";
-      }
-      verboseFlag = false;
+      sum[0] += fx * fx + fy * fy + fz * fz;
     }
-
-    cudaFree(d_forceNorm);
-
-  } else if (method == "abnr") {
-    std::cout << "Not implemented yet.\n";
-
-  } else if (method == "lbfgs") {
-    // LBFGSpp::LBFGSParam<double> param;
-    // param.epsilon = 1e-5;
-    // param.max_iterations = numSteps;
-    // std::cout << "Min " << numSteps << "\n";
-
-    // LBFGSpp::LBFGSSolver<double> solver(param);
-    // Energy energy(context);
-
-    // Eigen::VectorXd coords = Eigen::VectorXd::Zero(3 *
-    // context->getNumAtoms());
-
-    // auto coordsContainer = context->getCoordinatesCharges();
-    // coordsContainer.transferFromDevice();
-
-    ////  Initializing with current coordinates
-
-    // for (int i = 0; i < context->getNumAtoms(); i++) {
-    //   coords[3 * i] = coordsContainer[i].x;
-    //   coords[3 * i + 1] = coordsContainer[i].y;
-    //   coords[3 * i + 2] = coordsContainer[i].z;
-    // }
-
-    // double energyValue;
-    // try {
-    //   int numIterations = solver.minimize(energy, coords, energyValue);
-    // } catch (...) {
-    //   std::cout << "LBFGS Error: " << std::endl;
-    // }
-    // auto coordss = context->getCoordinatesCharges().getHostArray();
-    // for (int i = 0; i < context->getNumAtoms(); i++) {
-    //   coordss[i].x = coords[3 * i];
-    //   coordss[i].y = coords[3 * i + 1];
-    //   coordss[i].z = coords[3 * i + 2];
-    // }
-    // context->getCoordinatesCharges().set(coordss);
-    throw std::invalid_argument("LBFGS method DEPRECATED. Stopping.\n");
   }
 
-  else {
-    std::cout << "Not a valid method\n.";
-    exit(1);
-  }
-  if (!toleranceReached) {
-    std::cout << "[Minimization] Didn't reach minimization tolerance. Number "
-                 "of iterations exhausted.\n";
-  }
+  __shared__ BlockReduceSumStorage<double, blockSize, 1> cache;
+
+  BlockReduceSum<double, blockSize, 1>(sum, cache);
+
+  if (threadIdx.x == 0)
+    partialSums[blockIdx.x] = sum[0];
+
+  return;
 }
 
-void CudaMinimizer::minimize() { minimize(nsteps); }
+//
+// One block adds the partial sums in a fixed order.
+//
+template <int blockSize>
+__global__ static void
+FinalizeGradientSquaredNormKernel(double *__restrict__ squaredNorm,
+                                  const double *__restrict__ partialSums,
+                                  const int numPartialSums) {
+  double sum[1] = {0.0};
 
-void CudaMinimizer::setMethod(std::string _method) { method = _method; }
+  for (int i = threadIdx.x; i < numPartialSums; i += blockSize)
+    sum[0] += partialSums[i];
 
-void CudaMinimizer::setVerboseFlag(bool _flag) { verboseFlag = _flag; }
+  __shared__ BlockReduceSumStorage<double, blockSize, 1> cache;
+
+  BlockReduceSum<double, blockSize, 1>(sum, cache);
+
+  if (threadIdx.x == 0)
+    squaredNorm[0] = sum[0];
+
+  return;
+}
+
+void CudaMinimizer::evaluate(const double4 *coordsRef) {
+  if (m_HolonomicConstraint != nullptr)
+    m_HolonomicConstraint->handleUnweightedHolonomicConstraints(coordsRef);
+
+  this->updateSinglePrecisionCoordinates();
+
+  // The list is rebuilt before every evaluation, without image centering, so
+  // every evaluation uses a current list.
+  m_Context->getForceManager()->resetNeighborList(
+      m_Context->getCoordinatesChargesSP().getDeviceArray().data());
+
+  m_Context->calculateForces(false, true, false);
+
+  if (m_HolonomicConstraint != nullptr)
+    m_HolonomicConstraint->removeForceAlongHolonomicConstraints();
+
+  CudaContainer<double> &potentialEnergy = m_Context->getPotentialEnergy();
+  potentialEnergy.transferToHost(cudaStreamLegacy);
+  m_Energy = potentialEnergy[0];
+
+  // The forces on fixed atoms are zero, so the sum over all atoms is the sum
+  // over the free ones.
+  const int numAtoms = m_Context->getNumAtoms();
+  constexpr int ATOMS_PER_BLOCK =
+      GRADIENT_BLOCK_SIZE * GRADIENT_ATOMS_PER_THREAD;
+  const int numBlocks = (numAtoms + ATOMS_PER_BLOCK - 1) / ATOMS_PER_BLOCK;
+
+  if (m_GradientPartialSums.size() != static_cast<std::size_t>(numBlocks))
+    m_GradientPartialSums.resize(numBlocks);
+
+  cudaCheckLaunch(
+      GradientSquaredNormPartialSumsKernel<GRADIENT_BLOCK_SIZE,
+                                           GRADIENT_ATOMS_PER_THREAD>
+      <<<numBlocks, GRADIENT_BLOCK_SIZE, 0, *m_Stream>>>(
+          m_GradientPartialSums.getDeviceArray().data(),
+          m_Context->getForces()->xyz(), m_Context->getForceStride(),
+          numAtoms));
+
+  cudaCheckLaunch(
+      FinalizeGradientSquaredNormKernel<GRADIENT_BLOCK_SIZE>
+      <<<1, GRADIENT_BLOCK_SIZE, 0, *m_Stream>>>(
+          m_GradientSquaredNorm.getDeviceArray().data(),
+          m_GradientPartialSums.getDeviceArray().data(), numBlocks));
+
+  m_GradientSquaredNorm.transferToHost(*m_Stream);
+
+  m_GradientRms =
+      std::sqrt(m_GradientSquaredNorm[0] / static_cast<double>(m_NumVariables));
+
+  return;
+}
+
+void CudaMinimizer::writeEnergyTable(std::ostream &output,
+                                     const apo::EnergyTableType type,
+                                     const bool header, const int cycle,
+                                     const double stepSize) {
+  // Delta-E keeps its previous value when the energy equals that of the
+  // previous table, and is zero while that energy is zero.
+  if (m_PreviousTableEnergy != m_Energy)
+    m_EnergyChange = m_PreviousTableEnergy - m_Energy;
+  if (m_PreviousTableEnergy == 0.0)
+    m_EnergyChange = 0.0;
+  m_PreviousTableEnergy = m_Energy;
+
+  apo::EnergyProperties properties;
+  properties.potentialEnergy = m_Energy;
+  properties.energyChange = m_EnergyChange;
+  properties.gradientRms = m_GradientRms;
+  properties.stepSize = stepSize;
+
+  apo::WriteEnergyTable(
+      output, type, header, static_cast<unsigned long long int>(cycle), 0.0,
+      properties, m_Context->getForceManager()->getEnergyComponents());
+
+  return;
+}
+
+__global__ static void
+UpdateSinglePrecisionCoordinatesKernel(float4 *__restrict__ xyzq,
+                                       const double4 *__restrict__ coords,
+                                       const int numAtoms) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+
+  for (int i = index; i < numAtoms; i += stride) {
+    xyzq[i].x = static_cast<float>(coords[i].x);
+    xyzq[i].y = static_cast<float>(coords[i].y);
+    xyzq[i].z = static_cast<float>(coords[i].z);
+  }
+
+  return;
+}
+
+void CudaMinimizer::updateSinglePrecisionCoordinates(void) {
+  const int numAtoms = m_Context->getNumAtoms();
+
+  constexpr int numThreads = 128;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+
+  cudaCheckLaunch(UpdateSinglePrecisionCoordinatesKernel<<<
+                      numBlocks, numThreads, 0, *m_Stream>>>(
+      m_Context->getCoordinatesChargesSP().getDeviceArray().data(),
+      m_Context->getCoordinatesChargesDP().getDeviceArray().data(), numAtoms));
+
+  cudaCheck(cudaStreamSynchronize(*m_Stream));
+
+  return;
+}

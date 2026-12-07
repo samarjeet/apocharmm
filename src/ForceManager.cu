@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -8,19 +8,30 @@
 //
 // ENDLICENSE
 
-#include "CharmmContext.h"
 #include "ForceManager.h"
+
+#include "CharmmContext.h"
+#include "TimerProfile.h"
+#include "cuda_utils.h"
 #include "gpu_utils.h"
-#include <chrono>
+
+#include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <utility>
 
 ForceManager::ForceManager(void) {
-  m_Context = nullptr;
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
+
   m_Psf = nullptr;
   m_Prm = nullptr;
 
   m_IsInitialized = false;
+
+  m_BondedForceDirty = false;
+  m_ReciprocalForceDirty = false;
+  m_DirectForceDirty = false;
 
   m_BondedStream = nullptr;
   m_ReciprocalStream = nullptr;
@@ -39,8 +50,8 @@ ForceManager::ForceManager(void) {
 
   m_Kappa = 0.34;
   m_Cutoff = 14.0;
-  m_Ctonnb = 12.0;
-  m_Ctofnb = 10.0;
+  m_Ctofnb = 12.0;
+  m_Ctonnb = 10.0;
 
   m_NfftX = -1;
   m_NfftY = -1;
@@ -57,14 +68,18 @@ ForceManager::ForceManager(void) {
   m_BondedVirial.resize(9);
   m_ReciprocalVirial.resize(9);
   m_DirectVirial.resize(9);
+  m_SubscribedForceVirial.resize(9);
   m_TotalVirial.resize(9);
 
   m_BondedVirial.setToValue(0.0);
   m_ReciprocalVirial.setToValue(0.0);
   m_DirectVirial.setToValue(0.0);
+  m_SubscribedForceVirial.setToValue(0.0);
   m_TotalVirial.setToValue(0.0);
 
   m_ClearGraphCreated = false;
+  m_ClearGraph = nullptr;
+  m_ClearGraphInstance = nullptr;
 
   m_ComputeDirectSpaceForces = true;
 
@@ -76,13 +91,15 @@ ForceManager::ForceManager(void) {
 ForceManager::ForceManager(std::shared_ptr<CharmmPSF> psf,
                            std::shared_ptr<CharmmParameters> prm)
     : ForceManager() {
-  m_Psf = psf;
-  m_Prm = prm;
+  this->setPsf(psf);
+  this->setPrm(prm);
 }
 
 ForceManager::ForceManager(const ForceManager &other) : ForceManager() {
-  m_Psf = std::make_shared<CharmmPSF>(*other.m_Psf);
-  m_Prm = std::make_shared<CharmmParameters>(*other.m_Prm);
+  if (other.m_Psf != nullptr)
+    m_Psf = std::make_shared<CharmmPSF>(*other.m_Psf);
+  if (other.m_Prm != nullptr)
+    m_Prm = std::make_shared<CharmmParameters>(*other.m_Prm);
 
   m_BoxX = other.m_BoxX;
   m_BoxY = other.m_BoxY;
@@ -108,37 +125,58 @@ ForceManager::ForceManager(const ForceManager &other) : ForceManager() {
   // acting on copied fm does not change original fm attributes)
 }
 
-ForceManager::~ForceManager(void) { this->dealloc(); }
+ForceManager::~ForceManager(void) noexcept { this->dealloc(); }
 
-void ForceManager::setCharmmContext(std::shared_ptr<CharmmContext> ctx) {
+void ForceManager::setContext(std::shared_ptr<CharmmContext> ctx) {
+  if (ctx == nullptr) {
+    m_Context.reset();
+    return;
+  }
+
   m_Context = ctx;
+
   return;
 }
 
 void ForceManager::setPsf(std::shared_ptr<CharmmPSF> psf) {
+  APOCHARMM_REQUIRE(psf != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmPSF must not be null");
+
   m_Psf = psf;
   // If changing the CharmmPSF, set "initialized" flag to FALSE
   m_IsInitialized = false;
+
   return;
 }
 
-void ForceManager::addPsf(const std::string &psfFile) {
-  m_Psf = std::make_shared<CharmmPSF>(psfFile);
+void ForceManager::setPrm(std::shared_ptr<CharmmParameters> prm) {
+  APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "CharmmParameters must not be null");
+
+  m_Prm = prm;
+
+  if (m_IsInitialized) {
+    m_BondedForceDirty = true;
+    m_DirectForceDirty = true;
+  }
+
+  return;
+}
+
+void ForceManager::addPsf(const std::filesystem::path &psfPath) {
+  m_Psf = std::make_shared<CharmmPSF>(psfPath);
   // If changing the CharmmPSF, set "initialized" flag to FALSE
   m_IsInitialized = false;
   return;
 }
 
-void ForceManager::addPrm(const std::string &prmFile) {
-  m_Prm = std::make_unique<CharmmParameters>(prmFile);
-  // If changing the CharmmParameters, set "initialized" flag to FALSE
-  m_IsInitialized = false;
+void ForceManager::addPrm(const std::filesystem::path &prmPath) {
+  this->setPrm(std::make_shared<CharmmParameters>(prmPath));
   return;
 }
 
-void ForceManager::addPrm(const std::vector<std::string> &prmList) {
-  m_Prm = std::make_unique<CharmmParameters>(prmList);
-  m_IsInitialized = false;
+void ForceManager::addPrm(const std::vector<std::filesystem::path> &prmList) {
+  this->setPrm(std::make_shared<CharmmParameters>(prmList));
   return;
 }
 
@@ -164,47 +202,157 @@ void ForceManager::setBoxDimensions(const std::vector<double> &boxDimensions) {
 }
 
 void ForceManager::setKappa(const float kappa) {
+  APOCHARMM_REQUIRE(std::isfinite(kappa), ApoCharmmErrorCode::InvalidArgument,
+                    "Kappa must be finite; observed " + std::to_string(kappa));
+
+  APOCHARMM_REQUIRE(kappa >= 0.0f, ApoCharmmErrorCode::InvalidArgument,
+                    "Kappa must be non-negative; observed " +
+                        std::to_string(kappa));
+
+  if (m_Kappa == kappa)
+    return;
+
   m_Kappa = kappa;
+
+  if (m_IsInitialized) {
+    m_ReciprocalForceDirty = true;
+    m_DirectForceDirty = true;
+  }
+
   return;
 }
 
 void ForceManager::setCutoff(const float cutoff) {
+  APOCHARMM_REQUIRE(std::isfinite(cutoff), ApoCharmmErrorCode::InvalidArgument,
+                    "Cutoff must be finite; observed " +
+                        std::to_string(cutoff));
+
+  APOCHARMM_REQUIRE(cutoff > 0.0f, ApoCharmmErrorCode::InvalidArgument,
+                    "Cutoff must be positive; observed " +
+                        std::to_string(cutoff));
+
+  if (m_Cutoff == cutoff)
+    return;
+
   m_Cutoff = cutoff;
+
+  if (m_IsInitialized)
+    m_DirectForceDirty = true;
+
   return;
 }
 
 void ForceManager::setCtonnb(const float ctonnb) {
+  APOCHARMM_REQUIRE(std::isfinite(ctonnb), ApoCharmmErrorCode::InvalidArgument,
+                    "Ctonnb must be finite; observed " +
+                        std::to_string(ctonnb));
+
+  APOCHARMM_REQUIRE(ctonnb > 0.0f, ApoCharmmErrorCode::InvalidArgument,
+                    "Ctonnb must be positive; observed " +
+                        std::to_string(ctonnb));
+
+  if (m_Ctonnb == ctonnb)
+    return;
+
   m_Ctonnb = ctonnb;
+
+  if (m_IsInitialized)
+    m_DirectForceDirty = true;
+
   return;
 }
 
 void ForceManager::setCtofnb(const float ctofnb) {
+  APOCHARMM_REQUIRE(std::isfinite(ctofnb), ApoCharmmErrorCode::InvalidArgument,
+                    "Ctofnb must be finite; observed " +
+                        std::to_string(ctofnb));
+
+  APOCHARMM_REQUIRE(ctofnb > 0.0f, ApoCharmmErrorCode::InvalidArgument,
+                    "Ctofnb must be positive; observed " +
+                        std::to_string(ctofnb));
+
+  if (m_Ctofnb == ctofnb)
+    return;
+
   m_Ctofnb = ctofnb;
+
+  if (m_IsInitialized)
+    m_DirectForceDirty = true;
+
   return;
 }
 
 void ForceManager::setFFTGrid(const int nfftx, const int nffty,
                               const int nfftz) {
+  APOCHARMM_REQUIRE(nfftx > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "NFFTX must be positive; observed " +
+                        std::to_string(nfftx));
+  APOCHARMM_REQUIRE(nffty > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "NFFTY must be positive; observed " +
+                        std::to_string(nffty));
+  APOCHARMM_REQUIRE(nfftz > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "NFFTZ must be positive; observed " +
+                        std::to_string(nfftz));
+
+  if ((m_NfftX == nfftx) && (m_NfftY == nffty) && (m_NfftZ == nfftz))
+    return;
+
   m_NfftX = nfftx;
   m_NfftY = nffty;
   m_NfftZ = nfftz;
+
+  if (m_IsInitialized)
+    m_ReciprocalForceDirty = true;
+
   return;
 }
 
 void ForceManager::setPmeSplineOrder(const int pmeSplineOrder) {
+  APOCHARMM_REQUIRE(pmeSplineOrder > 0, ApoCharmmErrorCode::InvalidArgument,
+                    "PME spline order must be positive; observed " +
+                        std::to_string(pmeSplineOrder));
+
+  if (m_PmeSplineOrder == pmeSplineOrder)
+    return;
+
   m_PmeSplineOrder = pmeSplineOrder;
+
+  if (m_IsInitialized)
+    m_ReciprocalForceDirty = true;
+
   return;
 }
 
 void ForceManager::setPeriodicBoundaryCondition(const PBC pbc) {
+  this->checkPBCCompatibility(pbc);
+
+  if (m_Pbc == pbc)
+    return;
+
   m_Pbc = pbc;
-  // If changing the PBC, set "initialized" flag to FALSE
-  m_IsInitialized = false;
+
+  if (m_IsInitialized) {
+    m_ReciprocalForceDirty = true;
+    m_DirectForceDirty = true;
+  }
+
   return;
 }
 
 void ForceManager::setVdwType(const int vdwType) {
+  APOCHARMM_REQUIRE((vdwType >= VDW_VSH) && (vdwType <= VDW_DBEXP),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Van der Waals type must be in [1, 6]; observed " +
+                        std::to_string(vdwType));
+
+  if (m_VdwType == vdwType)
+    return;
+
   m_VdwType = vdwType;
+
+  if (m_IsInitialized)
+    m_DirectForceDirty = true;
+
   return;
 }
 
@@ -215,21 +363,21 @@ void ForceManager::setPrintEnergyDecomposition(
 }
 
 void ForceManager::addForceManager(std::shared_ptr<ForceManager> fm) {
-  throw std::invalid_argument("ERROR: Cannot add ForceManager to ForceManager");
-  return;
+  // JEG260802: This check is done to prevent irrelevant compiler warnings,
+  // since the function does nothing but throw an error.
+  APOCHARMM_REQUIRE(fm != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "Child ForceManager must not be null");
+  APOCHARMM_THROW(ApoCharmmErrorCode::Runtime,
+                  "ForceManager does not support child ForceManagers");
 }
 
 std::shared_ptr<CharmmContext> ForceManager::getContext(void) {
-  return m_Context;
+  return m_Context.lock();
 }
 
-bool ForceManager::hasCharmmContext(void) const {
-  return (m_Context != nullptr);
-}
+bool ForceManager::hasCharmmContext(void) const { return !m_Context.expired(); }
 
 std::shared_ptr<CharmmPSF> ForceManager::getPsf(void) { return m_Psf; }
-
-int ForceManager::getNumAtoms(void) const { return m_Psf->getNumAtoms(); }
 
 std::shared_ptr<CharmmParameters> ForceManager::getPrm(void) { return m_Prm; }
 
@@ -274,6 +422,8 @@ CudaEnergyVirial &ForceManager::getDirectEnergyVirial(void) {
 }
 
 std::map<std::string, double> ForceManager::getEnergyComponents(void) {
+  this->checkInitialized();
+
   std::map<std::string, double> energyDecompositionMap;
 
   energyDecompositionMap["bond"] = m_BondedEnergyVirial.getEnergy("bond");
@@ -281,6 +431,7 @@ std::map<std::string, double> ForceManager::getEnergyComponents(void) {
   energyDecompositionMap["ureyb"] = m_BondedEnergyVirial.getEnergy("ureyb");
   energyDecompositionMap["dihe"] = m_BondedEnergyVirial.getEnergy("dihe");
   energyDecompositionMap["imdihe"] = m_BondedEnergyVirial.getEnergy("imdihe");
+  energyDecompositionMap["cmap"] = m_BondedEnergyVirial.getEnergy("cmap");
 
   energyDecompositionMap["ewks"] = m_ReciprocalEnergyVirial.getEnergy("ewks");
   energyDecompositionMap["ewse"] = m_ReciprocalEnergyVirial.getEnergy("ewse");
@@ -288,6 +439,21 @@ std::map<std::string, double> ForceManager::getEnergyComponents(void) {
   energyDecompositionMap["ewex"] = m_DirectEnergyVirial.getEnergy("ewex");
   energyDecompositionMap["elec"] = m_DirectEnergyVirial.getEnergy("elec");
   energyDecompositionMap["vdw"] = m_DirectEnergyVirial.getEnergy("vdw");
+
+  // Like CHARMM's ETERM array, each restraint has its own term. A subscribed
+  // force that names no term, or a term this map lacks, is user energy.
+  energyDecompositionMap["harm"] = 0.0;
+  energyDecompositionMap["resd"] = 0.0;
+  energyDecompositionMap["hmcm"] = 0.0;
+  energyDecompositionMap["geo"] = 0.0;
+  energyDecompositionMap["user"] = 0.0;
+  for (std::size_t i = 0; i < m_EnergyVirials.size(); i++) {
+    std::map<std::string, double>::iterator term =
+        energyDecompositionMap.find(m_ForceViews[i].energyTerm());
+    if (term == energyDecompositionMap.end())
+      term = energyDecompositionMap.find("user");
+    term->second += m_EnergyVirials[i]->getEnergy();
+  }
 
   return energyDecompositionMap;
 }
@@ -309,29 +475,35 @@ std::shared_ptr<cudaStream_t> ForceManager::getForceManagerStream(void) {
 }
 
 std::shared_ptr<Force<long long int>> ForceManager::getBondedForcevalues(void) {
+  this->checkInitialized();
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
   return m_BondedForceValues;
 }
 std::shared_ptr<Force<long long int>>
 ForceManager::getReciprocalForcevalues(void) {
+  this->checkInitialized();
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
   return m_ReciprocalForceValues;
 }
 std::shared_ptr<Force<long long int>> ForceManager::getDirectForcevalues(void) {
+  this->checkInitialized();
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
   return m_DirectForceValues;
 }
 std::shared_ptr<Force<double>> ForceManager::getTotalForcevalues(void) {
+  this->checkInitialized();
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
   return m_TotalForceValues;
 }
 
 std::shared_ptr<Force<double>> ForceManager::getForces(void) {
+  this->checkInitialized();
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
   return m_TotalForceValues;
 }
 
 int ForceManager::getForceStride(void) const {
+  this->checkInitialized();
   return m_TotalForceValues->stride();
 }
 
@@ -355,13 +527,17 @@ std::vector<int> ForceManager::getFFTGrid(void) const {
   return {m_NfftX, m_NfftY, m_NfftZ};
 }
 
+int ForceManager::getPmeSplineOrder(void) const { return m_PmeSplineOrder; }
+
 PBC ForceManager::getPeriodicBoundaryCondition(void) const { return m_Pbc; }
 
 CudaContainer<double> &ForceManager::getPotentialEnergy(void) {
+  this->checkInitialized();
   return m_TotalPotentialEnergy;
 }
 
 float ForceManager::getPotentialEnergies(void) {
+  this->checkInitialized();
   // TODO : Don't do this
   // Pb : this should not be done on the Host side
   // Copy every energy-virial to host
@@ -376,7 +552,8 @@ float ForceManager::getPotentialEnergies(void) {
       static_cast<float>(m_BondedEnergyVirial.getEnergy("angle")) +
       static_cast<float>(m_BondedEnergyVirial.getEnergy("ureyb")) +
       static_cast<float>(m_BondedEnergyVirial.getEnergy("dihe")) +
-      static_cast<float>(m_BondedEnergyVirial.getEnergy("imdihe"));
+      static_cast<float>(m_BondedEnergyVirial.getEnergy("imdihe")) +
+      static_cast<float>(m_BondedEnergyVirial.getEnergy("cmap"));
 
   float totalNonBondedEnergy =
       static_cast<float>(m_ReciprocalEnergyVirial.getEnergy("ewks")) +
@@ -389,38 +566,62 @@ float ForceManager::getPotentialEnergies(void) {
 }
 
 CudaContainer<double> &ForceManager::getVirial(void) {
+  this->checkInitialized();
+
   m_BondedEnergyVirial.getVirial(m_BondedVirial);
   m_ReciprocalEnergyVirial.getVirial(m_ReciprocalVirial);
   m_DirectEnergyVirial.getVirial(m_DirectVirial);
 
-  m_BondedVirial.transferFromDevice();
-  m_ReciprocalVirial.transferFromDevice();
-  m_DirectVirial.transferFromDevice();
+  m_BondedVirial.transferToHostAsync(cudaStreamLegacy);
+  m_ReciprocalVirial.transferToHostAsync(cudaStreamLegacy);
+  m_DirectVirial.transferToHostAsync(cudaStreamLegacy);
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   if (m_Pbc == PBC::P21) {
     for (int i = 0; i < 9; i++)
       m_ReciprocalVirial[i] /= 2.0;
-    m_ReciprocalVirial.transferToDevice();
+    m_ReciprocalVirial.transferToDeviceAsync(cudaStreamLegacy);
   }
 
   for (int i = 0; i < 9; i++) {
     m_TotalVirial[i] =
         m_BondedVirial[i] + m_ReciprocalVirial[i] + m_DirectVirial[i];
   }
-  m_TotalVirial.transferToDevice();
+
+  for (std::size_t i = 0; i < m_EnergyVirials.size(); i++) {
+    if (m_ForceViews[i].contributesVirial() == false)
+      continue;
+
+    m_EnergyVirials[i]->getVirial(m_SubscribedForceVirial);
+    m_SubscribedForceVirial.transferToHost(cudaStreamLegacy);
+
+    for (int j = 0; j < 9; j++)
+      m_TotalVirial[j] += m_SubscribedForceVirial[j];
+  }
+
+  // The next call writes these host mirrors only after its first stream
+  // synchronization, which completes this upload and the P21 upload above.
+  m_TotalVirial.transferToDeviceAsync(cudaStreamLegacy);
+
+  // JEG261118: I don't know if this actually needs to be here, but I would
+  // rather be safe than trying to chase down a race condition later in life...
+  cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
   return m_TotalVirial;
 }
 
 int ForceManager::getVdwType(void) const { return m_VdwType; }
 
-// const std::vector<Bond> &ForceManager::getBonds(void) const {
-//   return m_Psf->getBonds();
-// }
-
-// std::vector<Bond> &ForceManager::getBonds(void) { return m_Psf->getBonds(); }
-
 bool ForceManager::isComposite(void) const { return false; }
+
+bool ForceManager::anchorsSystem(void) const {
+  for (const ForceView &forceView : m_ForceViews) {
+    if (forceView.anchorsSystem())
+      return true;
+  }
+
+  return false;
+}
 
 const std::vector<std::shared_ptr<ForceManager>> &
 ForceManager::getChildren(void) const {
@@ -432,45 +633,51 @@ std::vector<std::shared_ptr<ForceManager>> &ForceManager::getChildren(void) {
 }
 
 void ForceManager::initialize(void) {
-  // Some sanity checks before starting
-  if ((m_BoxX == -9999.9999f) || (m_BoxY == -9999.9999f) ||
-      (m_BoxZ == -9999.9999f)) {
-    throw std::invalid_argument("Error: Box dimension was not set");
-  }
+  const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
 
-  if ((m_Cutoff <= 0.0f) || (m_Cutoff > m_BoxX / 2.0f)) {
-    throw std::invalid_argument(
-        "Error: Cutoff value (" + std::to_string(m_Cutoff) +
-        ") not valid (boxx: " + std::to_string(m_BoxX) + ")");
-  }
+  // Some sanity checks before starting
+  APOCHARMM_REQUIRE(m_Psf != nullptr, ApoCharmmErrorCode::NotInitialized,
+                    "CharmmPSF must be set before initializing ForceManager");
+  APOCHARMM_REQUIRE(
+      m_Prm != nullptr, ApoCharmmErrorCode::NotInitialized,
+      "CharmmParameters must be set before initializing ForceManager");
+  APOCHARMM_REQUIRE(
+      (m_BoxX != -9999.9999f) && (m_BoxY != -9999.9999f) &&
+          (m_BoxZ != -9999.9999f),
+      ApoCharmmErrorCode::NotInitialized,
+      "Box dimensions must be set before initializing ForceManager");
+
+  APOCHARMM_REQUIRE((m_Cutoff > 0.0f) && (m_Cutoff <= m_BoxX / 2.0f),
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Cutoff must be positive and not exceed half the X box "
+                    "dimension; cutoff " +
+                        std::to_string(m_Cutoff) + ", X box dimension " +
+                        std::to_string(m_BoxX));
+
+  this->checkPBCCompatibility(m_Pbc);
 
   // If nfft not given, use values via truncating
   if ((m_NfftX <= 0) || (m_NfftY <= 0) || (m_NfftZ <= 0)) {
     std::vector<int> nfft = this->computeFFTGridSize();
-    if ((nfft[0] <= 0) || (nfft[1] <= 0) || (nfft[2] <= 0))
-      throw std::runtime_error("Error: Computed FFT grid size not valid");
     this->setFFTGrid(nfft[0], nfft[1], nfft[2]);
   }
 
   const int numAtoms = m_Psf->getNumAtoms();
 
+  APOCHARMM_REQUIRE(numAtoms > 0, ApoCharmmErrorCode::Runtime,
+                    "CharmmPSF atom count must be positive; observed " +
+                        std::to_string(numAtoms));
+
+  this->checkSwitchingDistances();
+
   // Bonded
   m_BondedStream = std::make_shared<cudaStream_t>();
   cudaCheck(cudaStreamCreate(m_BondedStream.get()));
 
-  auto bondedParamsAndList = m_Prm->getBondedParamsAndLists(m_Psf);
   m_BondedForceValues = std::make_shared<Force<long long int>>();
   m_BondedForceValues->realloc(numAtoms, 1.5f);
 
-  m_BondedForcePtr = std::make_unique<CudaBondedForce<long long int, float>>(
-      m_BondedEnergyVirial, "bond", "ureyb", "angle", "dihe", "imdihe", "cmap");
-  m_BondedForcePtr->setup_list(bondedParamsAndList.listsSize,
-                               bondedParamsAndList.listVal, *m_BondedStream);
-  m_BondedForcePtr->setup_coef(bondedParamsAndList.paramsSize,
-                               bondedParamsAndList.paramsVal);
-  m_BondedForcePtr->setBoxDimensions(m_BoxDimensions);
-  m_BondedForcePtr->setForce(m_BondedForceValues);
-  m_BondedForcePtr->setStream(m_BondedStream);
+  this->rebuildBondedForce();
 
   // Reciprocal
   m_ReciprocalStream = std::make_shared<cudaStream_t>();
@@ -479,16 +686,7 @@ void ForceManager::initialize(void) {
   m_ReciprocalForceValues = std::make_shared<Force<long long int>>();
   m_ReciprocalForceValues->realloc(numAtoms, 1.5f);
 
-  m_ReciprocalForcePtr =
-      std::make_unique<CudaPMEReciprocalForce>(m_ReciprocalEnergyVirial);
-  m_ReciprocalForcePtr->setPBC(m_Pbc);
-  m_ReciprocalForcePtr->setParameters(m_NfftX, m_NfftY, m_NfftZ,
-                                      m_PmeSplineOrder, m_Kappa,
-                                      *m_ReciprocalStream);
-  m_ReciprocalForcePtr->setNumAtoms(numAtoms);
-  m_ReciprocalForcePtr->setBoxDimensions(m_BoxDimensions);
-  m_ReciprocalForcePtr->setForce(m_ReciprocalForceValues);
-  m_ReciprocalForcePtr->setStream(m_ReciprocalStream);
+  this->rebuildReciprocalForce();
 
   // Direct
   m_DirectStream = std::make_shared<cudaStream_t>();
@@ -497,32 +695,7 @@ void ForceManager::initialize(void) {
   m_DirectForceValues = std::make_shared<Force<long long int>>();
   m_DirectForceValues->realloc(numAtoms, 1.5f);
 
-  auto iblo14 = m_Psf->getIblo14();
-  auto inb14 = m_Psf->getInb14();
-  auto vdwParamsAndTypes = m_Prm->getVdwParamsAndTypes(m_Psf);
-  auto inExLists = m_Psf->getInclusionExclusionLists();
-
-  m_DirectForcePtr = std::make_unique<CudaPMEDirectForce<long long int, float>>(
-      m_DirectEnergyVirial, "vdw", "elec", "ewex");
-  const bool q_p21 = (m_Pbc == PBC::P21);
-  // TODO this seems to do the job twice ?
-  // 1. "directForcePtr->setup(boxx, kappa, ctofnb, (...) );"
-  // 2. "directForcePtr->setBoxDimensions({boxx...});"
-  m_DirectForcePtr->setup(m_BoxX, m_BoxY, m_BoxZ, m_Kappa, m_Ctofnb, m_Ctonnb,
-                          1.0, m_VdwType, EWALD, q_p21);
-  m_DirectForcePtr->setBoxDimensions(m_BoxDimensions);
-  m_DirectForcePtr->setStream(m_DirectStream);
-  m_DirectForcePtr->setForce(m_DirectForceValues);
-  m_DirectForcePtr->setNumAtoms(numAtoms);
-  m_DirectForcePtr->setCutoff(m_Cutoff);
-  m_DirectForcePtr->setupSorted(numAtoms);
-  m_DirectForcePtr->setupTopologicalExclusions(numAtoms, iblo14, inb14);
-  m_DirectForcePtr->setupNeighborList(numAtoms);
-  m_DirectForcePtr->set_vdwparam(vdwParamsAndTypes.vdwParams);
-  m_DirectForcePtr->set_vdwparam14(vdwParamsAndTypes.vdw14Params);
-  m_DirectForcePtr->set_vdwtype(vdwParamsAndTypes.vdwTypes);
-  m_DirectForcePtr->set_vdwtype14(vdwParamsAndTypes.vdw14Types);
-  m_DirectForcePtr->set_14_list(inExLists.sizes, inExLists.in14_ex14);
+  this->rebuildDirectForce();
 
   // Initialize any forces that are already subscribed
   for (ForceView &forceView : m_ForceViews) {
@@ -540,7 +713,9 @@ void ForceManager::initialize(void) {
   cudaCheck(cudaDeviceSynchronize());
   m_TotalPotentialEnergy.resize(1); // doing it for diffave and difflc; for Now
 
-  this->initializeHolonomicConstraintsVariables();
+  m_BondedForceDirty = false;
+  m_ReciprocalForceDirty = false;
+  m_DirectForceDirty = false;
 
   m_IsInitialized = true;
 
@@ -548,22 +723,27 @@ void ForceManager::initialize(void) {
 }
 
 void ForceManager::resetNeighborList(const float4 *xyzq) {
+  // JEG260802: Did not add error checking here because this function is called
+  // frequently. i.e. Did not want to slow dynamics down. Users should not be
+  // calling this function themselves.
+
+  if (m_DirectForceDirty) {
+    // JEG260903: Reconstructing the direct backend also builds its new neighbor
+    // list.
+    this->rebuildDirtyForces(xyzq);
+    return;
+  }
+
   m_DirectForcePtr->resetNeighborList(xyzq, m_Psf->getNumAtoms());
+
   return;
 }
 
-void ForceManager::calcForcePart1(const float4 *xyzq, const bool reset,
-                                  const bool calcEnergy,
+void ForceManager::calcForcePart1(const bool reset, const bool calcEnergy,
                                   const bool calcVirial) {
-
-  if (reset) {
-    /* FOR FUTURE USE
-    // forces_[1].resetNeighborList(xyzq, numAtoms, directStream);
-    // throw std::invalid_argument("calc_force reset option not implemented\n");
-    */
-  } else {
-    // updateSortedKernel();
-  }
+  APOCHARMM_REQUIRE(
+      !reset, ApoCharmmErrorCode::NotImplemented,
+      "Force \"reset\" is not implemented (JEG260807: deprecate in future)");
 
   if (!m_ClearGraphCreated) {
     cudaCheck(cudaStreamBeginCapture(*m_ForceManagerStream,
@@ -572,11 +752,11 @@ void ForceManager::calcForcePart1(const float4 *xyzq, const bool reset,
     m_ReciprocalForceValues->clear(*m_ForceManagerStream);
     m_DirectForceValues->clear(*m_ForceManagerStream);
     cudaCheck(cudaStreamEndCapture(*m_ForceManagerStream, &m_ClearGraph));
-    cudaCheck(cudaGraphInstantiate(&m_CleargraphInstance, m_ClearGraph, NULL,
+    cudaCheck(cudaGraphInstantiate(&m_ClearGraphInstance, m_ClearGraph, NULL,
                                    NULL, 0));
     m_ClearGraphCreated = true;
   }
-  cudaCheck(cudaGraphLaunch(m_CleargraphInstance, *m_ForceManagerStream));
+  cudaCheck(cudaGraphLaunch(m_ClearGraphInstance, *m_ForceManagerStream));
 
   // Clear the virials and energy
   if ((calcEnergy == true) && (calcVirial == true)) {
@@ -594,16 +774,24 @@ void ForceManager::calcForcePart1(const float4 *xyzq, const bool reset,
   }
 
   for (ForceView &forceView : m_ForceViews)
-    forceView.clear();
+    forceView.clear(calcEnergy, calcVirial);
 
   cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
 
   return;
 }
 
-void ForceManager::calcForcePart2(const float4 *xyzq, const bool reset,
-                                  const bool calcEnergy,
+void ForceManager::calcForcePart2(const float4 *xyzq, const bool calcEnergy,
                                   const bool calcVirial) {
+  // JEG260902: This is added here so the neighbor list can be rebuilt. It
+  // should not normally be called during dynamics unless you're doing something
+  // absolutely wild.
+  if (m_BondedForceDirty || m_ReciprocalForceDirty || m_DirectForceDirty)
+    this->rebuildDirtyForces(xyzq);
+
+  // JEG260802: Did not add error checking here because this function is called
+  // frequently. i.e. Did not want to slow dynamics down. Users should not be
+  // calling this function themselves.
   gpu_range_start("bonded");
   m_BondedForcePtr->calc_force(xyzq, calcEnergy, calcVirial);
   gpu_range_stop();
@@ -616,8 +804,10 @@ void ForceManager::calcForcePart2(const float4 *xyzq, const bool reset,
   m_DirectForcePtr->calc_force(xyzq, calcEnergy, calcVirial);
   gpu_range_stop();
 
-  for (ForceView &forceView : m_ForceViews)
-    forceView.calcForce(xyzq, calcEnergy, calcVirial);
+  for (ForceView &forceView : m_ForceViews) {
+    const bool forceCalcVirial = calcVirial && forceView.contributesVirial();
+    forceView.calcForce(xyzq, calcEnergy, forceCalcVirial);
+  }
 
   return;
 }
@@ -637,22 +827,51 @@ __global__ void convertLLIToFloat(int numAtoms, int stride,
   }
 }
 
-// Sums 10 potential enery terms given as pointers (e0-e9) into a double
-// pointer *pe
-__global__ void UpdatePotentialEnergyKernel(
-    double *__restrict__ pe, const double *__restrict__ e0,
-    const double *__restrict__ e1, const double *__restrict__ e2,
-    const double *__restrict__ e3, const double *__restrict__ e4,
-    const double *__restrict__ e5, const double *__restrict__ e6,
-    const double *__restrict__ e7, const double *__restrict__ e8,
-    const double *__restrict__ e9) {
+/**
+ * @brief Sums the eleven built-in potential-energy components on the device.
+ *
+ * A single thread writes the result. All input and output pointers address one
+ * device-resident `double` in kilocalories per mole.
+ *
+ * @param[out] potentialEnergy Aggregate energy destination.
+ * @param[in] bond Bond energy.
+ * @param[in] angl Angle energy.
+ * @param[in] urey Urey-Bradley energy.
+ * @param[in] dihe Dihedral energy.
+ * @param[in] impr Improper-dihedral energy.
+ * @param[in] cmap CMAP energy.
+ * @param[in] ewks reciprocal-space k-space energy.
+ * @param[in] ewse reciprocal-space self energy.
+ * @param[in] ewex Ewald exclusion energy.
+ * @param[in] elec Direct-space electrostatic energy.
+ * @param[in] vdwe Van der Waals energy.
+ *
+ * @internal
+ */
+__global__ static void UpdatePotentialEnergyKernel(
+    double *__restrict__ potentialEnergy, const double *__restrict__ bond,
+    const double *__restrict__ angl, const double *__restrict__ urey,
+    const double *__restrict__ dihe, const double *__restrict__ impr,
+    const double *__restrict__ cmap, const double *__restrict__ ewks,
+    const double *__restrict__ ewse, const double *__restrict__ ewex,
+    const double *__restrict__ elec, const double *__restrict__ vdwe) {
   if (threadIdx.x == 0) {
-    pe[0] = e0[0] + e1[0] + e2[0] + e3[0] + e4[0] + e5[0] + e6[0] + e7[0] +
-            e8[0] + e9[0];
+    *potentialEnergy = *bond + *angl + *urey + *dihe + *impr + *cmap + *ewks +
+                       *ewse + *ewex + *elec + *vdwe;
   }
   return;
 }
 
+/**
+ * @brief Adds one subscribed-force energy to the aggregate device value.
+ *
+ * @param[in,out] pe Device pointer to one aggregate energy value in
+ * kilocalories per mole.
+ * @param[in] en Device pointer to one subscribed-force energy value in
+ * kilocalories per mole.
+ *
+ * @internal
+ */
 __global__ static void
 UpdatePotentialEnergyKernel2(double *__restrict__ pe,
                              const double *__restrict__ en) {
@@ -662,9 +881,11 @@ UpdatePotentialEnergyKernel2(double *__restrict__ pe,
   return;
 }
 
-void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
-                                  const bool calcEnergy,
+void ForceManager::calcForcePart3(const float4 *xyzq, const bool calcEnergy,
                                   const bool calcVirial) {
+  // JEG260802: Did not add error checking here because this function is called
+  // frequently. i.e. Did not want to slow dynamics down. Users should not be
+  // calling this function themselves.
   m_TotalForceValues->clear(*m_ForceManagerStream);
 
   cudaCheck(cudaStreamSynchronize(*m_BondedStream));
@@ -694,20 +915,25 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
     m_BondedForceValues->convert<double>(*m_BondedStream);
     m_ReciprocalForceValues->convert<double>(*m_ReciprocalStream);
     m_DirectForceValues->convert<double>(*m_DirectStream);
-    for (std::size_t i = 0; i < m_ForceViews.size(); i++)
-      m_ForceValues[i]->convert<double>(*m_ForceStreams[i]);
+    for (std::size_t i = 0; i < m_ForceViews.size(); i++) {
+      if (m_ForceViews[i].contributesVirial())
+        m_ForceValues[i]->convert<double>(*m_ForceStreams[i]);
+    }
 
     cudaCheck(cudaStreamSynchronize(*m_BondedStream));
     cudaCheck(cudaStreamSynchronize(*m_ReciprocalStream));
     cudaCheck(cudaStreamSynchronize(*m_DirectStream));
-    for (std::size_t i = 0; i < m_ForceViews.size(); i++)
-      cudaCheck(cudaStreamSynchronize(*m_ForceStreams[i]));
+    for (std::size_t i = 0; i < m_ForceViews.size(); i++) {
+      if (m_ForceViews[i].contributesVirial())
+        cudaCheck(cudaStreamSynchronize(*m_ForceStreams[i]));
+    }
 
     const int numAtoms = m_Psf->getNumAtoms();
+    const int forceStride = m_TotalForceValues->stride();
 
     m_BondedEnergyVirial.calcVirial(
         numAtoms, xyzq, m_BoxDimensions[0], m_BoxDimensions[1],
-        m_BoxDimensions[2], this->getForceStride(),
+        m_BoxDimensions[2], forceStride,
         reinterpret_cast<double *>(m_BondedForceValues->xyz()),
         *m_BondedStream);
     // Reciprocal space virial has already been calculated in the scalar_sum
@@ -718,22 +944,26 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
     //     *m_ReciprocalStream);
     m_DirectEnergyVirial.calcVirial(
         numAtoms, xyzq, m_BoxDimensions[0], m_BoxDimensions[1],
-        m_BoxDimensions[2], this->getForceStride(),
+        m_BoxDimensions[2], forceStride,
         reinterpret_cast<double *>(m_DirectForceValues->xyz()),
         *m_DirectStream);
     for (std::size_t i = 0; i < m_ForceViews.size(); i++) {
-      m_EnergyVirials[i]->calcVirial(
-          numAtoms, xyzq, m_BoxDimensions[0], m_BoxDimensions[1],
-          m_BoxDimensions[2], this->getForceStride(),
-          reinterpret_cast<double *>(m_ForceValues[i]->xyz()),
-          *m_ForceStreams[i]);
+      if (m_ForceViews[i].contributesVirial()) {
+        m_EnergyVirials[i]->calcVirial(
+            numAtoms, xyzq, m_BoxDimensions[0], m_BoxDimensions[1],
+            m_BoxDimensions[2], forceStride,
+            reinterpret_cast<double *>(m_ForceValues[i]->xyz()),
+            *m_ForceStreams[i]);
+      }
     }
 
     cudaCheck(cudaStreamSynchronize(*m_BondedStream));
     cudaCheck(cudaStreamSynchronize(*m_ReciprocalStream));
     cudaCheck(cudaStreamSynchronize(*m_DirectStream));
-    for (std::size_t i = 0; i < m_ForceViews.size(); i++)
-      cudaCheck(cudaStreamSynchronize(*m_ForceStreams[i]));
+    for (std::size_t i = 0; i < m_ForceViews.size(); i++) {
+      if (m_ForceViews[i].contributesVirial())
+        cudaCheck(cudaStreamSynchronize(*m_ForceStreams[i]));
+    }
   }
 
   // Copy everything (all EnergyVirials) to Host, add together
@@ -749,7 +979,8 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
     //                     bondedEnergyVirial.getEnergy("angle") +
     //                     bondedEnergyVirial.getEnergy("ureyb") +
     //                     bondedEnergyVirial.getEnergy("dihe") +
-    //                     bondedEnergyVirial.getEnergy("imdihe");
+    //                     bondedEnergyVirial.getEnergy("imdihe") +
+    //                     bondedEnergyVirial.getEnergy("cmap");
 
     // totalNonBondedEnergy = directEnergyVirial.getEnergy("ewex") +
     //                        directEnergyVirial.getEnergy("elec") +
@@ -757,6 +988,9 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
     //                        reciprocalEnergyVirial.getEnergy("ewks") +
     //                        reciprocalEnergyVirial.getEnergy("ewse");
 
+    // JEG260802: Did not add error checking here because this function is
+    // called frequently. i.e. Did not want to slow dynamics down. Users should
+    // not be calling this function themselves.
     UpdatePotentialEnergyKernel<<<1, 32, 0, *m_ForceManagerStream>>>(
         m_TotalPotentialEnergy.getDeviceArray().data(),
         m_BondedEnergyVirial.getEnergyPointer("bond"),
@@ -764,6 +998,7 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
         m_BondedEnergyVirial.getEnergyPointer("ureyb"),
         m_BondedEnergyVirial.getEnergyPointer("dihe"),
         m_BondedEnergyVirial.getEnergyPointer("imdihe"),
+        m_BondedEnergyVirial.getEnergyPointer("cmap"),
         m_ReciprocalEnergyVirial.getEnergyPointer("ewks"),
         m_ReciprocalEnergyVirial.getEnergyPointer("ewse"),
         m_DirectEnergyVirial.getEnergyPointer("ewex"),
@@ -774,9 +1009,12 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
     // single energy component. This CudaEnergyVirial interface is not very
     // flexibile. Should be overhauled at some point.
     for (std::size_t i = 0; i < m_ForceViews.size(); i++) {
+      // JEG260802: Did not add error checking here because this function is
+      // called frequently. i.e. Did not want to slow dynamics down. Users
+      // should not be calling this function themselves.
       UpdatePotentialEnergyKernel2<<<1, 32, 0, *m_ForceManagerStream>>>(
-          m_EnergyVirials[i]->getEnergyPointer(),
-          m_TotalPotentialEnergy.getDeviceArray().data());
+          m_TotalPotentialEnergy.getDeviceArray().data(),
+          m_EnergyVirials[i]->getEnergyPointer());
     }
 
     cudaCheck(cudaStreamSynchronize(*m_ForceManagerStream));
@@ -792,6 +1030,8 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
                 << m_BondedEnergyVirial.getEnergy("dihe") << "\n";
       std::cout << "imdihe energy       : "
                 << m_BondedEnergyVirial.getEnergy("imdihe") << "\n";
+      std::cout << "cmap energy         : "
+                << m_BondedEnergyVirial.getEnergy("cmap") << "\n";
 
       std::cout << "recip kspace energy : "
                 << m_ReciprocalEnergyVirial.getEnergy("ewks") << "\n";
@@ -810,7 +1050,7 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
                   << "\n";
       }
 
-      m_TotalPotentialEnergy.transferToHost();
+      m_TotalPotentialEnergy.transferToHost(cudaStreamLegacy);
 
       std::cout << "Total potential energy : " << m_TotalPotentialEnergy[0]
                 << std::endl;
@@ -820,25 +1060,54 @@ void ForceManager::calcForcePart3(const float4 *xyzq, const bool reset,
   return;
 }
 
-void ForceManager::calcForce(const float4 *xyzq, bool reset, bool calcEnergy,
-                             bool calcVirial) {
-  this->calcForcePart1(xyzq, reset, calcEnergy, calcVirial);
-  this->calcForcePart2(xyzq, reset, calcEnergy, calcVirial);
-  this->calcForcePart3(xyzq, reset, calcEnergy, calcVirial);
+void ForceManager::calcForce(const float4 *xyzq, const bool reset,
+                             const bool calcEnergy, const bool calcVirial) {
+  // JEG260802: Did not add error checking here because this function is called
+  // frequently. i.e. Did not want to slow dynamics down. Users should not be
+  // calling this function themselves.
+  this->calcForcePart1(reset, calcEnergy, calcVirial);
+  this->calcForcePart2(xyzq, calcEnergy, calcVirial);
+  this->calcForcePart3(xyzq, calcEnergy, calcVirial);
   return;
 }
 
 CudaContainer<double>
 ForceManager::computeAllChildrenPotentialEnergy(const float4 *xyzq) {
-  throw std::invalid_argument(
-      "ERROR: computeAllChildrenPotential cannot be called from ForceManager");
-  return;
+  // JEG260802: This check is done to prevent irrelevant compiler warnings,
+  // since the function does nothing but throw an error.
+  APOCHARMM_REQUIRE(xyzq != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                    "Coordinate-charge array must not be null");
+  APOCHARMM_THROW(
+      ApoCharmmErrorCode::Runtime,
+      "ForceManager does not support child potential-energy evaluation");
 }
 
+/**
+ * @brief Tests the leading character of an atom-type string for hydrogen.
+ *
+ * @param[in] atomType Non-empty atom-type string.
+ * @return `true` when the first character is `H`; otherwise `false`.
+ *
+ * @pre `atomType` is not empty.
+ * @internal
+ */
 inline bool isHydrogen(const std::string &atomType) {
   return (atomType[0] == 'H');
 }
 
+/**
+ * @brief Groups selected heavy-atom-hydrogen bonds into SHAKE records.
+ *
+ * The first pass builds a hydrogen-neighbor list per heavy atom. The second
+ * pass encodes each non-empty group into one `int4` atom record and one
+ * `float4` parameter record before assigning both host vectors to CUDA
+ * containers.
+ *
+ * A heavy atom with more than three hydrogens is rejected. The implementation
+ * uses one hydrogen-mass and equilibrium-bond value for the generated group.
+ *
+ * @internal
+ */
 void ForceManager::initializeHolonomicConstraintsVariables(void) {
   const int numAtoms = m_Psf->getNumAtoms();
 
@@ -878,15 +1147,22 @@ void ForceManager::initializeHolonomicConstraintsVariables(void) {
 
   for (int i = 0; i < numAtoms; i++) {
     if (numBondsH[i]) {
+      APOCHARMM_REQUIRE(hydrogenBonds[i].size() <= 3,
+                        ApoCharmmErrorCode::NotImplemented,
+                        "SHAKE supports at most three hydrogens on one heavy "
+                        "atom; atom index " +
+                            std::to_string(i) + " has " +
+                            std::to_string(hydrogenBonds[i].size()));
+
       std::vector<int> group;
       group = {i, -1, -1, -1};
       float totalMass = static_cast<float>(atomMasses[i]);
       float hydrogenMass = 0.0f;
-      BondValues bondValue;
+      BondValues bondValue(0.0f, 0.0f);
       for (std::size_t j = 0; j < hydrogenBonds[i].size(); j++) {
         int hyd = hydrogenBonds[i][j];
         group[j + 1] = hyd;
-        totalMass += atomMasses[j];
+        totalMass += atomMasses[hyd];
         hydrogenMass = atomMasses[hyd];
 
         std::string atomType0 = "", atomType1 = "";
@@ -941,33 +1217,240 @@ std::vector<int> ForceManager::computeFFTGridSize(void) {
   return {fx, fy, fz};
 }
 
-void ForceManager::checkBoxDimensions(const std::vector<double> &size) {
-  for (auto dim : size) {
-    if (dim < 0) {
-      throw std::invalid_argument("Box dimensions: " + std::to_string(size[0]) +
-                                  " x " + std::to_string(size[1]) + " x " +
-                                  std::to_string(size[2]) + " are NOT valid");
-    }
+void ForceManager::checkBoxDimensions(
+    const std::vector<double> &boxDimensions) {
+  APOCHARMM_REQUIRE(boxDimensions.size() == 3,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Box-dimension array size mismatch; expected 3, observed " +
+                        std::to_string(boxDimensions.size()));
+
+  for (std::size_t i = 0; i < 3; i++) {
+    APOCHARMM_REQUIRE(
+        std::isfinite(boxDimensions[i]), ApoCharmmErrorCode::InvalidArgument,
+        "Box dimension at index " + std::to_string(i) +
+            " must be finite; observed " + std::to_string(boxDimensions[i]));
+    APOCHARMM_REQUIRE(
+        boxDimensions[i] > 0.0, ApoCharmmErrorCode::InvalidArgument,
+        "Box dimension at index " + std::to_string(i) +
+            " must be positive; observed " + std::to_string(boxDimensions[i]));
   }
+
   return;
 }
 
-void ForceManager::dealloc(void) {
+void ForceManager::checkPBCCompatibility(const PBC pbc) const {
+  APOCHARMM_REQUIRE(
+      (pbc == PBC::P1) || (pbc == PBC::P21),
+      ApoCharmmErrorCode::InvalidArgument,
+      "Periodic boundary condition must be PBC::P1 or PBC::P21; observed " +
+          std::to_string(static_cast<int>(pbc)));
+
+  for (const ForceView &forceView : m_ForceViews) {
+    APOCHARMM_REQUIRE(
+        forceView.supportsPBC(pbc), ApoCharmmErrorCode::InvalidArgument,
+        "Subscribed force does not support periodic boundary condition value " +
+            std::to_string(static_cast<int>(pbc)));
+  }
+
+  return;
+}
+
+void ForceManager::checkSwitchingDistances(void) const {
+  APOCHARMM_REQUIRE(m_Ctonnb < m_Ctofnb && m_Ctofnb < m_Cutoff,
+                    ApoCharmmErrorCode::InvalidArgument,
+                    "Nonbonded distances must satisfy ctonnb < ctofnb < "
+                    "cutoff; observed ctonnb " +
+                        std::to_string(m_Ctonnb) + ", ctofnb " +
+                        std::to_string(m_Ctofnb) + ", cutoff " +
+                        std::to_string(m_Cutoff));
+  return;
+}
+
+void ForceManager::rebuildBondedForce(void) {
+  auto bondedParamsAndList = m_Prm->getBondedParamsAndLists(m_Psf);
+
+  if (m_BondedForcePtr != nullptr)
+    cudaCheck(cudaStreamSynchronize(*m_BondedStream));
+
+  m_BondedForcePtr.reset();
+
+  auto rebuiltForce = std::make_unique<CudaBondedForce<long long int, float>>(
+      m_BondedEnergyVirial, "bond", "ureyb", "angle", "dihe", "imdihe", "cmap");
+
+  rebuiltForce->setup_list(bondedParamsAndList.listsSize,
+                           bondedParamsAndList.listVal, *m_BondedStream);
+  rebuiltForce->setup_coef(bondedParamsAndList.paramsSize,
+                           bondedParamsAndList.paramsVal);
+  rebuiltForce->setBoxDimensions(m_BoxDimensions);
+  rebuiltForce->setForce(m_BondedForceValues);
+  rebuiltForce->setStream(m_BondedStream);
+
+  m_BondedForcePtr = std::move(rebuiltForce);
+
+  // SHAKE equilibrium bond lengths also depend on CharmmParameters
+  this->initializeHolonomicConstraintsVariables();
+
+  return;
+}
+
+void ForceManager::rebuildReciprocalForce(void) {
+  if (m_ReciprocalForcePtr != nullptr)
+    cudaCheck(cudaStreamSynchronize(*m_ReciprocalStream));
+
+  // Destroy the old PME object before configuring the new one. This avoids
+  // overlapping ownership of legacy reciprocal-grid texture state.
+  m_ReciprocalForcePtr.reset();
+
+  auto rebuiltForce =
+      std::make_unique<CudaPMEReciprocalForce>(m_ReciprocalEnergyVirial);
+
+  rebuiltForce->setPBC(m_Pbc);
+  rebuiltForce->setParameters(m_NfftX, m_NfftY, m_NfftZ, m_PmeSplineOrder,
+                              m_Kappa, *m_ReciprocalStream);
+  rebuiltForce->setNumAtoms(m_Psf->getNumAtoms());
+  rebuiltForce->setBoxDimensions(m_BoxDimensions);
+  rebuiltForce->setForce(m_ReciprocalForceValues);
+  rebuiltForce->setStream(m_ReciprocalStream);
+
+  m_ReciprocalForcePtr = std::move(rebuiltForce);
+
+  return;
+}
+
+void ForceManager::rebuildDirectForce(void) {
+  const bool calculateVdw =
+      (m_DirectForcePtr == nullptr) ? true : m_DirectForcePtr->get_calc_vdw();
+
+  const bool calculateElec =
+      (m_DirectForcePtr == nullptr) ? true : m_DirectForcePtr->get_calc_elec();
+
+  auto iblo14 = m_Psf->getIblo14();
+  auto inb14 = m_Psf->getInb14();
+  auto vdwParamsAndTypes = m_Prm->getVdwParamsAndTypes(m_Psf);
+  auto inExLists = m_Psf->getInclusionExclusionLists();
+
+  if (m_DirectForcePtr != nullptr)
+    cudaCheck(cudaStreamSynchronize(*m_DirectStream));
+
+  // This must precede construction of the replacement. The direct-force
+  // constructor requires its legacy texture references to be unbound.
+  m_DirectForcePtr.reset();
+
+  auto rebuiltForce =
+      std::make_unique<CudaPMEDirectForce<long long int, float>>(
+          m_DirectEnergyVirial, "vdw", "elec", "ewex");
+
+  const bool qP21 = (m_Pbc == PBC::P21);
+
+  // TODO this seems to do the job twice ?
+  // 1. "directForcePtr->setup(boxx, kappa, ctofnb, (...) );"
+  // 2. "directForcePtr->setBoxDimensions({boxx...});"
+
+  // JEG261118: The backend takes the switching end (CHARMM CTOFNB) as roff and
+  // the switching start (CHARMM CTONNB) as ron.
+  rebuiltForce->setup(m_BoxX, m_BoxY, m_BoxZ, m_Kappa, m_Ctofnb, m_Ctonnb, 1.0,
+                      m_VdwType, EWALD, qP21);
+  rebuiltForce->setBoxDimensions(m_BoxDimensions);
+  rebuiltForce->setStream(m_DirectStream);
+  rebuiltForce->setForce(m_DirectForceValues);
+  rebuiltForce->setNumAtoms(m_Psf->getNumAtoms());
+  rebuiltForce->setCutoff(m_Cutoff);
+  rebuiltForce->setupSorted(m_Psf->getNumAtoms());
+  rebuiltForce->setupTopologicalExclusions(m_Psf->getNumAtoms(), iblo14, inb14);
+  rebuiltForce->setupNeighborList(m_Psf->getNumAtoms());
+  rebuiltForce->set_vdwparam(vdwParamsAndTypes.vdwParams);
+  rebuiltForce->set_vdwparam14(vdwParamsAndTypes.vdw14Params);
+  rebuiltForce->set_vdwtype(vdwParamsAndTypes.vdwTypes);
+  rebuiltForce->set_vdwtype14(vdwParamsAndTypes.vdw14Types);
+  rebuiltForce->set_14_list(inExLists.sizes, inExLists.in14_ex14);
+
+  // setup() enables both components. Preserve any component-selection state
+  // maintained by a specialized ForceManager.
+  rebuiltForce->set_calc_vdw(calculateVdw);
+  rebuiltForce->set_calc_elec(calculateElec);
+
+  m_DirectForcePtr = std::move(rebuiltForce);
+
+  return;
+}
+
+void ForceManager::rebuildDirtyForces(const float4 *xyzq) {
+  if (!m_BondedForceDirty && !m_ReciprocalForceDirty && !m_DirectForceDirty)
+    return;
+
+  if (m_DirectForceDirty) {
+    APOCHARMM_REQUIRE(xyzq != nullptr, ApoCharmmErrorCode::InvalidArgument,
+                      "Coordinate-charge array must not be null when "
+                      "rebuilding the direct-space force");
+    this->checkSwitchingDistances();
+  }
+
+  // Leave the manager uninitialized if any reconstruction or neighbor-list
+  // build fails. Dirty flags are cleared only after all requested work
+  // succeeds.
+  m_IsInitialized = false;
+
+  if (m_BondedForceDirty)
+    this->rebuildBondedForce();
+
+  if (m_ReciprocalForceDirty)
+    this->rebuildReciprocalForce();
+
+  if (m_DirectForceDirty)
+    this->rebuildDirectForce();
+
+  // A newly constructed direct backend owns a newly-constructed, but empty,
+  // neighbor-list object. Build it before making the manager usable again.
+  if (m_DirectForceDirty)
+    m_DirectForcePtr->resetNeighborList(xyzq, m_Psf->getNumAtoms());
+
+  m_BondedForceDirty = false;
+  m_ReciprocalForceDirty = false;
+  m_DirectForceDirty = false;
+
+  m_IsInitialized = true;
+
+  return;
+}
+
+void ForceManager::checkInitialized(void) const {
+  APOCHARMM_REQUIRE(m_IsInitialized, ApoCharmmErrorCode::NotInitialized,
+                    "ForceManager must be initialized before this operation");
+  return;
+}
+
+void ForceManager::dealloc(void) noexcept {
   if (m_BondedStream != nullptr) {
-    cudaCheck(cudaStreamDestroy(*m_BondedStream));
+    destroy_cuda_stream_noexcept(m_BondedStream.get());
     m_BondedStream.reset();
   }
+
   if (m_ReciprocalStream != nullptr) {
-    cudaCheck(cudaStreamDestroy(*m_ReciprocalStream));
+    destroy_cuda_stream_noexcept(m_ReciprocalStream.get());
     m_ReciprocalStream.reset();
   }
+
   if (m_DirectStream != nullptr) {
-    cudaCheck(cudaStreamDestroy(*m_DirectStream));
+    destroy_cuda_stream_noexcept(m_DirectStream.get());
     m_DirectStream.reset();
   }
+
   if (m_ForceManagerStream != nullptr) {
-    cudaCheck(cudaStreamDestroy(*m_ForceManagerStream));
+    destroy_cuda_stream_noexcept(m_ForceManagerStream.get());
     m_ForceManagerStream.reset();
   }
+
+  if (m_ClearGraph != nullptr) {
+    (void)cudaGraphDestroy(m_ClearGraph);
+    m_ClearGraph = nullptr;
+  }
+
+  if (m_ClearGraphInstance != nullptr) {
+    (void)cudaGraphExecDestroy(m_ClearGraphInstance);
+    m_ClearGraphInstance = nullptr;
+  }
+
+  m_ClearGraphCreated = false;
+
   return;
 }

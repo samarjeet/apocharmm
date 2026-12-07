@@ -1,6 +1,6 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
@@ -54,6 +54,11 @@ void CudaEMap::generate() {
 }
 
 void CudaEMap::dealloc(void) {
-  cudaCheck(cudaStreamDestroy(stream));
+  if (stream != nullptr) {
+    const cudaStream_t stream_to_destroy = stream;
+    stream = nullptr;
+    cudaCheck(cudaStreamDestroy(stream_to_destroy));
+  }
+
   return;
 }

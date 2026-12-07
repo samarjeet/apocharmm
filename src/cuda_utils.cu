@@ -1,23 +1,42 @@
 // BEGINLICENSE
 //
-// This file is part of chcuda, which is distributed under the BSD 3-clause
+// This file is part of apoCHARMM, which is distributed under the BSD 3-clause
 // license, as described in the LICENSE file in the top level directory of this
 // project.
 //
-// Author: Antti-Pekka Hynninen, Samarjeet Prasad
+// Author: Antti-Pekka Hynninen, Samarjeet Prasad, James E. Gonzales II
 //
 // ENDLICENSE
 
 #ifndef NOCUDAC
+
 #include "cuda_utils.h"
+
+#include "ApoCharmmError.h"
 #include "gpu_utils.h"
+
 #include <algorithm>
 #include <cuda.h>
 #include <fstream>
 #include <iostream>
-#include <nvtx3/nvToolsExtCuda.h>
-// #include <nvtx3/nvtx3.hpp>
+#include <sstream>
 #include <utility>
+
+[[noreturn]]
+void ThrowCudaError(const cudaError_t error, const std::string_view failureKind,
+                    const std::string_view expression,
+                    const std::string_view sourceFile,
+                    const std::string_view sourceFunction,
+                    const int sourceLine) {
+  std::ostringstream diagnostic;
+  diagnostic << failureKind << '\n'
+             << "  expression: " << expression << '\n'
+             << "  CUDA error name: " << cudaGetErrorName(error) << '\n'
+             << "  CUDA error description: " << cudaGetErrorString(error);
+
+  throw ApoCharmmError(ApoCharmmErrorCode::Cuda, diagnostic.str(), sourceFile,
+                       sourceFunction, sourceLine);
+}
 
 //----------------------------------------------------------------------------------------
 //
@@ -26,10 +45,21 @@
 //
 void deallocate_host_T(void **pp) {
   if (*pp != NULL) {
-    cudaCheck(cudaFreeHost((void *)(*pp)));
+    void *const pointer = *pp;
     *pp = NULL;
+    cudaCheck(cudaFreeHost(pointer));
   }
 }
+
+void deallocate_host_noexcept_T(void **pp) noexcept {
+  if ((pp == NULL) || (*pp == NULL))
+    return;
+
+  void *const pointer = *pp;
+  *pp = NULL;
+  (void)cudaFreeHost(pointer);
+}
+
 //----------------------------------------------------------------------------------------
 //
 // Allocate page-locked host memory
@@ -102,10 +132,49 @@ void resize_host_T(void **pp, int *curlen, const int cur_size,
 //
 void deallocate_T(void **pp) {
   if (*pp != NULL) {
-    cudaCheck(cudaFree((void *)(*pp)));
+    void *const pointer = *pp;
     *pp = NULL;
+    cudaCheck(cudaFree(pointer));
   }
 }
+
+void deallocate_noexcept_T(void **pp) noexcept {
+  if ((pp == NULL) || (*pp == NULL))
+    return;
+
+  void *const pointer = *pp;
+  *pp = NULL;
+  (void)cudaFree(pointer);
+}
+
+void destroy_cuda_stream_noexcept(cudaStream_t *stream) noexcept {
+  if ((stream == nullptr) || (*stream == nullptr))
+    return;
+
+  const cudaStream_t stream_to_destroy = *stream;
+  *stream = nullptr;
+  (void)cudaStreamDestroy(stream_to_destroy);
+}
+
+void destroy_cuda_event_noexcept(cudaEvent_t *event) noexcept {
+  if ((event == nullptr) || (*event == nullptr))
+    return;
+
+  const cudaEvent_t event_to_destroy = *event;
+  *event = nullptr;
+  (void)cudaEventDestroy(event_to_destroy);
+}
+
+void destroy_cuda_texture_object_noexcept(
+    cudaTextureObject_t *texture_object) noexcept {
+  if ((texture_object == nullptr) || (*texture_object == 0))
+    return;
+
+  const cudaTextureObject_t texture_object_to_destroy = *texture_object;
+  *texture_object = 0;
+  (void)cudaDestroyTextureObject(texture_object_to_destroy);
+}
+
 //----------------------------------------------------------------------------------------
 //
 // Allocate gpu memory
@@ -177,14 +246,15 @@ void resize_T(void **pp, int *curlen, const int cur_size, const int new_size,
 //
 // Copies memory Host -> Device
 //
-void copy_HtoD_async_T(const void *h_array, void *d_array, int array_len,
-                       cudaStream_t stream, const size_t sizeofT) {
+void copy_HtoD_async_T(const void *h_array, void *d_array,
+                       const std::size_t array_len, cudaStream_t stream,
+                       const size_t sizeofT) {
   cudaCheck(cudaMemcpyAsync(d_array, h_array, sizeofT * array_len,
                             cudaMemcpyHostToDevice, stream));
 }
 
-void copy_HtoD_T(const void *h_array, void *d_array, int array_len,
-                 const size_t sizeofT) {
+void copy_HtoD_T(const void *h_array, void *d_array,
+                 const std::size_t array_len, const size_t sizeofT) {
   cudaCheck(cudaMemcpy(d_array, h_array, sizeofT * array_len,
                        cudaMemcpyHostToDevice));
 }
@@ -193,14 +263,15 @@ void copy_HtoD_T(const void *h_array, void *d_array, int array_len,
 //
 // Copies memory Device -> Host
 //
-void copy_DtoH_async_T(const void *d_array, void *h_array, const int array_len,
-                       cudaStream_t stream, const size_t sizeofT) {
+void copy_DtoH_async_T(const void *d_array, void *h_array,
+                       const std::size_t array_len, cudaStream_t stream,
+                       const size_t sizeofT) {
   cudaCheck(cudaMemcpyAsync(h_array, d_array, sizeofT * array_len,
                             cudaMemcpyDeviceToHost, stream));
 }
 
-void copy_DtoH_T(const void *d_array, void *h_array, const int array_len,
-                 const size_t sizeofT) {
+void copy_DtoH_T(const void *d_array, void *h_array,
+                 const std::size_t array_len, const size_t sizeofT) {
   cudaCheck(cudaMemcpy(h_array, d_array, sizeofT * array_len,
                        cudaMemcpyDeviceToHost));
 }
@@ -209,13 +280,14 @@ void copy_DtoH_T(const void *d_array, void *h_array, const int array_len,
 //
 // Copies memory Device -> Device
 //
-void copy_DtoD_async_T(const void *d_src, void *d_dst, const int array_len,
-                       cudaStream_t stream, const size_t sizeofT) {
+void copy_DtoD_async_T(const void *d_src, void *d_dst,
+                       const std::size_t array_len, cudaStream_t stream,
+                       const size_t sizeofT) {
   cudaCheck(cudaMemcpyAsync(d_dst, d_src, sizeofT * array_len,
                             cudaMemcpyDeviceToDevice, stream));
 }
 
-void copy_DtoD_T(const void *d_src, void *d_dst, const int array_len,
+void copy_DtoD_T(const void *d_src, void *d_dst, const std::size_t array_len,
                  const size_t sizeofT) {
   cudaCheck(
       cudaMemcpy(d_dst, d_src, sizeofT * array_len, cudaMemcpyDeviceToDevice));
@@ -223,29 +295,31 @@ void copy_DtoD_T(const void *d_src, void *d_dst, const int array_len,
 
 //----------------------------------------------------------------------------------------
 
-void clear_gpu_array_async_T(void *data, const int ndata, cudaStream_t stream,
-                             const size_t sizeofT) {
+void clear_gpu_array_async_T(void *data, const std::size_t ndata,
+                             cudaStream_t stream, const size_t sizeofT) {
   cudaCheck(cudaMemsetAsync(data, 0, sizeofT * ndata, stream));
 }
 
-void clear_gpu_array_T(void *data, const int ndata, const size_t sizeofT) {
+void clear_gpu_array_T(void *data, const std::size_t ndata,
+                       const size_t sizeofT) {
   cudaCheck(cudaMemset(data, 0, sizeofT * ndata));
 }
 
 //----------------------------------------------------------------------------------------
 
-void set_gpu_array_async_T(void *data, const int ndata, const int value,
+void set_gpu_array_async_T(void *data, const std::size_t ndata, const int value,
                            cudaStream_t stream, const size_t sizeofT) {
   cudaCheck(cudaMemsetAsync(data, value, sizeofT * ndata, stream));
 }
 
-void set_gpu_array_T(void *data, const int ndata, const int value,
+void set_gpu_array_T(void *data, const std::size_t ndata, const int value,
                      const size_t sizeofT) {
   cudaCheck(cudaMemset(data, value, sizeofT * ndata));
 }
 
 //----------------------------------------------------------------------------------------
 
+/* *
 void copy3D_HtoD_T(void *src_data, void *dst_data, int src_x0, int src_y0,
                    int src_z0, size_t src_xsize, size_t src_ysize, int dst_x0,
                    int dst_y0, int dst_z0, size_t width, size_t height,
@@ -284,9 +358,11 @@ void copy3D_HtoD_T(void *src_data, void *dst_data, int src_x0, int src_y0,
     exit(1);
   }
 }
+* */
 
-//----------------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
+/* *
 void copy3D_DtoH_T(void *src_data, void *dst_data, int src_x0, int src_y0,
                    int src_z0, size_t src_xsize, size_t src_ysize, int dst_x0,
                    int dst_y0, int dst_z0, size_t width, size_t height,
@@ -324,12 +400,13 @@ void copy3D_DtoH_T(void *src_data, void *dst_data, int src_x0, int src_y0,
     exit(1);
   }
 }
+* */
 
-//----------------------------------------------------------------------------------------
+//------------------------------------------------------------------------------
 
 void gpu_range_start(const char *range_name) {
   static int color_id = 0;
-  nvtxEventAttributes_t att = {0};
+  nvtxEventAttributes_t att = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   att.version = NVTX_VERSION;
   att.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
   att.colorType = NVTX_COLOR_ARGB;
@@ -453,7 +530,7 @@ void start_gpu(int prnlev, int numnode, int mynode, std::vector<int> &devices) {
     exit(1);
   }
 
-  if (devices.size() != numnode) {
+  if (devices.size() != static_cast<std::size_t>(numnode)) {
     // if (mynode == 0) std::cout << "Selecting GPUs most powerful first" <<
     // std::endl;
     // Get all device properties and sort "most powerful first"
