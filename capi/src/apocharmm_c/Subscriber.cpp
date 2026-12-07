@@ -17,10 +17,10 @@ apo_subscriber_set_report_frequency(apo_subscriber *subscriber,
                                     const int report_frequency) {
   const char *function_name = "apo_subscriber_set_report_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_subscriber>(
+            apo_c::require_handle_object<apo_subscriber>(
                 subscriber, function_name, "Subscriber"));
 
         subscriber->object->setReportFrequency(report_frequency);
@@ -35,13 +35,13 @@ apo_subscriber_get_report_frequency(int *report_frequency,
                                     const apo_subscriber *subscriber) {
   const char *function_name = "apo_subscriber_get_report_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_subscriber>(
+            apo_c::require_handle_object<apo_subscriber>(
                 subscriber, function_name, "Subscriber"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             report_frequency, function_name, "report_frequency"));
 
         *report_frequency = subscriber->object->getReportFrequency();

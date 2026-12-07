@@ -19,9 +19,9 @@ extern "C" apo_status apo_cuda_langevin_thermostat_integrator_create(
     apo_cuda_langevin_thermostat_integrator **out, const double time_step) {
   const char *function_name = "apo_cuda_langevin_thermostat_integrator_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::prepare_output_pointer<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::prepare_output_pointer<
                                     apo_cuda_langevin_thermostat_integrator>(
             out, function_name, "out"));
 
@@ -41,7 +41,7 @@ extern "C" apo_status apo_cuda_langevin_thermostat_integrator_create(
 extern "C" void apo_cuda_langevin_thermostat_integrator_destroy(
     apo_cuda_langevin_thermostat_integrator *integrator) {
   const char *function_name = "apo_cuda_langevin_thermostat_integrator_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [integrator](void) -> void {
         delete integrator;
         return;
@@ -57,9 +57,9 @@ apo_cuda_langevin_thermostat_integrator_set_thermostat_friction(
   const char *function_name =
       "apo_cuda_langevin_thermostat_integrator_set_thermostat_friction";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_handle_object<
                                     apo_cuda_langevin_thermostat_integrator>(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 
@@ -76,9 +76,9 @@ apo_cuda_langevin_thermostat_integrator_set_thermostat_rng_seed(
   const char *function_name =
       "apo_cuda_langevin_thermostat_integrator_set_thermostat_rng_seed";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_handle_object<
                                     apo_cuda_langevin_thermostat_integrator>(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 
@@ -96,13 +96,13 @@ apo_cuda_langevin_thermostat_integrator_get_thermostat_friction(
   const char *function_name =
       "apo_cuda_langevin_thermostat_integrator_get_thermostat_friction";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_handle_object<
                                     apo_cuda_langevin_thermostat_integrator>(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             friction, function_name, "friction"));
 
         *friction = integrator->object->getThermostatFriction();
@@ -118,13 +118,13 @@ apo_cuda_langevin_thermostat_integrator_get_thermostat_rng_seed(
   const char *function_name =
       "apo_cuda_langevin_thermostat_integrator_get_thermostat_rng_seed";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_handle_object<
                                     apo_cuda_langevin_thermostat_integrator>(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<uint64_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<uint64_t>(
             seed, function_name, "seed"));
 
         *seed = integrator->object->getThermostatRngSeed();
@@ -141,13 +141,13 @@ apo_cuda_langevin_thermostat_integrator_as_cuda_integrator(
   const char *function_name =
       "apo_cuda_langevin_thermostat_integrator_as_cuda_integrator";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_cuda_integrator>(
+            apo_c::prepare_output_pointer<apo_cuda_integrator>(
                 out, function_name, "out"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_handle_object<
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_handle_object<
                                     apo_cuda_langevin_thermostat_integrator>(
             integrator, function_name, "CudaLangevinThermostatIntegrator"));
 

@@ -26,14 +26,14 @@ apo_distance_restraint_force_create(apo_distance_restraint_force **out,
                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_distance_restraint_force_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_distance_restraint_force>(
+            apo_c::prepare_output_pointer<apo_distance_restraint_force>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         std::unique_ptr<apo_distance_restraint_force> handle(
@@ -53,7 +53,7 @@ apo_distance_restraint_force_create(apo_distance_restraint_force **out,
 extern "C" void
 apo_distance_restraint_force_destroy(apo_distance_restraint_force *restraint) {
   const char *function_name = "apo_distance_restraint_force_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [restraint](void) -> void {
         delete restraint;
         return;
@@ -67,10 +67,10 @@ apo_distance_restraint_force_set_scale(apo_distance_restraint_force *restraint,
                                        const double scale) {
   const char *function_name = "apo_distance_restraint_force_set_scale";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_distance_restraint_force>(
+            apo_c::require_handle_object<apo_distance_restraint_force>(
                 restraint, function_name, "DistanceRestraintForce"));
 
         restraint->object->setScale(scale);
@@ -92,26 +92,26 @@ extern "C" apo_status apo_distance_restraint_force_add_restraint(
     const apo_distance_restraint_condition condition) {
   const char *function_name = "apo_distance_restraint_force_add_restraint";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_distance_restraint_force>(
+            apo_c::require_handle_object<apo_distance_restraint_force>(
                 restraint, function_name, "DistanceRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<const apo_atom_reference *>(
+            apo_c::require_pointer<const apo_atom_reference *>(
                 first_atom_references, function_name, "first_atom_references"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<const apo_atom_reference *>(
+            apo_c::require_pointer<const apo_atom_reference *>(
                 second_atom_references, function_name,
                 "second_atom_references"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             coefficients, function_name, "coefficients"));
 
         if (first_atom_references_len != second_atom_references_len) {
-          return apocharmm_c::invalid_argument(
+          return apo_c::invalid_argument(
               function_name, "first_atom_references and second_atom_references "
                              "must have matching lengths");
         }
@@ -126,12 +126,12 @@ extern "C" apo_status apo_distance_restraint_force_add_restraint(
               "second_atom_references[" + std::to_string(i) + "]";
 
           APOCHARMM_C_RETURN_IF_ERROR(
-              apocharmm_c::require_handle_object<apo_atom_reference>(
+              apo_c::require_handle_object<apo_atom_reference>(
                   first_atom_references[i], function_name,
                   first_reference_name.c_str()));
 
           APOCHARMM_C_RETURN_IF_ERROR(
-              apocharmm_c::require_handle_object<apo_atom_reference>(
+              apo_c::require_handle_object<apo_atom_reference>(
                   second_atom_references[i], function_name,
                   second_reference_name.c_str()));
 
@@ -157,7 +157,7 @@ extern "C" apo_status apo_distance_restraint_force_add_restraint(
           cpp_condition = DistanceRestraintCondition::NEGATIVE;
           break;
         default:
-          return apocharmm_c::invalid_argument(
+          return apo_c::invalid_argument(
               function_name, "condition is not a declared "
                              "apo_distance_restraint_condition value");
         }
@@ -175,10 +175,10 @@ extern "C" apo_status
 apo_distance_restraint_force_reset(apo_distance_restraint_force *restraint) {
   const char *function_name = "apo_distance_restraint_force_reset";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_distance_restraint_force>(
+            apo_c::require_handle_object<apo_distance_restraint_force>(
                 restraint, function_name, "DistanceRestraintForce"));
 
         restraint->object->reset();
@@ -194,17 +194,17 @@ extern "C" apo_status apo_force_manager_subscribe_distance_restraint_force(
   const char *function_name =
       "apo_force_manager_subscribe_distance_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_distance_restraint_force>(
+            apo_c::require_handle_object<apo_distance_restraint_force>(
                 restraint, function_name, "DistanceRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<char>(
             force_tag, function_name, "force_tag"));
 
         force_manager->object->subscribe(
@@ -222,14 +222,14 @@ extern "C" apo_status apo_force_manager_unsubscribe_distance_restraint_force(
   const char *function_name =
       "apo_force_manager_unsubscribe_distance_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_distance_restraint_force>(
+            apo_c::require_handle_object<apo_distance_restraint_force>(
                 restraint, function_name, "DistanceRestraintForce"));
 
         force_manager->object->unsubscribe(restraint->object);

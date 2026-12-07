@@ -17,7 +17,7 @@
 #include <cstddef>
 #include <string>
 
-namespace apocharmm_c {
+namespace apo_c {
 
 /**
  * @brief Records an invalid-argument diagnostic for a C ABI entry point.
@@ -220,12 +220,12 @@ inline apo_status require_flat_array_length(const size_t length,
                                             const char *argument_name,
                                             const char *function_name) {
   if (length == 0) {
-    return apocharmm_c::invalid_argument(
+    return apo_c::invalid_argument(
         function_name, std::string(argument_name) + " must not be empty");
   }
 
   if ((stride == 0) || (length % stride != 0)) {
-    return apocharmm_c::invalid_argument(
+    return apo_c::invalid_argument(
         function_name, std::string(argument_name) +
                            " length must be a positive multiple of " +
                            std::to_string(stride));
@@ -234,7 +234,7 @@ inline apo_status require_flat_array_length(const size_t length,
   return APO_STATUS_OK;
 }
 
-} // namespace apocharmm_c
+} // namespace apo_c
 
 /**
  * @brief Returns immediately from a C ABI body when an expression fails.
@@ -249,9 +249,9 @@ inline apo_status require_flat_array_length(const size_t length,
  */
 #define APOCHARMM_C_RETURN_IF_ERROR(expression)                                \
   do {                                                                         \
-    const apo_status apocharmm_c_status__ = (expression);                      \
-    if (apocharmm_c_status__ != APO_STATUS_OK)                                 \
-      return apocharmm_c_status__;                                             \
+    const apo_status apo_c_status__ = (expression);                      \
+    if (apo_c_status__ != APO_STATUS_OK)                                 \
+      return apo_c_status__;                                             \
   } while (false);
 
 #endif

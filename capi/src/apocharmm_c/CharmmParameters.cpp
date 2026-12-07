@@ -23,14 +23,14 @@ extern "C" apo_status apo_charmm_parameters_create(apo_charmm_parameters **out,
                                                    const char *path) {
   const char *function_name = "apo_charmm_parameters_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_parameters>(
+            apo_c::prepare_output_pointer<apo_charmm_parameters>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_c_string(path, function_name, "path"));
+            apo_c::require_c_string(path, function_name, "path"));
 
         std::unique_ptr<apo_charmm_parameters> handle(
             new apo_charmm_parameters());
@@ -50,18 +50,18 @@ apo_charmm_parameters_create_from_files(apo_charmm_parameters **out,
                                         const size_t num_paths) {
   const char *function_name = "apo_charmm_parameters_create_from_files";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_parameters>(
+            apo_c::prepare_output_pointer<apo_charmm_parameters>(
                 out, function_name, "out"));
 
         if (num_paths == 0) {
-          return apocharmm_c::invalid_argument(
+          return apo_c::invalid_argument(
               function_name, "paths must contain at least one parameter file");
         }
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<const char *>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<const char *>(
             paths, function_name, "paths"));
 
         std::vector<std::filesystem::path> file_paths;
@@ -69,7 +69,7 @@ apo_charmm_parameters_create_from_files(apo_charmm_parameters **out,
 
         for (size_t i = 0; i < num_paths; i++) {
           APOCHARMM_C_RETURN_IF_ERROR(
-              apocharmm_c::require_c_string(paths[i], function_name, "path"));
+              apo_c::require_c_string(paths[i], function_name, "path"));
           file_paths.emplace_back(paths[i]);
         }
 
@@ -87,7 +87,7 @@ apo_charmm_parameters_create_from_files(apo_charmm_parameters **out,
 extern "C" void
 apo_charmm_parameters_destroy(apo_charmm_parameters *parameters) {
   const char *function_name = "apo_charmm_parameters_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [parameters](void) -> void {
         delete parameters;
         return;

@@ -29,11 +29,11 @@ inline static apo_status copy_cartesian_vector(std::array<double, 3> *out,
                                                const size_t values_len,
                                                const char *function_name,
                                                const char *argument_name) {
-  APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+  APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
       values, function_name, argument_name));
 
   if (values_len != 3) {
-    return apocharmm_c::invalid_argument(
+    return apo_c::invalid_argument(
         function_name,
         std::string(argument_name) + " must contain exactly 3 elements");
   }
@@ -48,14 +48,14 @@ apo_geometric_restraint_force_create(apo_geometric_restraint_force **out,
                                      const apo_charmm_psf *psf) {
   const char *function_name = "apo_geometric_restraint_force_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_geometric_restraint_force>(
+            apo_c::prepare_output_pointer<apo_geometric_restraint_force>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         std::unique_ptr<apo_geometric_restraint_force> handle(
@@ -76,7 +76,7 @@ extern "C" void apo_geometric_restraint_force_destroy(
     apo_geometric_restraint_force *restraint) {
   const char *function_name = "apo_geometric_restraint_force_destroy";
 
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [restraint](void) -> void {
         delete restraint;
         return;
@@ -96,14 +96,14 @@ extern "C" apo_status apo_geometric_restraint_force_add_plane_from_selection(
   const char *function_name =
       "apo_geometric_restraint_force_add_plane_from_selection";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selection>(
+            apo_c::require_handle_object<apo_atom_selection>(
                 selection, function_name, "AtomSelection"));
 
         std::array<double, 3> cpp_origin = {0.0, 0.0, 0.0};
@@ -119,7 +119,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_plane_from_selection(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -127,7 +127,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_plane_from_selection(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addPlane(*selection->object, cpp_origin,
@@ -149,14 +149,14 @@ apo_geometric_restraint_force_add_plane_from_atom_reference(
   const char *function_name =
       "apo_geometric_restraint_force_add_plane_from_atom_reference";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_reference>(
+            apo_c::require_handle_object<apo_atom_reference>(
                 atom, function_name, "AtomReference"));
 
         std::array<double, 3> cpp_origin = {0.0, 0.0, 0.0};
@@ -172,7 +172,7 @@ apo_geometric_restraint_force_add_plane_from_atom_reference(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -180,7 +180,7 @@ apo_geometric_restraint_force_add_plane_from_atom_reference(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addPlane(*atom->object, cpp_origin, cpp_direction,
@@ -202,14 +202,14 @@ extern "C" apo_status apo_geometric_restraint_force_add_cylinder_from_selection(
   const char *function_name =
       "apo_geometric_restraint_force_add_cylinder_from_selection";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selection>(
+            apo_c::require_handle_object<apo_atom_selection>(
                 selection, function_name, "AtomSelection"));
 
         std::array<double, 3> cpp_origin = {0.0, 0.0, 0.0};
@@ -225,7 +225,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_cylinder_from_selection(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -233,7 +233,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_cylinder_from_selection(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addCylinder(*selection->object, cpp_origin,
@@ -255,14 +255,14 @@ apo_geometric_restraint_force_add_cylinder_from_atom_reference(
   const char *function_name =
       "apo_geometric_restraint_force_add_cylinder_from_atom_reference";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_reference>(
+            apo_c::require_handle_object<apo_atom_reference>(
                 atom, function_name, "AtomReference"));
 
         std::array<double, 3> cpp_origin = {0.0, 0.0, 0.0};
@@ -278,7 +278,7 @@ apo_geometric_restraint_force_add_cylinder_from_atom_reference(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -286,7 +286,7 @@ apo_geometric_restraint_force_add_cylinder_from_atom_reference(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addCylinder(*atom->object, cpp_origin, cpp_direction,
@@ -307,14 +307,14 @@ extern "C" apo_status apo_geometric_restraint_force_add_sphere_from_selection(
   const char *function_name =
       "apo_geometric_restraint_force_add_sphere_from_selection";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selection>(
+            apo_c::require_handle_object<apo_atom_selection>(
                 selection, function_name, "AtomSelection"));
 
         std::array<double, 3> cpp_center = {0.0, 0.0, 0.0};
@@ -325,7 +325,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_sphere_from_selection(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -333,7 +333,7 @@ extern "C" apo_status apo_geometric_restraint_force_add_sphere_from_selection(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addSphere(*selection->object, cpp_center,
@@ -354,14 +354,14 @@ apo_geometric_restraint_force_add_sphere_from_atom_reference(
   const char *function_name =
       "apo_geometric_restraint_force_add_sphere_from_atom_reference";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_reference>(
+            apo_c::require_handle_object<apo_atom_reference>(
                 atom, function_name, "AtomReference"));
 
         std::array<double, 3> cpp_center = {0.0, 0.0, 0.0};
@@ -372,7 +372,7 @@ apo_geometric_restraint_force_add_sphere_from_atom_reference(
                                 float>::Activation cpp_activation =
             GeometricRestraintForce<long long int, float>::Activation::INSIDE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_activation(
+            apo_c::to_geometric_restraint_activation(
                 &cpp_activation, activation, function_name));
 
         GeometricRestraintForce<long long int, float>::SelectionMode
@@ -380,7 +380,7 @@ apo_geometric_restraint_force_add_sphere_from_atom_reference(
                 GeometricRestraintForce<long long int,
                                         float>::SelectionMode::ATOMWISE;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_geometric_restraint_selection_mode(
+            apo_c::to_geometric_restraint_selection_mode(
                 &cpp_selection_mode, selection_mode, function_name));
 
         restraint->object->addSphere(*atom->object, cpp_center, force_constant,
@@ -397,13 +397,13 @@ extern "C" apo_status apo_geometric_restraint_force_set_masses(
     const size_t masses_len) {
   const char *function_name = "apo_geometric_restraint_force_set_masses";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             masses, function_name, "masses"));
 
         std::vector<double> cpp_masses(masses_len);
@@ -421,10 +421,10 @@ extern "C" apo_status
 apo_geometric_restraint_force_reset(apo_geometric_restraint_force *restraint) {
   const char *function_name = "apo_geometric_restraint_force_reset";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         restraint->object->reset();
@@ -440,17 +440,17 @@ extern "C" apo_status apo_force_manager_subscribe_geometric_restraint_force(
   const char *function_name =
       "apo_force_manager_subscribe_geometric_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<char>(
             force_tag, function_name, "force_tag"));
 
         force_manager->object->subscribe(
@@ -469,14 +469,14 @@ extern "C" apo_status apo_force_manager_unsubscribe_geometric_restraint_force(
   const char *function_name =
       "apo_force_manager_unsubscribe_geometric_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_geometric_restraint_force>(
+            apo_c::require_handle_object<apo_geometric_restraint_force>(
                 restraint, function_name, "GeometricRestraintForce"));
 
         force_manager->object->unsubscribe(restraint->object);

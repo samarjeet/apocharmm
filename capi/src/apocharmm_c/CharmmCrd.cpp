@@ -22,14 +22,14 @@ extern "C" apo_status apo_charmm_crd_create(apo_charmm_crd **out,
                                             const char *path) {
   const char *function_name = "apo_charmm_crd_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_crd>(
+            apo_c::prepare_output_pointer<apo_charmm_crd>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_c_string(path, function_name, "path"));
+            apo_c::require_c_string(path, function_name, "path"));
 
         std::unique_ptr<apo_charmm_crd> handle(new apo_charmm_crd());
         handle->object =
@@ -44,7 +44,7 @@ extern "C" apo_status apo_charmm_crd_create(apo_charmm_crd **out,
 
 extern "C" void apo_charmm_crd_destroy(apo_charmm_crd *crd) {
   const char *function_name = "apo_charmm_crd_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [crd](void) -> void {
         delete crd;
         return;
@@ -57,21 +57,21 @@ extern "C" apo_status apo_charmm_crd_get_num_atoms(size_t *num_atoms,
                                                    const apo_charmm_crd *crd) {
   const char *function_name = "apo_charmm_crd_get_num_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_atoms, function_name, "num_atoms"));
 
         *num_atoms = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_crd>(
+            apo_c::require_handle_object<apo_charmm_crd>(
                 crd, function_name, "CharmmCrd"));
 
         const int n = crd->object->getNumAtoms();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_crd_get_num_atoms: CharmmCrd returned a negative "
               "atom count");
@@ -89,10 +89,10 @@ apo_charmm_crd_get_coordinates(double *xyz, const size_t xyz_len,
                                const apo_charmm_crd *crd) {
   const char *function_name = "apo_charmm_crd_get_coordinates";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_crd>(
+            apo_c::require_handle_object<apo_charmm_crd>(
                 crd, function_name, "CharmmCrd"));
 
         const std::vector<double3> &coordinates =
@@ -100,7 +100,7 @@ apo_charmm_crd_get_coordinates(double *xyz, const size_t xyz_len,
         const size_t num_atoms = coordinates.size();
         const size_t required_len = 3 * num_atoms;
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             xyz, xyz_len, required_len, function_name,
             "Coordinate output buffer"));
 

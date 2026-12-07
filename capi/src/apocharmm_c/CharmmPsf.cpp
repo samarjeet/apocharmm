@@ -22,14 +22,14 @@ extern "C" apo_status apo_charmm_psf_create(apo_charmm_psf **out,
                                             const char *path) {
   const char *function_name = "apo_charmm_psf_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_psf>(
+            apo_c::prepare_output_pointer<apo_charmm_psf>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_c_string(path, function_name, "PSF path"));
+            apo_c::require_c_string(path, function_name, "PSF path"));
 
         std::unique_ptr<apo_charmm_psf> handle(new apo_charmm_psf());
         handle->object =
@@ -44,7 +44,7 @@ extern "C" apo_status apo_charmm_psf_create(apo_charmm_psf **out,
 
 extern "C" void apo_charmm_psf_destroy(apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [psf](void) -> void {
         delete psf;
         return;
@@ -57,21 +57,21 @@ extern "C" apo_status apo_charmm_psf_get_num_atoms(size_t *num_atoms,
                                                    const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_atoms, function_name, "num_atoms"));
 
         *num_atoms = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumAtoms();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_psf_get_num_atoms: CharmmPSF returned a negative "
               "atom count");
@@ -88,21 +88,21 @@ extern "C" apo_status apo_charmm_psf_get_num_bonds(size_t *num_bonds,
                                                    const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_bonds";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_bonds, function_name, "num_bonds"));
 
         *num_bonds = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumBonds();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_psf_get_num_bonds: CharmmPSF returned a negative "
               "bond count");
@@ -119,21 +119,21 @@ extern "C" apo_status apo_charmm_psf_get_num_angles(size_t *num_angles,
                                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_angles";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_angles, function_name, "num_angles"));
 
         *num_angles = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumAngles();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_psf_get_num_angles: CharmmPSF returned a negative "
               "angle count");
@@ -151,21 +151,21 @@ apo_charmm_psf_get_num_dihedrals(size_t *num_dihedrals,
                                  const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_dihedrals";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_dihedrals, function_name, "num_dihedrals"));
 
         *num_dihedrals = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumDihedrals();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_psf_get_num_dihedrals: CharmmPSF returned a negative "
               "dihedral count");
@@ -183,21 +183,21 @@ apo_charmm_psf_get_num_impropers(size_t *num_impropers,
                                  const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_impropers";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_impropers, function_name, "num_impropers"));
 
         *num_impropers = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumImpropers();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_psf_get_num_impropers: CharmmPSF returned a negative "
               "improper count");
@@ -215,21 +215,21 @@ apo_charmm_psf_get_num_cross_terms(size_t *num_cross_terms,
                                    const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_num_cross_terms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<size_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<size_t>(
             num_cross_terms, function_name, "num_cross_terms"));
 
         *num_cross_terms = 0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const int n = psf->object->getNumCrossTerms();
 
         if (n < 0) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR, "apo_charmm_psf_get_num_cross_terms: "
                                         "CharmmPSF returned a negative "
                                         "cross_term count");
@@ -247,10 +247,10 @@ apo_charmm_psf_get_segment_identifiers(char *segis, const size_t len,
                                        const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_segment_identifiers";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<std::string> &segids =
@@ -258,7 +258,7 @@ apo_charmm_psf_get_segment_identifiers(char *segis, const size_t len,
         const size_t req_len =
             8 * segids.size(); // Assume that each segi is 8 characters max
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<char>(
             segis, len, req_len, function_name, "Segment identifier buffer"));
 
         for (size_t i = 0; i < segids.size(); i++) {
@@ -276,16 +276,16 @@ apo_charmm_psf_get_residue_identifiers(int *resis, const size_t len,
                                        const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_residue_identifiers";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<int> &resids = psf->object->getResidueIdentifiers();
         const size_t req_len = resids.size();
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<int>(
             resis, len, req_len, function_name, "Residue identifier buffer"));
 
         for (size_t i = 0; i < resids.size(); i++)
@@ -301,10 +301,10 @@ apo_charmm_psf_get_residue_names(char *resns, const size_t len,
                                  const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_residue_names";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<std::string> &resnames =
@@ -312,7 +312,7 @@ apo_charmm_psf_get_residue_names(char *resns, const size_t len,
         const size_t req_len =
             8 * resnames.size(); // Assume that each resn is 8 characters max
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<char>(
             resns, len, req_len, function_name, "Residue name buffer"));
 
         for (size_t i = 0; i < resnames.size(); i++) {
@@ -332,10 +332,10 @@ extern "C" apo_status apo_charmm_psf_get_atom_names(char *anams,
                                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_atom_names";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<std::string> &atomnames = psf->object->getAtomNames();
@@ -343,7 +343,7 @@ extern "C" apo_status apo_charmm_psf_get_atom_names(char *anams,
             8 *
             atomnames.size(); // Assume that each atom name is 8 characters max
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<char>(
             anams, len, req_len, function_name, "Atom name buffer"));
 
         for (size_t i = 0; i < atomnames.size(); i++) {
@@ -363,10 +363,10 @@ extern "C" apo_status apo_charmm_psf_get_atom_types(char *atyps,
                                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_atom_types";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<std::string> &atomtypes = psf->object->getAtomTypes();
@@ -374,7 +374,7 @@ extern "C" apo_status apo_charmm_psf_get_atom_types(char *atyps,
             8 *
             atomtypes.size(); // Assume that each atom type is 8 characters max
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<char>(
             atyps, len, req_len, function_name, "Atom type buffer"));
 
         for (size_t i = 0; i < atomtypes.size(); i++) {
@@ -394,16 +394,16 @@ extern "C" apo_status apo_charmm_psf_get_charges(double *charges,
                                                  const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_charges";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<double> &chrgs = psf->object->getCharges();
         const size_t req_len = chrgs.size();
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             charges, len, req_len, function_name, "Charge buffer"));
 
         for (size_t i = 0; i < chrgs.size(); i++)
@@ -419,16 +419,16 @@ extern "C" apo_status apo_charmm_psf_get_masses(double *masses,
                                                 const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_masses";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::vector<double> &amass = psf->object->getMasses();
         const size_t req_len = amass.size();
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             masses, len, req_len, function_name, "Mass buffer"));
 
         for (size_t i = 0; i < amass.size(); i++)
@@ -443,15 +443,15 @@ extern "C" apo_status apo_charmm_psf_get_net_charge(double *net_charge,
                                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_net_charge";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             net_charge, function_name, "net_charge"));
 
         *net_charge = 0.0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         *net_charge = psf->object->getNetCharge();
@@ -465,15 +465,15 @@ extern "C" apo_status apo_charmm_psf_get_total_mass(double *total_mass,
                                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_total_mass";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             total_mass, function_name, "total_mass"));
 
         *total_mass = 0.0;
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         *total_mass = psf->object->getTotalMass();
@@ -488,16 +488,16 @@ extern "C" apo_status apo_charmm_psf_get_file_name(char *file_name,
                                                    const apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_psf_get_file_name";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         const std::string fname = psf->object->getFilePath().string();
         const size_t req_len = fname.length();
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<char>(
             file_name, len, req_len, function_name, "File name buffer"));
 
         for (size_t i = 0; i < len; i++)

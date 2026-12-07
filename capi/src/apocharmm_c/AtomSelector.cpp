@@ -26,14 +26,14 @@ extern "C" apo_status apo_atom_selector_create(apo_atom_selector **out,
                                                const apo_charmm_psf *psf) {
   const char *function_name = "apo_atom_selector_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_atom_selector>(
+            apo_c::prepare_output_pointer<apo_atom_selector>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         std::unique_ptr<apo_atom_selector> handle(new apo_atom_selector());
@@ -48,7 +48,7 @@ extern "C" apo_status apo_atom_selector_create(apo_atom_selector **out,
 
 extern "C" void apo_atom_selector_destroy(apo_atom_selector *selector) {
   const char *function_name = "apo_atom_selector_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [selector](void) -> void {
         delete selector;
         return;
@@ -63,17 +63,17 @@ apo_atom_selector_select(apo_atom_selection **out,
                          const char *selection_string) {
   const char *function_name = "apo_atom_selector_select";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_atom_selection>(
+            apo_c::prepare_output_pointer<apo_atom_selection>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selector>(
+            apo_c::require_handle_object<apo_atom_selector>(
                 selector, function_name, "AtomSelector"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_c_string(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_c_string(
             selection_string, function_name, "selection_string"));
 
         std::unique_ptr<apo_atom_selection> handle(new apo_atom_selection());
@@ -93,17 +93,17 @@ apo_atom_selector_select_atom(apo_atom_reference **out,
                               const char *selection_string) {
   const char *function_name = "apo_atom_selector_select_atom";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_atom_reference>(
+            apo_c::prepare_output_pointer<apo_atom_reference>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selector>(
+            apo_c::require_handle_object<apo_atom_selector>(
                 selector, function_name, "AtomSelector"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_c_string(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_c_string(
             selection_string, function_name, "selection_string"));
 
         std::unique_ptr<apo_atom_reference> handle(new apo_atom_reference());

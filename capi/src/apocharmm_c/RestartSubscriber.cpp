@@ -19,14 +19,14 @@ extern "C" apo_status
 apo_restart_subscriber_create(apo_restart_subscriber **out, const char *path) {
   const char *function_name = "apo_restart_subscriber_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_restart_subscriber>(
+            apo_c::prepare_output_pointer<apo_restart_subscriber>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<char>(path, function_name, "path"));
+            apo_c::require_pointer<char>(path, function_name, "path"));
 
         std::unique_ptr<apo_restart_subscriber> handle(
             new apo_restart_subscriber());
@@ -47,14 +47,14 @@ extern "C" apo_status apo_restart_subscriber_create_with_report_frequency(
   const char *function_name =
       "apo_restart_subscriber_create_with_report_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_restart_subscriber>(
+            apo_c::prepare_output_pointer<apo_restart_subscriber>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<char>(path, function_name, "path"));
+            apo_c::require_pointer<char>(path, function_name, "path"));
 
         std::unique_ptr<apo_restart_subscriber> handle(
             new apo_restart_subscriber());
@@ -72,7 +72,7 @@ extern "C" apo_status apo_restart_subscriber_create_with_report_frequency(
 extern "C" void
 apo_restart_subscriber_destroy(apo_restart_subscriber *subscriber) {
   const char *function_name = "apo_restart_subscriber_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [subscriber](void) -> void {
         delete subscriber;
         return;
@@ -86,14 +86,14 @@ apo_restart_subscriber_as_subscriber(apo_subscriber **out,
                                      apo_restart_subscriber *subscriber) {
   const char *function_name = "apo_restart_subscriber_as_subscriber";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_subscriber>(
+            apo_c::prepare_output_pointer<apo_subscriber>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_restart_subscriber>(
+            apo_c::require_handle_object<apo_restart_subscriber>(
                 subscriber, function_name, "RestartSubscriber"));
 
         *out = &subscriber->base;

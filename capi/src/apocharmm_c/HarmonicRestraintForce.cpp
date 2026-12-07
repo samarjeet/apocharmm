@@ -25,14 +25,14 @@ apo_harmonic_restraint_force_create(apo_harmonic_restraint_force **out,
                                     const apo_charmm_psf *psf) {
   const char *function_name = "apo_harmonic_restraint_force_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_harmonic_restraint_force>(
+            apo_c::prepare_output_pointer<apo_harmonic_restraint_force>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         std::unique_ptr<apo_harmonic_restraint_force> handle(
@@ -52,7 +52,7 @@ apo_harmonic_restraint_force_create(apo_harmonic_restraint_force **out,
 extern "C" void
 apo_harmonic_restraint_force_destroy(apo_harmonic_restraint_force *restraint) {
   const char *function_name = "apo_harmonic_restraint_force_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [restraint](void) -> void {
         delete restraint;
         return;
@@ -66,14 +66,14 @@ extern "C" apo_status apo_harmonic_restraint_force_set_selection(
     const apo_atom_selection *selection) {
   const char *function_name = "apo_harmonic_restraint_force_set_selection";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selection>(
+            apo_c::require_handle_object<apo_atom_selection>(
                 selection, function_name, "AtomSelection"));
 
         restraint->object->setSelection(*selection->object);
@@ -87,10 +87,10 @@ extern "C" apo_status apo_harmonic_restraint_force_set_force_constant(
     apo_harmonic_restraint_force *restraint, const double force_constant) {
   const char *function_name = "apo_harmonic_restraint_force_set_force_constant";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
         restraint->object->setForceConstant(force_constant);
@@ -106,13 +106,13 @@ extern "C" apo_status apo_harmonic_restraint_force_set_force_constants(
   const char *function_name =
       "apo_harmonic_restraint_force_set_force_constants";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             force_constants, function_name, "force_constants"));
 
         std::vector<double> cpp_force_constants(force_constants_len);
@@ -133,16 +133,16 @@ extern "C" apo_status apo_harmonic_restraint_force_set_reference_coordinates(
   const char *function_name =
       "apo_harmonic_restraint_force_set_reference_coordinates";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             reference_coordinates, function_name, "reference_coordinates"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_flat_array_length(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_flat_array_length(
             reference_coordinates_len, 3, "reference_coordinates",
             function_name));
 
@@ -168,13 +168,13 @@ apo_harmonic_restraint_force_set_masses(apo_harmonic_restraint_force *restraint,
                                         const size_t masses_len) {
   const char *function_name = "apo_harmonic_restraint_force_set_masses";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             masses, function_name, "masses"));
 
         std::vector<double> cpp_masses(masses_len);
@@ -192,10 +192,10 @@ extern "C" apo_status apo_harmonic_restraint_force_set_exponent(
     apo_harmonic_restraint_force *restraint, const int exponent) {
   const char *function_name = "apo_harmonic_restraint_force_set_exponent";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
         restraint->object->setExponent(exponent);
@@ -210,13 +210,13 @@ extern "C" apo_status apo_harmonic_restraint_force_set_scale_factors(
     const size_t scale_factors_len) {
   const char *function_name = "apo_harmonic_restraint_force_set_scale_factors";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             scale_factors, function_name, "scale_factors"));
 
         std::vector<double> cpp_scale_factors(scale_factors_len);
@@ -235,13 +235,13 @@ extern "C" apo_status apo_harmonic_restraint_force_set_box_dimensions(
     const size_t box_dimensions_len) {
   const char *function_name = "apo_harmonic_restraint_force_set_box_dimensions";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             box_dimensions, function_name, "box_dimensions"));
 
         std::vector<double> cpp_box_dimensions(box_dimensions_len);
@@ -261,17 +261,17 @@ extern "C" apo_status apo_force_manager_subscribe_harmonic_restraint_force(
   const char *function_name =
       "apo_force_manager_subscribe_harmonic_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<char>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<char>(
             force_tag, function_name, "force_tag"));
 
         force_manager->object->subscribe(
@@ -289,14 +289,14 @@ extern "C" apo_status apo_force_manager_unsubscribe_harmonic_restraint_force(
   const char *function_name =
       "apo_force_manager_unsubscribe_harmonic_restraint_force";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_harmonic_restraint_force>(
+            apo_c::require_handle_object<apo_harmonic_restraint_force>(
                 restraint, function_name, "HarmonicRestraintForce"));
 
         force_manager->object->unsubscribe(restraint->object);

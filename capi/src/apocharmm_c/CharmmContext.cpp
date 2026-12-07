@@ -28,14 +28,14 @@ apo_charmm_context_create(apo_charmm_context **out,
                           const apo_force_manager *force_manager) {
   const char *function_name = "apo_charmm_context_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_context>(
+            apo_c::prepare_output_pointer<apo_charmm_context>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         std::unique_ptr<apo_charmm_context> handle(new apo_charmm_context());
@@ -54,18 +54,18 @@ extern "C" apo_status apo_charmm_context_create_from_psf_parameters(
     const apo_charmm_parameters *parameters) {
   const char *function_name = "apo_charmm_context_create_from_psf_parameters";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_charmm_context>(
+            apo_c::prepare_output_pointer<apo_charmm_context>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_parameters>(
+            apo_c::require_handle_object<apo_charmm_parameters>(
                 parameters, function_name, "CharmmParameters"));
 
         std::unique_ptr<apo_charmm_context> handle(new apo_charmm_context());
@@ -84,7 +84,7 @@ extern "C" apo_status apo_charmm_context_create_from_psf_parameters(
 
 extern "C" void apo_charmm_context_destroy(apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [context](void) -> void {
         delete context;
         return;
@@ -98,14 +98,14 @@ apo_charmm_context_set_prm(apo_charmm_context *context,
                            apo_charmm_parameters *parameters) {
   const char *function_name = "apo_charmm_context_set_prm";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_parameters>(
+            apo_c::require_handle_object<apo_charmm_parameters>(
                 parameters, function_name, "CharmmParameters"));
 
         context->object->setPrm(parameters->object);
@@ -120,14 +120,14 @@ extern "C" apo_status apo_charmm_context_set_psf(apo_charmm_context *context,
                                                  apo_charmm_psf *psf) {
   const char *function_name = "apo_charmm_context_set_psf";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_psf>(
+            apo_c::require_handle_object<apo_charmm_psf>(
                 psf, function_name, "CharmmPsf"));
 
         context->object->setPsf(psf->object);
@@ -143,14 +143,14 @@ apo_charmm_context_set_force_manager(apo_charmm_context *context,
                                      apo_force_manager *force_manager) {
   const char *function_name = "apo_charmm_context_set_force_manager";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_force_manager>(
+            apo_c::require_handle_object<apo_force_manager>(
                 force_manager, function_name, "ForceManager"));
 
         context->object->setForceManager(force_manager->object);
@@ -167,16 +167,16 @@ extern "C" apo_status apo_charmm_context_set_coordinates_charges(
     apo_charmm_context *context, const double *xyzq, const size_t xyzq_len) {
   const char *function_name = "apo_charmm_context_set_coordinates_charges";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(xyzq, function_name, "xyzq"));
+            apo_c::require_pointer<double>(xyzq, function_name, "xyzq"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_flat_array_length(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_flat_array_length(
             xyzq_len, 4, "xyzq", function_name));
 
         const std::vector<double> cpp_xyzq(xyzq, xyzq + xyzq_len);
@@ -191,16 +191,16 @@ extern "C" apo_status apo_charmm_context_set_coordinates_from_array(
     apo_charmm_context *context, const double *xyz, const size_t xyz_len) {
   const char *function_name = "apo_charmm_context_set_coordinates_from_array";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(xyz, function_name, "xyz"));
+            apo_c::require_pointer<double>(xyz, function_name, "xyz"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_flat_array_length(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_flat_array_length(
             xyz_len, 3, "xyz", function_name));
 
         const std::vector<double> cpp_xyz(xyz, xyz + xyz_len);
@@ -216,14 +216,14 @@ apo_charmm_context_set_coordinates(apo_charmm_context *context,
                                    const apo_charmm_crd *crd) {
   const char *function_name = "apo_charmm_context_set_coordinates";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_crd>(
+            apo_c::require_handle_object<apo_charmm_crd>(
                 crd, function_name, "CharmmCrd"));
 
         context->object->setCoordinates(crd->object);
@@ -239,13 +239,13 @@ apo_charmm_context_set_charges(apo_charmm_context *context,
                                const size_t charges_len) {
   const char *function_name = "apo_charmm_context_set_charges";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             charges, function_name, "charges"));
 
         const std::vector<double> cpp_charges(charges, charges + charges_len);
@@ -261,16 +261,16 @@ extern "C" apo_status apo_charmm_context_set_velocities_inverse_masses(
   const char *function_name =
       "apo_charmm_context_set_velocities_inverse_masses";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(xyzm, function_name, "xyzm"));
+            apo_c::require_pointer<double>(xyzm, function_name, "xyzm"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_flat_array_length(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_flat_array_length(
             xyzm_len, 4, "xyzm", function_name));
 
         const std::vector<double> cpp_xyzm(xyzm, xyzm + xyzm_len);
@@ -286,16 +286,16 @@ apo_charmm_context_set_velocities(apo_charmm_context *context,
                                   const double *xyz, const size_t xyz_len) {
   const char *function_name = "apo_charmm_context_set_velocities";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(xyz, function_name, "xyz"));
+            apo_c::require_pointer<double>(xyz, function_name, "xyz"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_flat_array_length(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_flat_array_length(
             xyz_len, 3, "xyz", function_name));
 
         const std::vector<double> cpp_xyz(xyz, xyz + xyz_len);
@@ -312,13 +312,13 @@ apo_charmm_context_set_velocities_from_charmm_velocity_file(
   const char *function_name =
       "apo_charmm_context_set_velocities_from_charmm_velocity_file";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_c_string(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_c_string(
             path, function_name, "CHARMM velocity file"));
 
         context->object->setVelocitiesFromCHARMMVelocityFile(std::string(path));
@@ -333,13 +333,13 @@ extern "C" apo_status apo_charmm_context_set_masses(apo_charmm_context *context,
                                                     const size_t masses_len) {
   const char *function_name = "apo_charmm_context_set_masses";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             masses, function_name, "masses"));
 
         const std::vector<double> cpp_masses(masses, masses + masses_len);
@@ -356,15 +356,15 @@ apo_charmm_context_set_periodic_boundary_condition(apo_charmm_context *context,
   const char *function_name =
       "apo_charmm_context_set_periodic_boundary_condition";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         PBC cpp_pbc = PBC::UNSET;
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::to_pbc(&cpp_pbc, pbc, function_name));
+            apo_c::to_pbc(&cpp_pbc, pbc, function_name));
 
         context->object->setPeriodicBoundaryCondition(cpp_pbc);
 
@@ -378,14 +378,14 @@ apo_charmm_context_set_crystal_type(apo_charmm_context *context,
                                     const apo_crystal_type crystal_type) {
   const char *function_name = "apo_charmm_context_set_crystal_type";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         CRYSTAL cpp_crystal_type = CRYSTAL::UNSET;
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::to_crystal_type(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::to_crystal_type(
             &cpp_crystal_type, crystal_type, function_name));
 
         context->object->setCrystalType(cpp_crystal_type);
@@ -401,17 +401,17 @@ apo_charmm_context_set_box_dimensions(apo_charmm_context *context,
                                       const size_t box_dimensions_len) {
   const char *function_name = "apo_charmm_context_set_box_dimensions";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             box_dimensions, function_name, "box_dimensions"));
 
         if (box_dimensions_len != 3) {
-          return apocharmm_c::invalid_argument(
+          return apo_c::invalid_argument(
               function_name, "box_dimensions must contain exactly 3 elements");
         }
 
@@ -430,10 +430,10 @@ apo_charmm_context_set_random_seed(apo_charmm_context *context,
                                    const uint64_t seed) {
   const char *function_name = "apo_charmm_context_set_random_seed";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setRandomSeed(seed);
@@ -447,10 +447,10 @@ extern "C" apo_status apo_charmm_context_use_holonomic_constraints(
     apo_charmm_context *context, const bool useHolonomicConstraints) {
   const char *function_name = "apo_charmm_context_use_holonomic_constraints";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->useHolonomicConstraints(useHolonomicConstraints);
@@ -465,14 +465,14 @@ apo_charmm_context_set_fixed_atoms(apo_charmm_context *context,
                                    const apo_atom_selection *selection) {
   const char *function_name = "apo_charmm_context_set_fixed_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_atom_selection>(
+            apo_c::require_handle_object<apo_atom_selection>(
                 selection, function_name, "AtomSelection"));
 
         context->object->setFixedAtoms(*selection->object);
@@ -486,10 +486,10 @@ extern "C" apo_status apo_charmm_context_set_kappa(apo_charmm_context *context,
                                                    const double kappa) {
   const char *function_name = "apo_charmm_context_set_kappa";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setKappa(static_cast<float>(kappa));
@@ -503,10 +503,10 @@ extern "C" apo_status apo_charmm_context_set_cutoff(apo_charmm_context *context,
                                                     const double cutoff) {
   const char *function_name = "apo_charmm_context_set_cutoff";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setCutoff(static_cast<float>(cutoff));
@@ -520,10 +520,10 @@ extern "C" apo_status apo_charmm_context_set_ctonnb(apo_charmm_context *context,
                                                     const double ctonnb) {
   const char *function_name = "apo_charmm_context_set_ctonnb";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setCtonnb(static_cast<float>(ctonnb));
@@ -537,10 +537,10 @@ extern "C" apo_status apo_charmm_context_set_ctofnb(apo_charmm_context *context,
                                                     const double ctofnb) {
   const char *function_name = "apo_charmm_context_set_ctofnb";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setCtofnb(static_cast<float>(ctofnb));
@@ -555,17 +555,17 @@ apo_charmm_context_set_fft_grid(apo_charmm_context *context, const int *grid,
                                 const size_t grid_len) {
   const char *function_name = "apo_charmm_context_set_fft_grid";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<int>(grid, function_name, "grid"));
+            apo_c::require_pointer<int>(grid, function_name, "grid"));
 
         if (grid_len != 3) {
-          return apocharmm_c::invalid_argument(
+          return apo_c::invalid_argument(
               function_name, "grid must contain exactly 3 elements");
         }
 
@@ -581,10 +581,10 @@ apo_charmm_context_set_pme_spline_order(apo_charmm_context *context,
                                         const int order) {
   const char *function_name = "apo_charmm_context_set_pme_spline_order";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setPmeSplineOrder(order);
@@ -599,10 +599,10 @@ apo_charmm_context_set_vdw_type(apo_charmm_context *context,
                                 const int vdw_type) {
   const char *function_name = "apo_charmm_context_set_vdw_type";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->setVdwType(vdw_type);
@@ -617,13 +617,13 @@ apo_charmm_context_get_num_atoms(int *num_atoms,
                                  const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_num_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             num_atoms, function_name, "num_atoms"));
 
         *num_atoms = context->object->getNumAtoms();
@@ -637,14 +637,14 @@ extern "C" apo_status apo_charmm_context_get_num_degrees_of_freedom(
     int *ndegf, const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_num_degrees_of_freedom";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<int>(ndegf, function_name, "ndegf"));
+            apo_c::require_pointer<int>(ndegf, function_name, "ndegf"));
 
         *ndegf = context->object->getNumDegreesOfFreedom();
 
@@ -658,10 +658,10 @@ apo_charmm_context_get_coordinates_charges(double *xyzq, const size_t xyzq_len,
                                            const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_coordinates_charges";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         CudaContainer<double4> &coordinatesCharges =
@@ -669,7 +669,7 @@ apo_charmm_context_get_coordinates_charges(double *xyzq, const size_t xyzq_len,
         const size_t num_atoms = coordinatesCharges.size();
         const size_t req_len = 4 * num_atoms;
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             xyzq, xyzq_len, req_len, function_name,
             "Coordinate and charge output buffer"));
 
@@ -692,10 +692,10 @@ apo_charmm_context_get_velocity_mass(double *xyzm, const size_t xyzm_len,
                                      const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_velocity_mass";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         CudaContainer<double4> &velMass =
@@ -703,7 +703,7 @@ apo_charmm_context_get_velocity_mass(double *xyzm, const size_t xyzm_len,
         const size_t num_atoms = velMass.size();
         const size_t req_len = 4 * num_atoms;
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             xyzm, xyzm_len, req_len, function_name,
             "Velocity and mass output buffer"));
 
@@ -726,16 +726,16 @@ extern "C" apo_status apo_charmm_context_get_periodic_boundary_condition(
   const char *function_name =
       "apo_charmm_context_get_periodic_boundary_condition";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<apo_pbc>(pbc, function_name, "pbc"));
+            apo_c::require_pointer<apo_pbc>(pbc, function_name, "pbc"));
 
-        return apocharmm_c::from_pbc(
+        return apo_c::from_pbc(
             pbc, context->object->getPeriodicBoundaryCondition(),
             function_name);
       },
@@ -747,17 +747,17 @@ apo_charmm_context_get_crystal_type(apo_crystal_type *crystal_type,
                                     const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_crystal_type";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<apo_crystal_type>(
+            apo_c::require_pointer<apo_crystal_type>(
                 crystal_type, function_name, "crystal_type"));
 
-        return apocharmm_c::from_crystal_type(
+        return apo_c::from_crystal_type(
             crystal_type, context->object->getCrystalType(), function_name);
       },
       function_name);
@@ -769,22 +769,22 @@ apo_charmm_context_get_box_dimensions(double *box_dimensions,
                                       const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_box_dimensions";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         std::vector<double> box_dims = context->object->getBoxDimensions();
 
         if (box_dims.size() != 3) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_context_get_box_dimensions: CharmmContext did not "
               "return exactly 3 box dimensions");
         }
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             box_dimensions, box_dimensions_len, 3, function_name,
             "Box dimension buffer"));
 
@@ -801,13 +801,13 @@ apo_charmm_context_get_random_seed(uint64_t *seed,
                                    const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_random_seed";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<uint64_t>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<uint64_t>(
             seed, function_name, "seed"));
 
         *seed = context->object->getRandomSeed();
@@ -822,14 +822,14 @@ apo_charmm_context_get_fixed_atoms(apo_atom_selection **out,
                                    const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_fixed_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_atom_selection>(
+            apo_c::prepare_output_pointer<apo_atom_selection>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         std::unique_ptr<apo_atom_selection> handle(new apo_atom_selection());
@@ -848,13 +848,13 @@ apo_charmm_context_get_num_fixed_atoms(int *num_fixed_atoms,
                                        const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_num_fixed_atoms";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             num_fixed_atoms, function_name, "num_fixed_atoms"));
 
         *num_fixed_atoms = context->object->getNumFixedAtoms();
@@ -869,13 +869,13 @@ apo_charmm_context_get_volume(double *volume,
                               const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_volume";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             volume, function_name, "volume"));
 
         *volume = context->object->getVolume();
@@ -889,13 +889,13 @@ extern "C" apo_status
 apo_charmm_context_get_kappa(double *kappa, const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_kappa";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             kappa, function_name, "kappa"));
 
         *kappa = static_cast<double>(context->object->getKappa());
@@ -910,13 +910,13 @@ apo_charmm_context_get_cutoff(double *cutoff,
                               const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_cutoff";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             cutoff, function_name, "cutoff"));
 
         *cutoff = static_cast<double>(context->object->getCutoff());
@@ -931,13 +931,13 @@ apo_charmm_context_get_ctonnb(double *ctonnb,
                               const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_ctonnb";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             ctonnb, function_name, "ctonnb"));
 
         *ctonnb = static_cast<double>(context->object->getCtonnb());
@@ -952,13 +952,13 @@ apo_charmm_context_get_ctofnb(double *ctofnb,
                               const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_ctofnb";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             ctofnb, function_name, "ctofnb"));
 
         *ctofnb = static_cast<double>(context->object->getCtofnb());
@@ -973,22 +973,22 @@ apo_charmm_context_get_fft_grid(int *grid, const size_t grid_len,
                                 const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_fft_grid";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         std::vector<int> fft_grid = context->object->getFFTGrid();
 
         if (fft_grid.size() != 3) {
-          return apocharmm_c::set_last_error(
+          return apo_c::set_last_error(
               APO_STATUS_RUNTIME_ERROR,
               "apo_charmm_context_get_fft_grid: CharmmContext did not return "
               "exactly 3 FFT grid dimensions");
         }
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<int>(
             grid, grid_len, 3, function_name, "FFT grid buffer"));
 
         for (size_t i = 0; i < 3; i++)
@@ -1004,14 +1004,14 @@ apo_charmm_context_get_pme_spline_order(int *order,
                                         const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_pme_spline_order";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<int>(order, function_name, "order"));
+            apo_c::require_pointer<int>(order, function_name, "order"));
 
         *order = context->object->getPmeSplineOrder();
 
@@ -1025,13 +1025,13 @@ apo_charmm_context_get_vdw_type(int *vdw_type,
                                 const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_vdw_type";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             vdw_type, function_name, "vdw_type"));
 
         *vdw_type = context->object->getVdwType();
@@ -1046,20 +1046,20 @@ apo_charmm_context_get_force_manager(apo_force_manager **out,
                                      const apo_charmm_context *context) {
   const char *function_name = "apo_charmm_context_get_force_manager";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_force_manager>(
+            apo_c::prepare_output_pointer<apo_force_manager>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         std::shared_ptr<ForceManager> fm = context->object->getForceManager();
 
         if (fm == nullptr) {
-          return apocharmm_c::set_last_error(APO_STATUS_NOT_INITIALIZED,
+          return apo_c::set_last_error(APO_STATUS_NOT_INITIALIZED,
                                              function_name,
                                              "ForceManager is not set");
         }
@@ -1082,10 +1082,10 @@ apo_charmm_context_assign_velocities_at_temperature(apo_charmm_context *context,
   const char *function_name =
       "apo_charmm_context_assign_velocities_at_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->assignVelocitiesAtTemperature(temperature);
@@ -1099,10 +1099,10 @@ extern "C" apo_status apo_charmm_context_calculate_potential_energy(
     apo_charmm_context *context, const bool reset, const bool print) {
   const char *function_name = "apo_charmm_context_calculate_potential_energy";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         context->object->calculatePotentialEnergy(reset, print);
@@ -1117,14 +1117,14 @@ apo_charmm_context_write_coordinates(const apo_charmm_context *context,
                                      const char *path) {
   const char *function_name = "apo_charmm_context_write_coordinates";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_c_string(path, function_name, "path"));
+            apo_c::require_c_string(path, function_name, "path"));
 
         context->object->writeCoordinates(std::filesystem::path(path));
 

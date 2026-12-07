@@ -347,32 +347,32 @@ TEST_CASE("CapiMinimizationExitReasonConversion") {
   apo_minimization_exit_reason reason =
       APO_MINIMIZATION_EXIT_REASON_ENERGY_TOLERANCE;
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::STEP_LIMIT, functionName) ==
         APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_STEP_LIMIT);
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::GRADIENT_TOLERANCE,
             functionName) == APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_GRADIENT_TOLERANCE);
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::STEP_TOLERANCE, functionName) ==
         APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_STEP_TOLERANCE);
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::ENERGY_TOLERANCE, functionName) ==
         APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_ENERGY_TOLERANCE);
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::ITERATION_LIMIT, functionName) ==
         APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_ITERATION_LIMIT);
 
-  CHECK(apocharmm_c::from_minimization_exit_reason(
+  CHECK(apo_c::from_minimization_exit_reason(
             &reason, MinimizationExitReason::STEP_SIZE_UNDERFLOW,
             functionName) == APO_STATUS_OK);
   CHECK(reason == APO_MINIMIZATION_EXIT_REASON_STEP_SIZE_UNDERFLOW);

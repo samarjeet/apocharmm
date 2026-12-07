@@ -73,7 +73,7 @@ TEST_CASE("CapiErrorMapsEveryApoCharmmErrorCode") {
     INFO("error code: " << GetApoCharmmErrorCodeName(mapping.code));
 
     apo_status status = APO_STATUS_OK;
-    CHECK_NOTHROW((status = apocharmm_c::guard(
+    CHECK_NOTHROW((status = apo_c::guard(
                        [&mapping](void) -> apo_status {
                          throw ApoCharmmError(mapping.code, mapping.message,
                                               "unittest-capiEror.cpp",
@@ -95,7 +95,7 @@ TEST_CASE("CapiErrorMapsLegacyAndUnknownExceptions") {
     constexpr char FUNCTION_NAME[] = "apo_test_legacy_invalid_argument";
     apo_status status = APO_STATUS_OK;
 
-    CHECK_NOTHROW((status = apocharmm_c::guard(
+    CHECK_NOTHROW((status = apo_c::guard(
                        [](void) -> apo_status {
                          throw std::invalid_argument("legacy invalid argument");
                        },
@@ -114,7 +114,7 @@ TEST_CASE("CapiErrorMapsLegacyAndUnknownExceptions") {
     constexpr char FUNCTION_NAME[] = "apo_test_runtime_error";
     apo_status status = APO_STATUS_OK;
 
-    CHECK_NOTHROW((status = apocharmm_c::guard(
+    CHECK_NOTHROW((status = apo_c::guard(
                        [](void) -> apo_status {
                          throw std::runtime_error("generic runtime error");
                        },
@@ -132,7 +132,7 @@ TEST_CASE("CapiErrorMapsLegacyAndUnknownExceptions") {
     constexpr char FUNCTION_NAME[] = "apo_test_unknown_exception";
     apo_status status = APO_STATUS_OK;
 
-    CHECK_NOTHROW((status = apocharmm_c::guard(
+    CHECK_NOTHROW((status = apo_c::guard(
                        [](void) -> apo_status { throw 7; }, FUNCTION_NAME)));
 
     CHECK(status == APO_STATUS_RUNTIME_ERROR);
@@ -153,7 +153,7 @@ TEST_CASE("CapiErrorGuardCompletesFailedDiagnostic") {
 
       apo_status status = APO_STATUS_OK;
       CHECK_NOTHROW(
-          (status = apocharmm_c::guard(
+          (status = apo_c::guard(
                [failedStatus](void) -> apo_status { return failedStatus; },
                FUNCTION_NAME)));
 
@@ -171,9 +171,9 @@ TEST_CASE("CapiErrorGuardCompletesFailedDiagnostic") {
     constexpr char FUNCTION_NAME[] = "apo_test_existing_diagnostic";
     apo_status status = APO_STATUS_OK;
 
-    CHECK_NOTHROW((status = apocharmm_c::guard(
+    CHECK_NOTHROW((status = apo_c::guard(
                        [&](void) -> apo_status {
-                         return apocharmm_c::set_last_error(
+                         return apo_c::set_last_error(
                              APO_STATUS_CUDA_ERROR, FUNCTION_NAME,
                              "existing diagnostic");
                        },
@@ -189,7 +189,7 @@ TEST_CASE("CapiErrorGuardCompletesFailedDiagnostic") {
 }
 
 TEST_CASE("CapiErrorSuccessfulGuardClearsStaleDiagnostic") {
-  const apo_status failedStatus = apocharmm_c::guard(
+  const apo_status failedStatus = apo_c::guard(
       [](void) -> apo_status { throw std::runtime_error("stale diagnostic"); },
       "apo_test_stale_error");
 
@@ -197,7 +197,7 @@ TEST_CASE("CapiErrorSuccessfulGuardClearsStaleDiagnostic") {
   REQUIRE(std::string(apo_last_error()).empty() == false);
 
   const apo_status successStatus =
-      apocharmm_c::guard([](void) -> apo_status { return APO_STATUS_OK; },
+      apo_c::guard([](void) -> apo_status { return APO_STATUS_OK; },
                          "apo_test_successful_call");
 
   CHECK(successStatus == APO_STATUS_OK);
@@ -242,7 +242,7 @@ TEST_CASE("CapiLastErrorPointerFollowsDocumentedLifetime") {
 }
 
 TEST_CASE("CapiLastErrorIsThreadLocal") {
-  REQUIRE(apocharmm_c::guard([](void) -> apo_status { return APO_STATUS_OK; },
+  REQUIRE(apo_c::guard([](void) -> apo_status { return APO_STATUS_OK; },
                              "apo_test_main_thread_clear") == APO_STATUS_OK);
 
   REQUIRE(std::string(apo_last_error()).empty() == true);
@@ -258,7 +258,7 @@ TEST_CASE("CapiLastErrorIsThreadLocal") {
   const auto runThread = [&](const char *functionName, const char *message,
                              apo_status &status,
                              std::string &diagnostic) -> void {
-    status = apocharmm_c::guard(
+    status = apo_c::guard(
         [message](void) -> apo_status { throw std::runtime_error(message); },
         functionName);
 
@@ -337,7 +337,7 @@ TEST_CASE("CapiPublicFunctionRejectsInvalidPointerAndClearsOnRecovery") {
 }
 
 TEST_CASE("CapiDestroyGuardPreservesExistingDiagnosticAndCapturesFailures") {
-  const apo_status failedStatus = apocharmm_c::guard(
+  const apo_status failedStatus = apo_c::guard(
       [](void) -> apo_status {
         throw std::runtime_error("preceding operation failure");
       },
@@ -350,11 +350,11 @@ TEST_CASE("CapiDestroyGuardPreservesExistingDiagnosticAndCapturesFailures") {
           "apo_test_preceding_operation: preceding operation failure");
 
   CHECK_NOTHROW(
-      apocharmm_c::guard_destroy([](void) {}, "apo_test_destroy_success"));
+      apo_c::guard_destroy([](void) {}, "apo_test_destroy_success"));
 
   CHECK(std::string(apo_last_error()) == precedingDiagnostic);
 
-  CHECK_NOTHROW(apocharmm_c::guard_destroy(
+  CHECK_NOTHROW(apo_c::guard_destroy(
       [](void) { throw std::runtime_error("destroy failure"); },
       "apo_test_destroy"));
 

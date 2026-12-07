@@ -21,10 +21,10 @@ apo_cuda_integrator_set_time_step(apo_cuda_integrator *integrator,
                                   const double time_step) {
   const char *function_name = "apo_cuda_integrator_set_time_step";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setTimeStep(time_step);
@@ -39,14 +39,14 @@ apo_cuda_integrator_set_charmm_context(apo_cuda_integrator *integrator,
                                        apo_charmm_context *context) {
   const char *function_name = "apo_cuda_integrator_set_charmm_context";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_charmm_context>(
+            apo_c::require_handle_object<apo_charmm_context>(
                 context, function_name, "CharmmContext"));
 
         integrator->object->setCharmmContext(context->object);
@@ -62,10 +62,10 @@ extern "C" apo_status apo_cuda_integrator_set_nonbonded_list_update_frequency(
   const char *function_name =
       "apo_cuda_integrator_set_nonbonded_list_update_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setNonbondedListUpdateFrequency(frequency);
@@ -80,10 +80,10 @@ apo_cuda_integrator_set_image_update_frequency(apo_cuda_integrator *integrator,
                                                const int frequency) {
   const char *function_name = "apo_cuda_integrator_set_image_update_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setImageUpdateFrequency(frequency);
@@ -98,10 +98,10 @@ extern "C" apo_status apo_cuda_integrator_set_remove_center_of_mass_frequency(
   const char *function_name =
       "apo_cuda_integrator_set_remove_center_of_mass_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setRemoveCenterOfMassFrequency(frequency);
@@ -116,10 +116,10 @@ apo_cuda_integrator_set_pressure_frequency(apo_cuda_integrator *integrator,
                                            const int frequency) {
   const char *function_name = "apo_cuda_integrator_set_pressure_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setPressureFrequency(frequency);
@@ -134,10 +134,10 @@ apo_cuda_integrator_set_energy_change_tolerance(apo_cuda_integrator *integrator,
                                                 const double tolerance) {
   const char *function_name = "apo_cuda_integrator_set_energy_change_tolerance";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setEnergyChangeTolerance(tolerance);
@@ -152,10 +152,10 @@ apo_cuda_integrator_set_reference_temperature(apo_cuda_integrator *integrator,
                                               const double temperature) {
   const char *function_name = "apo_cuda_integrator_set_reference_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->setReferenceTemperature(temperature);
@@ -170,10 +170,10 @@ apo_cuda_integrator_use_legacy_temperature(apo_cuda_integrator *integrator,
                                            const bool flag) {
   const char *function_name = "apo_cuda_integrator_use_legacy_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->useLegacyTemperature(flag);
@@ -187,10 +187,10 @@ extern "C" apo_status
 apo_cuda_integrator_reset_averages(apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_reset_averages";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->resetAverages();
@@ -205,13 +205,13 @@ apo_cuda_integrator_get_integrator_name(const char **integrator_name,
                                         const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_integrator_name";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<const char *>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<const char *>(
             integrator_name, function_name, "integrator_name"));
 
         // The name is a string literal of the library, so no copy is made.
@@ -227,13 +227,13 @@ extern "C" apo_status apo_cuda_integrator_get_nonbonded_list_update_frequency(
   const char *function_name =
       "apo_cuda_integrator_get_nonbonded_list_update_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             frequency, function_name, "frequency"));
 
         *frequency = integrator->object->getNonbondedListUpdateFrequency();
@@ -247,13 +247,13 @@ extern "C" apo_status apo_cuda_integrator_get_image_update_frequency(
     int *frequency, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_image_update_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             frequency, function_name, "frequency"));
 
         *frequency = integrator->object->getImageUpdateFrequency();
@@ -268,13 +268,13 @@ extern "C" apo_status apo_cuda_integrator_get_remove_center_of_mass_frequency(
   const char *function_name =
       "apo_cuda_integrator_get_remove_center_of_mass_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             frequency, function_name, "frequency"));
 
         *frequency = integrator->object->getRemoveCenterOfMassFrequency();
@@ -288,13 +288,13 @@ extern "C" apo_status apo_cuda_integrator_get_pressure_frequency(
     int *frequency, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_pressure_frequency";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             frequency, function_name, "frequency"));
 
         *frequency = integrator->object->getPressureFrequency();
@@ -308,13 +308,13 @@ extern "C" apo_status apo_cuda_integrator_get_energy_change_tolerance(
     double *tolerance, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_energy_change_tolerance";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             tolerance, function_name, "tolerance"));
 
         *tolerance = integrator->object->getEnergyChangeTolerance();
@@ -328,13 +328,13 @@ extern "C" apo_status apo_cuda_integrator_get_reference_temperature(
     double *temperature, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_reference_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             temperature, function_name, "temperature"));
 
         *temperature = integrator->object->getReferenceTemperature();
@@ -348,14 +348,14 @@ extern "C" apo_status apo_cuda_integrator_using_legacy_temperature(
     bool *flag, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_using_legacy_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<bool>(flag, function_name, "flag"));
+            apo_c::require_pointer<bool>(flag, function_name, "flag"));
 
         *flag = integrator->object->usingLegacyTemperature();
 
@@ -368,13 +368,13 @@ extern "C" apo_status apo_cuda_integrator_get_propagation_wall_time(
     double *wall_time, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_propagation_wall_time";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             wall_time, function_name, "wall_time"));
 
         *wall_time = integrator->object->getPropagationWallTime();
@@ -389,13 +389,13 @@ extern "C" apo_status apo_cuda_integrator_get_total_propagation_wall_time(
   const char *function_name =
       "apo_cuda_integrator_get_total_propagation_wall_time";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             wall_time, function_name, "wall_time"));
 
         *wall_time = integrator->object->getTotalPropagationWallTime();
@@ -409,13 +409,13 @@ extern "C" apo_status apo_cuda_integrator_get_num_degrees_of_freedom(
     int *num_degrees_of_freedom, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_num_degrees_of_freedom";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<int>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<int>(
             num_degrees_of_freedom, function_name, "num_degrees_of_freedom"));
 
         *num_degrees_of_freedom = integrator->object->getNumDegreesOfFreedom();
@@ -429,13 +429,13 @@ extern "C" apo_status apo_cuda_integrator_get_average_temperature(
     double *temperature, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_average_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             temperature, function_name, "temperature"));
 
         *temperature = integrator->object->getAverageTemperature();
@@ -450,13 +450,13 @@ extern "C" apo_status apo_cuda_integrator_get_instantaneous_temperature(
   const char *function_name =
       "apo_cuda_integrator_get_instantaneous_temperature";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             temperature, function_name, "temperature"));
 
         *temperature = integrator->object->getInstantaneousTemperature();
@@ -472,13 +472,13 @@ apo_cuda_integrator_get_high_frequency_corrected_kinetic_energy(
   const char *function_name =
       "apo_cuda_integrator_get_high_frequency_corrected_kinetic_energy";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             energy, function_name, "energy"));
 
         *energy = integrator->object->getHighFrequencyCorrectedKineticEnergy();
@@ -493,13 +493,13 @@ extern "C" apo_status apo_cuda_integrator_get_high_frequency_correction(
   const char *function_name =
       "apo_cuda_integrator_get_high_frequency_correction";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             energy, function_name, "energy"));
 
         *energy = integrator->object->getHighFrequencyCorrection();
@@ -515,13 +515,13 @@ apo_cuda_integrator_get_high_frequency_corrected_total_energy(
   const char *function_name =
       "apo_cuda_integrator_get_high_frequency_corrected_total_energy";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             energy, function_name, "energy"));
 
         *energy = integrator->object->getHighFrequencyCorrectedTotalEnergy();
@@ -537,15 +537,15 @@ extern "C" apo_status apo_cuda_integrator_get_instantaneous_pressure_tensor(
   const char *function_name =
       "apo_cuda_integrator_get_instantaneous_pressure_tensor";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         constexpr size_t req_len = 9;
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             pressure_tensor, pressure_tensor_len, req_len, function_name,
             "Instantaneous pressure tensor buffer"));
 
@@ -565,13 +565,13 @@ extern "C" apo_status apo_cuda_integrator_get_instantaneous_pressure_scalar(
   const char *function_name =
       "apo_cuda_integrator_get_instantaneous_pressure_scalar";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             pressure_scalar, function_name, "pressure_scalar"));
 
         *pressure_scalar =
@@ -587,15 +587,15 @@ extern "C" apo_status apo_cuda_integrator_get_average_pressure_tensor(
     const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_average_pressure_tensor";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         constexpr size_t req_len = 9;
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_output_buffer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_output_buffer<double>(
             pressure_tensor, pressure_tensor_len, req_len, function_name,
             "Average pressure tensor buffer"));
 
@@ -614,13 +614,13 @@ extern "C" apo_status apo_cuda_integrator_get_average_pressure_scalar(
     double *pressure_scalar, const apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_get_average_pressure_scalar";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             pressure_scalar, function_name, "pressure_scalar"));
 
         *pressure_scalar = integrator->object->getAveragePressureScalar()[0];
@@ -634,10 +634,10 @@ extern "C" apo_status
 apo_cuda_integrator_initialize(apo_cuda_integrator *integrator) {
   const char *function_name = "apo_cuda_integrator_initialize";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->initialize();
@@ -652,14 +652,14 @@ apo_cuda_integrator_subscribe(apo_cuda_integrator *integrator,
                               apo_subscriber *subscriber) {
   const char *function_name = "apo_cuda_integrator_subscribe";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_subscriber>(
+            apo_c::require_handle_object<apo_subscriber>(
                 subscriber, function_name, "Subscriber"));
 
         integrator->object->subscribe(subscriber->object);
@@ -674,14 +674,14 @@ apo_cuda_integrator_unsubscribe(apo_cuda_integrator *integrator,
                                 apo_subscriber *subscriber) {
   const char *function_name = "apo_cuda_integrator_unsubscribe";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_subscriber>(
+            apo_c::require_handle_object<apo_subscriber>(
                 subscriber, function_name, "Subscriber"));
 
         integrator->object->unsubscribe(subscriber->object);
@@ -696,10 +696,10 @@ apo_cuda_integrator_propagate(apo_cuda_integrator *integrator,
                               const int num_steps) {
   const char *function_name = "apo_cuda_integrator_propagate";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
         integrator->object->propagate(num_steps);
@@ -714,13 +714,13 @@ extern "C" apo_status apo_cuda_integrator_initialize_from_restart_file(
   const char *function_name =
       "apo_cuda_integrator_initialize_from_restart_file";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_integrator>(
+            apo_c::require_handle_object<apo_cuda_integrator>(
                 integrator, function_name, "CudaIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer(
             path, function_name, "Restart file path"));
 
         integrator->object->initializeFromRestartFile(

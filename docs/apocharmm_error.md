@@ -64,7 +64,7 @@ message, normalized source-file spelling, source function, and source line. The
 scope because they capture `__func__`.
 
 A status-returning C ABI entry point runs its implementation inside
-`apocharmm_c::guard`. The guard clears the current thread's stale diagnostic
+`apo_c::guard`. The guard clears the current thread's stale diagnostic
 before invoking the operation. A returned nonzero status is completed with a
 diagnostic when necessary, and every C++ exception is translated before control
 returns to C. Call `apo_last_error()` immediately after observing a nonzero

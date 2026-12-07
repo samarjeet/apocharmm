@@ -406,7 +406,7 @@ The C ABI exposes only the base operations, DCD writer, restart writer, DYNA
 writer, and the integrator attachment/propagation operations. Private handle
 structs store a concrete `std::shared_ptr` and an embedded base struct that
 shares the same native owner. C functions validate handles, translate
-exceptions with `apocharmm_c::guard`, and never expose the private C++ layout
+exceptions with `apo_c::guard`, and never expose the private C++ layout
 as a stable public contract.
 
 The Python layer mirrors that mapping. Concrete wrappers own their C handles,
@@ -420,7 +420,7 @@ context or integrator container to host before text formatting. These transfers
 are blocking at the device level.
 
 The error boundary is layered. Public C++ contracts name native categories.
-`apocharmm_c::guard` maps those categories and captures diagnostics. Python
+`apo_c::guard` maps those categories and captures diagnostics. Python
 `errcheck` immediately copies the thread-local C diagnostic into an owned
 exception string. Destroy functions use a separate non-throwing boundary because
 they cannot return status.

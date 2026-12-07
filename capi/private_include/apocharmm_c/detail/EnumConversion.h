@@ -19,7 +19,7 @@
 #include "apocharmm_c/Status.h"
 #include "apocharmm_c/detail/Validation.h"
 
-namespace apocharmm_c {
+namespace apo_c {
 
 inline apo_status to_pbc(PBC *out, const apo_pbc pbc,
                          const char *function_name) {
@@ -191,6 +191,6 @@ from_minimization_exit_reason(apo_minimization_exit_reason *out,
   }
 }
 
-} // namespace apocharmm_c
+} // namespace apo_c
 
 #endif

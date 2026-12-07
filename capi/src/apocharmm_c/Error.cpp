@@ -63,21 +63,21 @@ std::string_view get_function_name(const char *function_name) noexcept {
 
 extern "C" const char *apo_last_error(void) { return g_last_error.message; }
 
-void apocharmm_c::clear_last_error(void) noexcept {
+void apo_c::clear_last_error(void) noexcept {
   g_last_error.storage.clear();
   g_last_error.fallback[0] = '\0';
   g_last_error.message = "";
   return;
 }
 
-apo_status apocharmm_c::set_last_error(apo_status status,
+apo_status apo_c::set_last_error(apo_status status,
                                        const char *message) noexcept {
   return set_last_error(status, (message != nullptr) ? std::string_view(message)
                                                      : std::string_view());
 }
 
 apo_status
-apocharmm_c::set_last_error(apo_status status,
+apo_c::set_last_error(apo_status status,
                             const std::string_view message) noexcept {
   const std::string_view safe_message =
       message.empty() ? UNKNOWN_ERROR_MESSAGE : message;
@@ -94,7 +94,7 @@ apocharmm_c::set_last_error(apo_status status,
 }
 
 apo_status
-apocharmm_c::set_last_error(apo_status status, const char *function_name,
+apo_c::set_last_error(apo_status status, const char *function_name,
                             const std::string_view message) noexcept {
   const std::string_view safe_function_name = get_function_name(function_name);
   const std::string_view safe_message =
@@ -133,7 +133,7 @@ apocharmm_c::set_last_error(apo_status status, const char *function_name,
   return status;
 }
 
-apo_status apocharmm_c::ensure_last_error(apo_status status,
+apo_status apo_c::ensure_last_error(apo_status status,
                                           const char *function_name) noexcept {
   const std::string_view safe_function_name = get_function_name(function_name);
   const std::string_view diagnostic = g_last_error.message;

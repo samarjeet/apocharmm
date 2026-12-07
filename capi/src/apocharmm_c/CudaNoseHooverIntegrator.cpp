@@ -20,10 +20,10 @@ apo_cuda_nose_hoover_integrator_create(apo_cuda_nose_hoover_integrator **out,
                                        const double time_step) {
   const char *function_name = "apo_cuda_nose_hoover_integrator_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<
+            apo_c::prepare_output_pointer<
                 apo_cuda_nose_hoover_integrator>(out, function_name, "out"));
 
         std::unique_ptr<apo_cuda_nose_hoover_integrator> handle(
@@ -41,7 +41,7 @@ apo_cuda_nose_hoover_integrator_create(apo_cuda_nose_hoover_integrator **out,
 extern "C" void apo_cuda_nose_hoover_integrator_destroy(
     apo_cuda_nose_hoover_integrator *integrator) {
   const char *function_name = "apo_cuda_nose_hoover_integrator_destroy";
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [integrator](void) -> void {
         delete integrator;
         return;
@@ -55,10 +55,10 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_set_thermostat_mass(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_set_thermostat_mass";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         integrator->object->setThermostatMass(mass);
@@ -73,14 +73,14 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_get_thermostat_mass(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_get_thermostat_mass";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(mass, function_name, "mass"));
+            apo_c::require_pointer<double>(mass, function_name, "mass"));
 
         *mass = integrator->object->getThermostatMass()[0];
 
@@ -94,13 +94,13 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_get_thermostat_position(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_get_thermostat_position";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             position, function_name, "position"));
 
         *position = integrator->object->getThermostatPosition()[0];
@@ -115,13 +115,13 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_get_crystal_total_energy(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_get_crystal_total_energy";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             energy, function_name, "energy"));
 
         *energy = integrator->object->getCrystalTotalEnergy();
@@ -137,13 +137,13 @@ apo_cuda_nose_hoover_integrator_get_crystal_potential_energy(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_get_crystal_potential_energy";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
-        APOCHARMM_C_RETURN_IF_ERROR(apocharmm_c::require_pointer<double>(
+        APOCHARMM_C_RETURN_IF_ERROR(apo_c::require_pointer<double>(
             energy, function_name, "energy"));
 
         *energy = integrator->object->getCrystalPotentialEnergy();
@@ -158,14 +158,14 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_estimate_thermostat_mass(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_estimate_thermostat_mass";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_pointer<double>(mass, function_name, "mass"));
+            apo_c::require_pointer<double>(mass, function_name, "mass"));
 
         *mass = integrator->object->estimateThermostatMass();
 
@@ -179,14 +179,14 @@ extern "C" apo_status apo_cuda_nose_hoover_integrator_as_cuda_integrator(
   const char *function_name =
       "apo_cuda_nose_hoover_integrator_as_cuda_integrator";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_cuda_integrator>(
+            apo_c::prepare_output_pointer<apo_cuda_integrator>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
+            apo_c::require_handle_object<apo_cuda_nose_hoover_integrator>(
                 integrator, function_name, "CudaNoseHooverIntegrator"));
 
         *out = &integrator->base;

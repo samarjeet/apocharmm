@@ -25,7 +25,7 @@
 #define APOCHARMM_C_INTERNAL_TEST_API
 #endif
 
-namespace apocharmm_c {
+namespace apo_c {
 
 /**
  * @brief Clears the current thread's stored C ABI diagnostic.
@@ -217,7 +217,7 @@ void guard_destroy(Function &&function, const char *function_name) noexcept {
   return;
 }
 
-} // namespace apocharmm_c
+} // namespace apo_c
 
 #undef APOCHARMM_C_INTERNAL_TEST_API
 

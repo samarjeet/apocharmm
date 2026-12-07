@@ -809,7 +809,7 @@ TEST_CASE("CapiPbcconversionRejectsUnknownNativeValue") {
   apo_pbc pbc = APO_PBC_UNSET;
   apo_status status = APO_STATUS_OK;
 
-  CHECK_NOTHROW((status = apocharmm_c::from_pbc(
+  CHECK_NOTHROW((status = apo_c::from_pbc(
                      &pbc, static_cast<PBC>(99),
                      "apo_force_manager_get_periodic_boundary_condition")));
 

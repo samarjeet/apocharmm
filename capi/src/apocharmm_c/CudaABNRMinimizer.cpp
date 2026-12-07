@@ -18,10 +18,10 @@ extern "C" apo_status
 apo_cuda_abnr_minimizer_create(apo_cuda_abnr_minimizer **out) {
   const char *function_name = "apo_cuda_abnr_minimizer_create";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_cuda_abnr_minimizer>(
+            apo_c::prepare_output_pointer<apo_cuda_abnr_minimizer>(
                 out, function_name, "out"));
 
         std::unique_ptr<apo_cuda_abnr_minimizer> handle(
@@ -40,7 +40,7 @@ extern "C" void
 apo_cuda_abnr_minimizer_destroy(apo_cuda_abnr_minimizer *minimizer) {
   const char *function_name = "apo_cuda_abnr_minimizer_destroy";
 
-  apocharmm_c::guard_destroy(
+  apo_c::guard_destroy(
       [minimizer](void) -> void {
         delete minimizer;
         return;
@@ -55,14 +55,14 @@ apo_cuda_abnr_minimizer_as_cuda_minimizer(apo_cuda_minimizer **out,
                                           apo_cuda_abnr_minimizer *minimizer) {
   const char *function_name = "apo_cuda_abnr_minimizer_as_cuda_minimizer";
 
-  return apocharmm_c::guard(
+  return apo_c::guard(
       [&](void) -> apo_status {
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::prepare_output_pointer<apo_cuda_minimizer>(
+            apo_c::prepare_output_pointer<apo_cuda_minimizer>(
                 out, function_name, "out"));
 
         APOCHARMM_C_RETURN_IF_ERROR(
-            apocharmm_c::require_handle_object<apo_cuda_abnr_minimizer>(
+            apo_c::require_handle_object<apo_cuda_abnr_minimizer>(
                 minimizer, function_name, "CudaABNRMinimizer"));
 
         *out = &minimizer->base;
