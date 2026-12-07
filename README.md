@@ -5,7 +5,7 @@ simulation methods
 ## About
 
 apoCHARMM is a GPU-only molecular dynamics package. Features that are used in
-the working unit tests (c.f. run_tests.sh) can be used for performing molecular
+the working unit tests (cf. run_tests.sh) can be used for performing molecular
 dynamics simulations. The Python API is under active development, and some
 apoCHARMM features may not yet be available through Python.
 
@@ -18,6 +18,10 @@ Any work that uses apoCHARMM should cite the following publication:
 High-performance molecular dynamics simulations on GPUs for advanced simulation
 methods," J. Chem. Phys. 162, 182501
 (2025).](https://pubs.aip.org/aip/jcp/article/162/18/182501/3346618)
+
+The examples in that paper use the earlier pybind11-based Python interface. The
+last version of the repository with that interface is tagged
+`pre-merge-2026-12`.
 
 ## License
 
@@ -64,7 +68,7 @@ Other versions may work.
 ### 0. Clone this repository
 
 ```
-git clone git@github.com:jeg7/apocharmm
+git clone https://github.com/samarjeet/apocharmm.git
 cd apocharmm/
 ```
 
@@ -126,7 +130,7 @@ target to fail.
 
 ### 3. Enable use of the Python API
 
-In your shells's configuration script (typically `~/.bashrc`) add the following
+In your shell's configuration script (typically `~/.bashrc`) add the following
 lines to the end.
 
 **Note that you should replace the `/absolute/path/to/` with the absolute path
@@ -201,10 +205,11 @@ Example scripts of how to perform simple tasks in apoCHARMM can be found in the
 
 ## Getting Help, Feature Requests, and Contributing
 
+Please report bugs and request features through the
+[issue tracker](https://github.com/samarjeet/apocharmm/issues).
+
 Please contact <james.gonzales@nih.gov> for any of the following:
 
 * Trouble installing
 * Trouble using
-* Bugs
-* Feature requests
 * Code/feature contributions

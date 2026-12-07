@@ -62,18 +62,18 @@ jobs:
         run: test -s build/docs/html/index.html
 
       - name: Configure GitHub Pages
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'jeg7/apocharmm' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v6.0.0
 
       - name: Upload GitHub Pages artifact
-        if: github.ref == 'refs/heads/main'
+        if: github.repository == 'jeg7/apocharmm' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: build/docs/html
 
   deploy:
     name: Deploy GitHub Pages
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'jeg7/apocharmm' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
 
