@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 #include <vector_types.h>
@@ -606,6 +607,18 @@ public: // Setters
   void setVelocitiesFromCHARMMVelocityFile(const std::string &fileName);
 
   /**
+   * @brief Records that coordinates or velocities changed outside the setters.
+   *
+   * Code that changes the device coordinates or velocities in place, such as a
+   * minimizer, calls this method so that an attached integrator starts its
+   * next run from the changed values. The coordinate and velocity setters and
+   * `assignVelocitiesAtTemperature()` record their changes themselves.
+   *
+   * @post `getCoordinatesVelocitiesRevision()` has increased.
+   */
+  void markCoordinatesVelocitiesChanged(void);
+
+  /**
    * @brief Sets masses and stores their reciprocals with the velocities.
    *
    * The vector must contain one mass per atom in atomic mass units. For each
@@ -706,12 +719,13 @@ public: // Setters
   void setBoxDimensions(const std::vector<double> &boxDimensions);
 
   /**
-   * @brief Sets the deterministic random seed used for velocity generation.
+   * @brief Sets the random seed and restarts the velocity generator from it.
    *
    * @param[in] randomSeed Unsigned 64-bit seed. The value is dimensionless.
    *
-   * @post A later call to `assignVelocitiesAtTemperature()` initializes a new
-   * `std::mt19937` from this value.
+   * @post The next `assignVelocitiesAtTemperature()` call draws the start of
+   * the sequence that this seed begins, so setting the same seed again repeats
+   * the assignments that followed it.
    */
   void setRandomSeed(const std::uint64_t randomSeed);
 
@@ -975,9 +989,10 @@ public: // Getters
   const std::vector<double> &getBoxDimensions(void) const;
 
   /**
-   * @brief Returns the random seed used for generated velocities.
+   * @brief Returns the seed that the velocity generator last started from.
    *
-   * @return Unsigned 64-bit dimensionless seed.
+   * @return Unsigned 64-bit dimensionless seed. Passing it to
+   * `setRandomSeed()` starts the velocity sequence again from its beginning.
    */
   std::uint64_t getRandomSeed(void) const;
 
@@ -1018,6 +1033,21 @@ public: // Getters
    * fixed atoms, including the reset that a change of the atom count performs.
    */
   std::uint64_t getFixedAtomsRevision(void) const;
+
+  /**
+   * @brief Returns a counter of the coordinate and velocity changes made
+   * through the context.
+   *
+   * Every coordinate and velocity setter, `assignVelocitiesAtTemperature()`,
+   * and `markCoordinatesVelocitiesChanged()` increase it. Dynamics steps,
+   * integrator start-ups and restart loads, image centering, and force
+   * evaluations do not. An integrator compares it with the value it last saw,
+   * and a change starts its next run again from the context's current
+   * coordinates and velocities.
+   *
+   * @return Dimensionless revision.
+   */
+  std::uint64_t getCoordinatesVelocitiesRevision(void) const;
 
   /**
    * @brief Returns the per-atom fixed-atom flags.
@@ -1360,16 +1390,18 @@ public: // Specialized functions
   /**
    * @brief Assigns Maxwell-Boltzmann velocity components at a temperature.
    *
-   * A new `std::mt19937` is initialized from the stored random seed on every
-   * call. For atom `i`, each Cartesian component is drawn independently from a
-   * zero-mean normal distribution with standard deviation
+   * The components are drawn from the context's `std::mt19937`, which the
+   * constructors and `setRandomSeed()` seed, so successive calls continue one
+   * sequence. For atom `i`, each Cartesian component is drawn independently
+   * from a zero-mean normal distribution with standard deviation
    * `sqrt(k_B * temperature * inverse_mass[i])`. The resulting velocities are
    * transferred to device storage.
    *
    * The operation does not remove center-of-mass motion or rescale the sampled
    * kinetic temperature. Fixed atoms receive zero velocity. Their components
    * are still drawn, so the velocities of free atoms do not depend on which
-   * atoms are fixed.
+   * atoms are fixed. An attached integrator starts its next run from the new
+   * velocities (see @ref getCoordinatesVelocitiesRevision).
    *
    * @param[in] temperature Sampling temperature in kelvin. The value must be
    * finite and non-negative.
@@ -1646,8 +1678,10 @@ protected:
   void zeroFixedAtomForces(void);
 
 protected:
-  /** Seed used to initialize the per-call velocity generator. */
+  /** Seed that `m_RandomGenerator` last started from. */
   std::uint64_t m_RandomSeed;
+  /** Generator that `assignVelocitiesAtTemperature()` draws from. */
+  std::mt19937 m_RandomGenerator;
 
   /** Shared PSF owner retained by the context. */
   std::shared_ptr<CharmmPSF> m_Psf;
@@ -1702,4 +1736,9 @@ protected:
   int m_NumFixedAtoms;
   /** Revision of the fixed atoms; see `getFixedAtomsRevision()`. */
   std::uint64_t m_FixedAtomsRevision;
+  /**
+   * Revision of the coordinates and velocities; see
+   * `getCoordinatesVelocitiesRevision()`.
+   */
+  std::uint64_t m_CoordinatesVelocitiesRevision;
 };

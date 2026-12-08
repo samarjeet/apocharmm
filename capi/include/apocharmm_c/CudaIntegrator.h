@@ -601,8 +601,8 @@ apo_cuda_integrator_get_high_frequency_corrected_total_energy(
  * @retval APO_STATUS_INVALID_ARGUMENT The handle or native object is `NULL`,
  * or the buffer is `NULL` or shorter than nine elements.
  * @retval APO_STATUS_NOT_INITIALIZED No pressure has been computed since the
- * last initialization or restart load, or concrete state no longer matches
- * the context configuration.
+ * last initialization, restart load, or start from changed coordinates or
+ * velocities, or concrete state no longer matches the context configuration.
  * @retval APO_STATUS_CUDA_ERROR The tensor could not be transferred.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
  *
@@ -623,8 +623,8 @@ apo_cuda_integrator_get_instantaneous_pressure_tensor(
  * @retval APO_STATUS_INVALID_ARGUMENT The handle, native object, or output is
  * `NULL`.
  * @retval APO_STATUS_NOT_INITIALIZED No pressure has been computed since the
- * last initialization or restart load, or concrete state no longer matches
- * the context configuration.
+ * last initialization, restart load, or start from changed coordinates or
+ * velocities, or concrete state no longer matches the context configuration.
  * @retval APO_STATUS_CUDA_ERROR The value could not be transferred.
  * @retval APO_STATUS_RUNTIME_ERROR An unexpected C++ exception occurred.
  *

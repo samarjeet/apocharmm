@@ -44,7 +44,7 @@
  * it constrains the starting coordinates and takes one constrained step to
  * `x(1)` and `v(1)`, which the step counter does not count. Every run start
  * also removes the velocity components along the constraints, which changes
- * only velocities that no step produced, such as loaded or assigned ones.
+ * only velocities that no step produced, such as loaded ones.
  *
  * **Forces.** The first kick of a step uses the forces of the coordinates the
  * step starts from, which the step before it evaluated. A run start evaluates
@@ -67,9 +67,9 @@
  * constraints, each atom's mass times the change they make to its on-step
  * velocity, over half a step. Both velocities are rebuilt from the step's
  * displacement and the forces, so a run start whose velocities came from a
- * file or an assignment still gets the forces of the step that ended at its
- * coordinates. CHARMM leaves the constraint virial out of its velocity Verlet
- * pressure; apoCHARMM includes it, as its leapfrog integrators do.
+ * file still gets the forces of the step that ended at its coordinates. CHARMM
+ * leaves the constraint virial out of its velocity Verlet pressure; apoCHARMM
+ * includes it, as its leapfrog integrators do.
  *
  * **Restart.** Restart files use CHARMM's velocity Verlet layout: the
  * current coordinates, the on-step velocities, and the coordinates before the

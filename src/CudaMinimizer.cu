@@ -231,6 +231,10 @@ MinimizationExitReason CudaMinimizer::minimize(const int numSteps) {
                              ? std::cout
                              : static_cast<std::ostream &>(m_OutputFileStream);
 
+  // The minimization moves the coordinates, so an integrator attached to the
+  // context starts its next run from the final ones.
+  m_Context->markCoordinatesVelocitiesChanged();
+
   const MinimizationExitReason reason =
       this->minimizeImpl(output, numSteps, printFrequency);
 

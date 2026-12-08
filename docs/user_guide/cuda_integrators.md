@@ -151,6 +151,18 @@ displacement, random-number, kinetic, or extended-variable state. Use
 `initializeFromRestartFile()` after attaching the context when restoring a
 saved trajectory.
 
+Coordinates or velocities changed on the context after attachment, by a
+setter, `assignVelocitiesAtTemperature()`, or a minimization, make the next
+`propagate()` start the trajectory again from them, so repeated velocity
+assignments heat or cool between calls. The integrator first removes, from the
+new velocities, the net motion that it removes during dynamics. The leapfrog
+integrators then rebuild only their start-up displacements, so the Nose-Hoover
+heat bath, the piston, and the random-number state continue; velocity Verlet
+repeats its start-up. The high-frequency terms and the temperature averages
+start again and the latest pressure is forgotten, while the completed-step
+counter continues and subscribers keep their run origins. `initialize()`, by
+contrast, resets the Nose-Hoover heat bath and removes no net motion.
+
 `setTimeStep()` changes only the stored time step. It does not rebuild an
 existing holonomic-constraint setup or recalculate every derived coefficient
 and displacement history. Treat the time step as immutable after context
@@ -200,10 +212,11 @@ Nose-Hoover heat bath. The three-point default is a deliberate difference from
 CHARMM, which reports the on-step value. Temperatures use the integrator's
 degrees of freedom, `getNumDegreesOfFreedom()`: the context's count minus the
 net translations that the integrator removes (see the center-of-mass rules
-below). The running averages cover every step since the last reset or
-center-of-mass step. `useLegacyTemperature()`, `usingLegacyTemperature()`, the
-temperature getters, `getNumDegreesOfFreedom()`, and `resetAverages()` are
-available on every integrator.
+below). The running averages cover every step since the last reset,
+center-of-mass step, or start from changed coordinates or velocities.
+`useLegacyTemperature()`, `usingLegacyTemperature()`, the temperature getters,
+`getNumDegreesOfFreedom()`, and `resetAverages()` are available on every
+integrator.
 
 Every step also updates the high-frequency terms, which use the on-step kinetic
 energy whichever estimator the temperatures report.
@@ -270,8 +283,9 @@ describes.
 When a subscriber that needs the pressure starts a run, the integrator also
 computes the pressure of the starting state, which no step has computed. A
 leapfrog integrator computes it from the forces at the current coordinates and
-two half-step displacements. Right after initialization these are the start-up
-displacements around the current coordinates. For a continuing trajectory they
+two half-step displacements. Right after initialization, or after a start from
+changed coordinates or velocities, these are the start-up displacements around
+the current coordinates. For a continuing trajectory they
 are the displacement into the current coordinates and the one before it, rebuilt
 from the velocities. The constraint virial comes from the difference between the
 later displacement and the one that the forces predict from the earlier one.
@@ -280,9 +294,10 @@ pressure does not enter the averages.
 
 The pressure getters return the latest computed tensor and scalar, and fail
 with `APO_STATUS_NOT_INITIALIZED` when no pressure has been computed since the
-last initialization or restart load. The running averages cover only the steps
-that computed the pressure. This is a deviation from CHARMM, which computes the
-pressure, and averages it, in every step. The average getters fail with
+last initialization, restart load, or start from changed coordinates or
+velocities. The running averages cover only the steps that computed the
+pressure. This is a deviation from CHARMM, which computes the pressure, and
+averages it, in every step. The average getters fail with
 `APO_STATUS_NOT_INITIALIZED` while the averages are empty, and
 `resetAverages()` empties the temperature and pressure averages but keeps the
 latest pressure.
@@ -314,7 +329,7 @@ constrains the starting coordinates and takes one constrained step, which the
 step counter does not count. A run start evaluates the forces again, because the
 coordinates may have changed since the last step, and removes the velocity
 components along the constraints, which changes only velocities that no step
-produced, such as loaded or assigned ones.
+produced, such as loaded ones.
 
 The three-point temperature estimator is the mean of the kinetic energies of the
 constrained half-step velocity `v(n+1/2)`, the on-step velocity `v(n+1)`, and
@@ -337,7 +352,7 @@ leaves the constraint virial out of its velocity Verlet pressure; apoCHARMM
 includes it, as its leapfrog integrators do. The pressure of the starting state
 uses the context's velocities and the forces at the current coordinates, and
 the constraint forces of the step that ended at those coordinates, even when the
-velocities came from a file or an assignment. A pressure frequency selects the
+velocities came from a file. A pressure frequency selects the
 same steps as for the other integrators, so velocity Verlet samples the states
 one step later.
 

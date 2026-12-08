@@ -150,7 +150,12 @@ TEST_CASE("CudaSteepestDescentMinimizerLowersTheEnergy") {
   minimizer.setCharmmContext(ctx);
   minimizer.setPrintFrequency(0);
 
+  const auto revision = ctx->getCoordinatesVelocitiesRevision();
   CHECK(minimizer.minimize(20) == MinimizationExitReason::STEP_LIMIT);
+
+  // An integrator attached to the context starts its next run from the
+  // minimized coordinates.
+  CHECK(ctx->getCoordinatesVelocitiesRevision() > revision);
 
   const std::vector<double4> finalCoordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());

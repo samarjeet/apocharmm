@@ -86,7 +86,7 @@ static std::string describeCrystalType(const CRYSTAL crystalType) {
 }
 
 CharmmContext::CharmmContext(void)
-    : m_RandomSeed(0), m_Psf(nullptr), m_Prm(nullptr),
+    : m_RandomSeed(0), m_RandomGenerator(0), m_Psf(nullptr), m_Prm(nullptr),
       m_BoxDimensions({-9999.9999, -9999.9999, -9999.9999}),
       m_HasBoxDimensions(false), m_CrystalType(CRYSTAL::UNSET),
       m_ForceManager(nullptr), m_NumAtoms(-1), m_NumDegreesOfFreedom(-1),
@@ -96,7 +96,7 @@ CharmmContext::CharmmContext(void)
       m_PreviousPrintedPotentialEnergy(0.0),
       m_HasPreviousPrintedPotentialEnergy(false),
       m_UsingHolonomicConstraints(true), m_FixedAtomFlags(), m_NumFixedAtoms(0),
-      m_FixedAtomsRevision(0) {}
+      m_FixedAtomsRevision(0), m_CoordinatesVelocitiesRevision(0) {}
 
 CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
                              std::shared_ptr<CharmmParameters> prm)
@@ -125,7 +125,7 @@ CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
   this->useHolonomicConstraints(true);
 
   std::random_device rd{};
-  m_RandomSeed = rd();
+  this->setRandomSeed(rd());
 }
 
 CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
@@ -147,7 +147,7 @@ CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
   this->syncStateFromForceManager();
 
   std::random_device rd{};
-  m_RandomSeed = rd();
+  this->setRandomSeed(rd());
 }
 
 CharmmContext::CharmmContext(const CharmmContext &other)
@@ -171,9 +171,11 @@ CharmmContext::CharmmContext(const CharmmContext &other)
   m_NumDegreesOfFreedom = other.m_NumDegreesOfFreedom;
   m_UsingHolonomicConstraints = other.m_UsingHolonomicConstraints;
   m_RandomSeed = other.m_RandomSeed;
+  m_RandomGenerator = other.m_RandomGenerator;
   m_FixedAtomFlags = other.m_FixedAtomFlags;
   m_NumFixedAtoms = other.m_NumFixedAtoms;
   m_FixedAtomsRevision = other.m_FixedAtomsRevision;
+  m_CoordinatesVelocitiesRevision = other.m_CoordinatesVelocitiesRevision;
 }
 
 void CharmmContext::setPrm(std::shared_ptr<CharmmParameters> prm) {
@@ -341,6 +343,8 @@ void CharmmContext::setCoordinatesCharges(
     m_CoordinatesChargesDP[i] = xyzq;
   }
 
+  m_CoordinatesVelocitiesRevision++;
+
   m_CoordinatesChargesSP.transferToDeviceAsync(cudaStreamLegacy);
   m_CoordinatesChargesDP.transferToDeviceAsync(cudaStreamLegacy);
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
@@ -423,6 +427,8 @@ void CharmmContext::setCoordinates(const std::vector<double3> &coordinates) {
     m_CoordinatesChargesDP[i].y = coordinates[i].y;
     m_CoordinatesChargesDP[i].z = coordinates[i].z;
   }
+
+  m_CoordinatesVelocitiesRevision++;
 
   m_CoordinatesChargesSP.transferToDeviceAsync(cudaStreamLegacy);
   m_CoordinatesChargesDP.transferToDeviceAsync(cudaStreamLegacy);
@@ -540,6 +546,8 @@ void CharmmContext::setVelocitiesInverseMasses(
   for (int i = 0; i < m_NumAtoms; i++)
     m_VelocitiesInverseMasses[i] = velocitiesInverseMasses[i];
 
+  m_CoordinatesVelocitiesRevision++;
+
   m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
@@ -607,6 +615,8 @@ void CharmmContext::setVelocities(const std::vector<double3> &velocities) {
     m_VelocitiesInverseMasses[i].y = velocities[i].y;
     m_VelocitiesInverseMasses[i].z = velocities[i].z;
   }
+
+  m_CoordinatesVelocitiesRevision++;
 
   m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
@@ -725,9 +735,16 @@ void CharmmContext::setVelocitiesFromCHARMMVelocityFile(
     m_VelocitiesInverseMasses[i].z = z;
   }
 
+  m_CoordinatesVelocitiesRevision++;
+
   m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));
 
+  return;
+}
+
+void CharmmContext::markCoordinatesVelocitiesChanged(void) {
+  m_CoordinatesVelocitiesRevision++;
   return;
 }
 
@@ -845,6 +862,7 @@ void CharmmContext::setBoxDimensions(const std::vector<double> &boxDimensions) {
 
 void CharmmContext::setRandomSeed(const std::uint64_t randomSeed) {
   m_RandomSeed = randomSeed;
+  m_RandomGenerator.seed(randomSeed);
   return;
 }
 
@@ -1012,6 +1030,10 @@ std::uint64_t CharmmContext::getFixedAtomsRevision(void) const {
   return m_FixedAtomsRevision;
 }
 
+std::uint64_t CharmmContext::getCoordinatesVelocitiesRevision(void) const {
+  return m_CoordinatesVelocitiesRevision;
+}
+
 const CudaContainer<int> &CharmmContext::getFixedAtomFlags(void) const {
   return m_FixedAtomFlags;
 }
@@ -1162,17 +1184,15 @@ void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
 
   const double kbt = charmm::constants::kBoltz * temperature;
 
-  std::mt19937 rng{m_RandomSeed};
-
   const std::vector<int> &fixed = m_FixedAtomFlags.getHostArray();
 
   for (int i = 0; i < m_NumAtoms; i++) {
     const double sd = std::sqrt(kbt * m_VelocitiesInverseMasses[i].w);
     std::normal_distribution<double> dist(0, sd);
 
-    m_VelocitiesInverseMasses[i].x = dist(rng);
-    m_VelocitiesInverseMasses[i].y = dist(rng);
-    m_VelocitiesInverseMasses[i].z = dist(rng);
+    m_VelocitiesInverseMasses[i].x = dist(m_RandomGenerator);
+    m_VelocitiesInverseMasses[i].y = dist(m_RandomGenerator);
+    m_VelocitiesInverseMasses[i].z = dist(m_RandomGenerator);
 
     // The components are drawn first so the velocities of free atoms do not
     // depend on which atoms are fixed.
@@ -1182,6 +1202,8 @@ void CharmmContext::assignVelocitiesAtTemperature(const double temperature) {
       m_VelocitiesInverseMasses[i].z = 0.0;
     }
   }
+
+  m_CoordinatesVelocitiesRevision++;
 
   m_VelocitiesInverseMasses.transferToDeviceAsync(cudaStreamLegacy);
   cudaCheck(cudaStreamSynchronize(cudaStreamLegacy));

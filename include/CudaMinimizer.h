@@ -247,7 +247,8 @@ public:
    * @brief Minimizes the energy of the attached context.
    *
    * The holonomic-constraint lists follow the context's constraint setting
-   * and fixed atoms at the time of the call.
+   * and fixed atoms at the time of the call. An integrator attached to the same
+   * context starts its next run from the final coordinates.
    *
    * @param[in] numSteps Positive maximum number of cycles.
    * @return Why the minimization stopped.

@@ -937,9 +937,10 @@ class CudaIntegrator(_ApoObject):
         @return A newly allocated 3-by-3 row-major nested list in atmospheres.
         @throws RuntimeError If the wrapper has been closed.
         @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
-        if no pressure has been computed since the last initialization or
-        restart load, `APO_STATUS_CUDA_ERROR` for transfer failure, or another
-        documented native status.
+        if no pressure has been computed since the last initialization,
+        restart load, or start from changed coordinates or velocities,
+        `APO_STATUS_CUDA_ERROR` for transfer failure, or another documented
+        native status.
         """
         _initialize_prototypes()
 
@@ -970,9 +971,10 @@ class CudaIntegrator(_ApoObject):
         @return A new Python `float` in atmospheres.
         @throws RuntimeError If the wrapper has been closed.
         @throws ApoCharmmError With native status `APO_STATUS_NOT_INITIALIZED`
-        if no pressure has been computed since the last initialization or
-        restart load, `APO_STATUS_CUDA_ERROR` for transfer failure, or another
-        documented native status.
+        if no pressure has been computed since the last initialization,
+        restart load, or start from changed coordinates or velocities,
+        `APO_STATUS_CUDA_ERROR` for transfer failure, or another documented
+        native status.
         """
         _initialize_prototypes()
 

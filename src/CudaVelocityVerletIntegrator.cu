@@ -246,9 +246,9 @@ void CudaVelocityVerletIntegrator::removeCenterOfMassMotion(void) {
 
 void CudaVelocityVerletIntegrator::computeRunStartState(
     const bool energiesNeeded, const bool pressureNeeded) {
-  // Velocities that no step produced, such as loaded or assigned ones, can have
-  // components along the constraints. Velocities that satisfy them, such as
-  // those of the last step, do not change.
+  // Velocities that no step produced, such as loaded ones, can have components
+  // along the constraints. Velocities that satisfy them, such as those of the
+  // last step, do not change.
   if (m_UsingHolonomicConstraints) {
     m_HolonomicConstraint->removeVelocityAlongHolonomicConstraints(
         m_Context->getVelocitiesInverseMasses().getDeviceArray().data());
@@ -525,8 +525,8 @@ void CudaVelocityVerletIntegrator::computePressure(void) {
   // each atom's mass times the change they make to its on-step velocity, over
   // half a step, at the current coordinates. Both velocities are rebuilt from
   // the step's displacement and the forces, because at a run start the
-  // context's velocities can come from a file or an assignment instead of that
-  // step. After a step they equal the context's.
+  // context's velocities can come from a file instead of that step. After a
+  // step they equal the context's.
   if (m_UsingHolonomicConstraints) {
     const int numAtoms = m_Context->getNumAtoms();
 

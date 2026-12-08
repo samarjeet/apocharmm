@@ -36,6 +36,7 @@ constexpr double TEMPERATURE = 300.0;
 constexpr double ENERGY_CHANGE_TOLERANCE = 20.0;
 constexpr double DETERMINISTIC_TOLERANCE = 0.0;
 constexpr double VELOCITY_CONSTRAINT_TOLERANCE = 1.0e-9;
+constexpr double ROUNDING_TOLERANCE = 1.0e-10;
 
 const std::vector<double> BOX_DIMENSIONS = {50.0, 50.0, 50.0};
 
@@ -352,4 +353,27 @@ TEST_CASE("CudaVelocityVerletIntegratorProjectsTheLaterHalfStepVelocities") {
     else
       CHECK(kineticEnergies[3] == Approx(kickedKineticEnergy));
   }
+}
+
+TEST_CASE(
+    "CudaVelocityVerletIntegratorStartsFromVelocitiesAssignedAfterAttaching") {
+  auto ctx1 = CreateContext("nacl_pair.psf", "nacl_pair.cor", false);
+  auto ctx2 = CreateContext("nacl_pair.psf", "nacl_pair.cor", false);
+
+  // The second context is attached at rest and gets the first context's
+  // velocities afterwards.
+  ctx2->setVelocities(std::vector<double>(
+      static_cast<std::size_t>(3 * ctx2->getNumAtoms()), 0.0));
+  auto integrator1 = CreateIntegrator(ctx1);
+  auto integrator2 = CreateIntegrator(ctx2);
+  ctx2->setRandomSeed(RANDOM_SEED);
+  ctx2->assignVelocitiesAtTemperature(TEMPERATURE);
+
+  integrator1->propagate(NUM_STEPS);
+  integrator2->propagate(NUM_STEPS);
+
+  apo_test::CheckVectorsClose<double4>(
+      apo_test::CopyToHost<double4>(ctx1->getCoordinatesChargesDP()),
+      apo_test::CopyToHost<double4>(ctx2->getCoordinatesChargesDP()),
+      ROUNDING_TOLERANCE);
 }

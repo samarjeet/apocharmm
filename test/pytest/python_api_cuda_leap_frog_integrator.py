@@ -230,11 +230,46 @@ def check_deterministic_trajectories() -> None:
     return
 
 
+def check_velocities_assigned_after_attaching() -> None:
+    print("Checking leapfrog velocities assigned after attaching...")
+
+    # The second context is attached at rest and gets the same velocities
+    # afterwards, as in a heating loop.
+    ctx1 = create_context()
+    ctx2 = create_context()
+    ctx2.setVelocities([[0.0, 0.0, 0.0] for _ in range(ctx2.getNumAtoms())])
+
+    integrator1 = create_integrator()
+    integrator2 = create_integrator()
+
+    integrator1.setCharmmContext(ctx1)
+    integrator2.setCharmmContext(ctx2)
+
+    ctx2.setRandomSeed(RANDOM_SEED)
+    ctx2.assignVelocitiesAtTemperature(TEMPERATURE)
+
+    integrator1.propagate(NUM_STEPS)
+    integrator2.propagate(NUM_STEPS)
+
+    apo_test.assert_nested_sequence_close(
+        "velocities assigned after attaching give the same coordinates",
+        ctx1.getCoordinatesCharges(),
+        ctx2.getCoordinatesCharges(),
+        TOLERANCE,
+    )
+
+    integrator1.close()
+    integrator2.close()
+
+    return
+
+
 def main(argc: int, argv: list[str]) -> int:
     check_construction()
     check_validation()
     check_short_propagation()
     check_deterministic_trajectories()
+    check_velocities_assigned_after_attaching()
 
     print(
         "\033[32m"
