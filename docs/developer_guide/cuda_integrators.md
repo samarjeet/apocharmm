@@ -359,6 +359,24 @@ position update and its factors; Nose-Hoover and the piston replace the step and
 reuse the leapfrog helpers. Velocity Verlet derives from the base directly and
 implements its own start-up, step, restart, and starting state.
 
+The base records the context's
+`CharmmContext::getCoordinatesVelocitiesRevision()` at attachment,
+initialization, and restart loading. A different value at the start of
+`propagate()` means that a setter, a velocity assignment, or a minimization
+changed the coordinates or velocities. Before `computeRunStartState()`,
+`propagate()` then removes from the context's velocities the net motion that
+the integrator removes during dynamics, resets the high-frequency terms and the
+temperature averages, forgets the latest pressure, calls
+`computeStartUpState()`, and records the new value. The base
+`computeStartUpState()` runs `initializeImpl()`, which is all of velocity
+Verlet's start-up. `CudaLeapFrogIntegrator` overrides it to run only its own
+`initializeImpl()`, whose virtual hooks still add the Langevin thermostat's
+start-up random forces and use its friction factors. The Nose-Hoover heat bath,
+the piston, and the random-number states of the derived integrators therefore
+continue. Because the reset clears the kinetic-energy history, the piston's
+`computeRunStartState()` then starts its extended-system energy history again,
+as at the start of a trajectory.
+
 The base owns the subscriber list, `m_Subscribers`, in callback order, and
 `getSubscribers()` returns a const alias. The schedule reads each subscriber's
 `getReportFrequency()` whenever it checks.

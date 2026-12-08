@@ -23,7 +23,8 @@ python3 examples/npt_langevin_piston.py
   come after `setCharmmContext()`.
 - Heating: velocities are reassigned every 100 steps at a temperature that
   rises from 30 K to 300 K in 2 K increments, and the run then continues to
-  50,000 steps, with a piston friction of 20 ps^-1.
+  50,000 steps, with a piston friction of 20 ps^-1. Each `propagate()` after a
+  reassignment starts from the new velocities.
 - Equilibration: 100,000 steps with the averages reset and the piston friction
   set to zero.
 - Production: a new piston integrator with a reference pressure of 7 atm on

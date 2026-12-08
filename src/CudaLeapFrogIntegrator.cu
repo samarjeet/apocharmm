@@ -455,6 +455,11 @@ void CudaLeapFrogIntegrator::resetNeighborList(void) {
   return;
 }
 
+void CudaLeapFrogIntegrator::computeStartUpState(void) {
+  CudaLeapFrogIntegrator::initializeImpl();
+  return;
+}
+
 __global__ static void ReconstructOldDisplacementsKernel(
     double4 *__restrict__ coordsDelta, const double4 *__restrict__ velMass,
     const double4 *__restrict__ coordsDeltaOld, const int numAtoms,
@@ -541,7 +546,7 @@ void CudaLeapFrogIntegrator::computeRunStartState(const bool energiesNeeded,
   if (energiesNeeded || pressureNeeded)
     m_Context->calculateForces(false, energiesNeeded, pressureNeeded);
 
-  // Right after initialization the two displacements are the start-up ones,
+  // Right after a start-up the two displacements are the start-up ones,
   // around the starting coordinates. A run that continues earlier steps only
   // holds the displacement into the current coordinates. The one before it is
   // rebuilt from the on-step velocities, which average the two.

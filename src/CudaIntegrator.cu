@@ -26,9 +26,10 @@
 CudaIntegrator::CudaIntegrator(void)
     : m_TimeStep(0.0), m_Context(nullptr), m_HolonomicConstraint(nullptr),
       m_UsingHolonomicConstraints(false), m_FixedAtomsRevision(0),
-      m_CoordsRef(), m_Stream(nullptr), m_StepsSinceNeighborListUpdate(1),
-      m_TotNumSteps(0), m_NumSteps(0), m_PropagationWallTime(0.0),
-      m_TotalPropagationWallTime(0.0), m_TimerProfileIndex(-1), m_Subscribers(),
+      m_CoordinatesVelocitiesRevision(0), m_CoordsRef(), m_Stream(nullptr),
+      m_StepsSinceNeighborListUpdate(1), m_TotNumSteps(0), m_NumSteps(0),
+      m_PropagationWallTime(0.0), m_TotalPropagationWallTime(0.0),
+      m_TimerProfileIndex(-1), m_Subscribers(),
       m_NonbondedListUpdateFrequency(-1), m_ImageUpdateFrequency(50),
       m_RemoveCenterOfMassFrequency(0), m_PressureFrequency(0),
       m_EnergyChangeTolerance(0.0), m_ReferenceTemperature(298.15),
@@ -122,6 +123,8 @@ void CudaIntegrator::setCharmmContext(std::shared_ptr<CharmmContext> context) {
     this->resetHighFrequencyTerms();
     m_PressureCalculator.clearPressure();
     this->initializeImpl();
+    m_CoordinatesVelocitiesRevision =
+        context->getCoordinatesVelocitiesRevision();
   } catch (...) {
     m_HolonomicConstraint.reset();
     m_UsingHolonomicConstraints = false;
@@ -423,6 +426,8 @@ void CudaIntegrator::initialize(void) {
   this->resetHighFrequencyTerms();
   m_PressureCalculator.clearPressure();
   this->initializeImpl();
+  m_CoordinatesVelocitiesRevision =
+      m_Context->getCoordinatesVelocitiesRevision();
 
   return;
 }
@@ -439,6 +444,10 @@ void CudaIntegrator::initializeFromRestartFile(
   this->updateDegreesOfFreedom();
   this->initializeFromRestartFileImpl(rstFilePath);
   this->synchronizeFixedAtoms();
+
+  // The loaded coordinates and velocities replace any set before.
+  m_CoordinatesVelocitiesRevision =
+      m_Context->getCoordinatesVelocitiesRevision();
 
   // The restored state replaces the one the latest pressure and the
   // high-frequency terms describe.
@@ -500,6 +509,22 @@ void CudaIntegrator::propagate(const int numSteps) {
 
   this->resetNeighborList();
   m_StepsSinceNeighborListUpdate = 0;
+
+  // When coordinates or velocities changed on the context since the integrator
+  // last saw them, the trajectory starts again from them. The new velocities
+  // lose the net motion that dynamics removes, and the high-frequency terms and
+  // the temperature averages start again.
+  if (m_Context->getCoordinatesVelocitiesRevision() !=
+      m_CoordinatesVelocitiesRevision) {
+    this->subtractCenterOfMassMotion(m_Context->getVelocitiesInverseMasses());
+    this->resetHighFrequencyTerms();
+    m_PressureCalculator.clearPressure();
+    m_AverageTemperatureWindowSize = 0;
+    m_AverageTemperatureEstimators.setToValue(0.0);
+    this->computeStartUpState();
+    m_CoordinatesVelocitiesRevision =
+        m_Context->getCoordinatesVelocitiesRevision();
+  }
 
   m_NumSteps = numSteps;
   const unsigned long long int startStep = m_TotNumSteps;
@@ -707,6 +732,11 @@ void CudaIntegrator::resetNeighborList(void) {
       *m_Stream);
   cudaCheck(cudaStreamSynchronize(*m_Stream));
 
+  return;
+}
+
+void CudaIntegrator::computeStartUpState(void) {
+  this->initializeImpl();
   return;
 }
 

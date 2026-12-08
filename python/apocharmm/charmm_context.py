@@ -865,6 +865,9 @@ class CharmmContext(_ApoObject):
         """
         @brief Sets the random seed used for velocity assignment.
 
+        The native context restarts its velocity generator from the seed, so
+        setting the same seed again repeats the assignments that followed it.
+
         @param[in] seed Python `int` in the inclusive range
         `[0, 2**64 - 1]`.
 
@@ -1289,7 +1292,7 @@ class CharmmContext(_ApoObject):
 
     def getRandomSeed(self) -> int:
         """
-        @brief Returns the stored random seed.
+        @brief Returns the seed that the velocity generator last started from.
 
         @return Python `int` in the unsigned 64-bit range.
 
@@ -1531,9 +1534,11 @@ class CharmmContext(_ApoObject):
         """
         @brief Assigns sampled velocities at a temperature.
 
-        The native context samples independent Cartesian Gaussian components
-        using its stored seed. It does not remove center-of-mass motion or
-        rescale the sampled result.
+        The native context draws independent Cartesian Gaussian components from
+        its random generator; successive calls continue one sequence, and
+        `setRandomSeed()` restarts it. It does not remove center-of-mass motion
+        or rescale the sampled result. An attached integrator starts its next
+        run from the new velocities.
 
         @param[in] temperature Python `int` or `float` accepted by
         `ctypes.c_double`, in kelvin. The value must be finite and

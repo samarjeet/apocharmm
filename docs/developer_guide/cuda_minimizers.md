@@ -147,7 +147,10 @@ reference coordinates of the constraints, reads `m_Energy`, `m_GradientRms`,
 and the projected gradient in the context's force array, writes its tables
 with `writeEnergyTable()`, and leaves its final coordinates in the
 double-precision context coordinates. The base class refreshes the
-single-precision copy and the neighbor list afterward.
+single-precision copy and the neighbor list afterward. Before `minimizeImpl()`
+runs, it calls `CharmmContext::markCoordinatesVelocitiesChanged()`, so an
+integrator attached to the same context starts its next run from the final
+coordinates, also after a minimization that fails partway.
 
 The gradient norm uses a deterministic two-pass block reduction, so repeated
 minimizations of the same system give the same numbers.

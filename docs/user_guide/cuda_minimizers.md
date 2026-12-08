@@ -169,7 +169,8 @@ Every energy evaluation takes these steps:
 Each `minimize()` call first images the coordinates and rebuilds the neighbor
 list once, and rebuilds the list for the final coordinates at the end. Because
 the list is rebuilt before every evaluation, every evaluation uses a current
-list.
+list. An integrator attached to the same context starts its next run from the
+final coordinates.
 
 Holonomic constraints are on by default in every `CharmmContext`, so minimized
 water stays rigid. Call `useHolonomicConstraints(False)` on the context before

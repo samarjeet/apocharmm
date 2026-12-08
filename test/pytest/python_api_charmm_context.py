@@ -710,6 +710,24 @@ def check_random_velocity_assignment(
             TOLERANCE,
         )
 
+        # A second assignment continues the random sequence, and setting the
+        # seed again repeats it.
+        first.assignVelocitiesAtTemperature(ASSIGNMENT_TEMPERATURE)
+        apo_test.assert_equal(
+            "CharmmContext velocity assignments continue the sequence",
+            first.getVelocityMass() != first_values,
+            True,
+        )
+
+        first.setRandomSeed(RANDOM_SEED)
+        first.assignVelocitiesAtTemperature(ASSIGNMENT_TEMPERATURE)
+        apo_test.assert_nested_sequence_close(
+            "CharmmContext.setRandomSeed restarts the velocity sequence",
+            first.getVelocityMass(),
+            first_values,
+            TOLERANCE,
+        )
+
     finally:
         first.close()
         second.close()

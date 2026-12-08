@@ -992,3 +992,65 @@ TEST_CASE("CharmmContextWritesExtendedCoordinateCards") {
 
   apo_test::RemoveIfExists(path);
 }
+
+TEST_CASE("CharmmContextVelocityAssignmentsContinueTheRandomSequence") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setRandomSeed(314159);
+
+  ctx->assignVelocitiesAtTemperature(300.0);
+  const std::vector<double4> first =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+
+  // A second assignment continues the sequence instead of repeating it.
+  ctx->assignVelocitiesAtTemperature(300.0);
+  const std::vector<double4> second =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+  CHECK(second[0].x != first[0].x);
+
+  // Setting the seed again restarts the sequence.
+  ctx->setRandomSeed(314159);
+  ctx->assignVelocitiesAtTemperature(300.0);
+  apo_test::CheckVectorsClose<double4>(
+      "velocities after the seed is set again",
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses()), first,
+      TOLERANCE);
+}
+
+TEST_CASE("CharmmContextCountsCoordinateAndVelocityChanges") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "nacl_pair.cor");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+
+  std::uint64_t revision = ctx->getCoordinatesVelocitiesRevision();
+  ctx->setCoordinates(crd);
+  CHECK(ctx->getCoordinatesVelocitiesRevision() > revision);
+
+  revision = ctx->getCoordinatesVelocitiesRevision();
+  ctx->setVelocities(std::vector<double>(6, 0.0));
+  CHECK(ctx->getCoordinatesVelocitiesRevision() > revision);
+
+  revision = ctx->getCoordinatesVelocitiesRevision();
+  ctx->assignVelocitiesAtTemperature(300.0);
+  CHECK(ctx->getCoordinatesVelocitiesRevision() > revision);
+
+  revision = ctx->getCoordinatesVelocitiesRevision();
+  ctx->markCoordinatesVelocitiesChanged();
+  CHECK(ctx->getCoordinatesVelocitiesRevision() > revision);
+
+  // Force evaluations and image centering are not changes.
+  revision = ctx->getCoordinatesVelocitiesRevision();
+  ctx->calculateForces(false, true, false);
+  ctx->imageCentering();
+  CHECK(ctx->getCoordinatesVelocitiesRevision() == revision);
+}

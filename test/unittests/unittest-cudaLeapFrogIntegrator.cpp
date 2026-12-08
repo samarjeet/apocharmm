@@ -35,6 +35,8 @@ constexpr double TIME_STEP = 0.001;
 constexpr double TEMPERATURE = 300.0;
 constexpr double ENERGY_CHANGE_TOLERANCE = 20.0;
 constexpr double DETERMINISTIC_TOLERANCE = 0.0;
+constexpr double ROUNDING_TOLERANCE = 1.0e-10;
+constexpr double NET_VELOCITY_TOLERANCE = 1.0e-9;
 
 const std::vector<double> BOX_DIMENSIONS = {50.0, 50.0, 50.0};
 
@@ -224,4 +226,99 @@ TEST_CASE("CudaLeapFrogIntegratorDeterministicTrajectory") {
       apo_test::CopyToHost<double>(integrator1->getKineticEnergyEstimators()),
       apo_test::CopyToHost<double>(integrator2->getKineticEnergyEstimators()),
       DETERMINISTIC_TOLERANCE);
+}
+
+TEST_CASE("CudaLeapFrogIntegratorStartsFromVelocitiesAssignedAfterAttaching") {
+  auto ctx1 = CreateContext("waterbox.psf", "waterbox.crd", true);
+  auto ctx2 = CreateContext("waterbox.psf", "waterbox.crd", true);
+
+  // The second context is attached at rest and gets the first context's
+  // velocities afterwards.
+  ctx2->setVelocities(std::vector<double>(
+      static_cast<std::size_t>(3 * ctx2->getNumAtoms()), 0.0));
+  auto integrator1 = CreateIntegrator(ctx1);
+  auto integrator2 = CreateIntegrator(ctx2);
+  ctx2->setRandomSeed(RANDOM_SEED);
+  ctx2->assignVelocitiesAtTemperature(TEMPERATURE);
+
+  integrator1->propagate(NUM_STEPS);
+  integrator2->propagate(NUM_STEPS);
+
+  apo_test::CheckVectorsClose<double4>(
+      apo_test::CopyToHost<double4>(ctx1->getCoordinatesChargesDP()),
+      apo_test::CopyToHost<double4>(ctx2->getCoordinatesChargesDP()),
+      ROUNDING_TOLERANCE);
+}
+
+TEST_CASE("CudaLeapFrogIntegratorStartsFromCoordinatesSetAfterARun") {
+  auto ctx1 = CreateContext("waterbox.psf", "waterbox.crd", true);
+  auto ctx2 = CreateContext("waterbox.psf", "waterbox.crd", true);
+  const std::vector<double4> coordinates =
+      apo_test::CopyToHost<double4>(ctx2->getCoordinatesChargesDP());
+  const std::vector<double4> velocities =
+      apo_test::CopyToHost<double4>(ctx2->getVelocitiesInverseMasses());
+
+  // Both runs remove the center-of-mass motion on their first step.
+  auto integrator1 = CreateIntegrator(ctx1);
+  auto integrator2 = CreateIntegrator(ctx2);
+  integrator1->setRemoveCenterOfMassFrequency(NUM_STEPS);
+  integrator2->setRemoveCenterOfMassFrequency(NUM_STEPS);
+
+  // The second context runs first and then gets its starting state back.
+  integrator2->propagate(NUM_STEPS);
+  ctx2->setCoordinatesCharges(coordinates);
+  ctx2->setVelocitiesInverseMasses(velocities);
+
+  integrator1->propagate(NUM_STEPS);
+  integrator2->propagate(NUM_STEPS);
+
+  // A start-up's constraints can move a water's center across the box boundary.
+  // The fresh run images its coordinates after its start-up and the restarted
+  // run before it, so both are imaged before the comparison.
+  ctx1->imageCentering();
+  ctx2->imageCentering();
+
+  apo_test::CheckVectorsClose<double4>(
+      apo_test::CopyToHost<double4>(ctx1->getCoordinatesChargesDP()),
+      apo_test::CopyToHost<double4>(ctx2->getCoordinatesChargesDP()),
+      ROUNDING_TOLERANCE);
+}
+
+TEST_CASE("CudaLeapFrogIntegratorRemovesNetMotionFromNewVelocities") {
+  auto ctx = CreateContext("waterbox.psf", "waterbox.crd", true);
+  auto integrator = CreateIntegrator(ctx);
+  integrator->propagate(NUM_STEPS);
+  const std::vector<double> thermalKineticEnergies =
+      apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators());
+
+  // Velocities that are a pure translation lose all of it, so the next run
+  // starts from rest, although no center-of-mass step is due.
+  std::vector<double> translation(
+      static_cast<std::size_t>(3 * ctx->getNumAtoms()), 0.0);
+  for (std::size_t i = 0; i < translation.size(); i += 3)
+    translation[i] = 0.01;
+  ctx->setVelocities(translation);
+  integrator->propagate(1);
+
+  // The on-step kinetic energy holds only what the constraints leave.
+  const std::vector<double> kineticEnergies =
+      apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators());
+  CHECK(kineticEnergies[1] < 0.01 * thermalKineticEnergies[1]);
+
+  const std::vector<double4> velocities =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+  double momentum[3] = {0.0, 0.0, 0.0};
+  double totalMass = 0.0;
+  for (const double4 &velocity : velocities) {
+    const double mass = 1.0 / velocity.w;
+    momentum[0] += mass * velocity.x;
+    momentum[1] += mass * velocity.y;
+    momentum[2] += mass * velocity.z;
+    totalMass += mass;
+  }
+
+  // The center-of-mass velocity is compared through its square.
+  const double limit = NET_VELOCITY_TOLERANCE * totalMass;
+  for (const double component : momentum)
+    CHECK(component * component < limit * limit);
 }

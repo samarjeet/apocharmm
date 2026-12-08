@@ -214,6 +214,22 @@ closed wrapper raises `RuntimeError`. Every nonzero native status is raised as
 device. If the manager was already initialized, they then image groups and
 rebuild the neighbor list. Charge-only changes do not rebuild it.
 
+`getCoordinatesVelocitiesRevision()` counts the coordinate and velocity changes
+made through the context: every coordinate and velocity setter,
+`assignVelocitiesAtTemperature()`, and `markCoordinatesVelocitiesChanged()`
+increase it. Dynamics steps, integrator start-ups and restart loads, image
+centering, and force evaluations leave it unchanged. An attached integrator
+compares it with the value it last saw and, on a change, starts its next run
+from the context's coordinates and velocities (see
+[CUDA Integrators Internals](@ref cuda_integrators_internals)). Both functions
+are native only, like `getFixedAtomsRevision()`; the C ABI and Python have no
+counterpart.
+
+`assignVelocitiesAtTemperature()` draws from the context's `std::mt19937`. The
+PSF/parameter and force-manager constructors seed it from `std::random_device`
+through `setRandomSeed()`, the default constructor seeds it with zero, and the
+copy constructor copies it, so a copy continues the same sequence.
+
 `imageCentering()` mutates device storage only. It can change double-precision
 coordinates, single-precision coordinates, velocity components, and force
 components. It finishes with a device-wide synchronization, but it does not
@@ -234,7 +250,10 @@ enabled.
 
 The mutable C++ container and vector accessors intentionally bypass context
 invariants. They do not synchronize mirrors, update state flags, propagate box
-changes, or rebuild neighbor lists.
+changes, rebuild neighbor lists, or advance the coordinate and velocity
+revision. Code other than an integrator that moves coordinates or changes
+velocities through them, as the minimizers do, calls
+`markCoordinatesVelocitiesChanged()`.
 
 Copy construction preserves the crystal type but does not copy the force-manager
 association. Copy assignment is defaulted and performs
@@ -315,9 +334,9 @@ Extension work should preserve these boundaries:
 - New Python methods must configure one status prototype, preserve required
   collaborator lifetimes, expose Python-native shapes, and distinguish
   wrapper-side `TypeError` or `ValueError` from native `ApoCharmmError`.
-- Any operation that changes coordinate geometry must define whether it
-  transfers mirrors, images coordinates, and invalidates or rebuilds the
-  neighbor list.
+- Any operation that changes coordinates or velocities must define whether it
+  transfers mirrors, images coordinates, invalidates or rebuilds the neighbor
+  list, and advances the coordinate and velocity revision.
 - Any operation that changes force configuration after initialization must
   either rebuild the affected force objects or reject the transition.
 

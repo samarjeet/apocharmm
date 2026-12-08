@@ -48,7 +48,8 @@
  * legacy output; `useLegacyTemperature(true)` selects the on-step one.
  * Temperatures use the integrator's degrees of freedom
  * (`getNumDegreesOfFreedom()`). The running averages cover every step since
- * the last reset or center-of-mass step.
+ * the last reset, center-of-mass step, or start from changed coordinates or
+ * velocities.
  *
  * **High-frequency correction.** Every step also updates the corrected
  * kinetic energy, the mean of the later half-step kinetic energies of the
@@ -78,7 +79,8 @@
  * therefore cover only the steps that computed the pressure, while CHARMM
  * computes it in every step. The pressure getters return the latest computed
  * values and throw when no pressure has been computed since the last
- * initialization or restart load.
+ * initialization, restart load, or start from changed coordinates or
+ * velocities.
  *
  * Energies are computed in the same way: for a step whose reporting
  * subscribers need them (`Subscriber::needsEnergies()`) and for the step
@@ -583,8 +585,9 @@ public:
    * refreshed from the device.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * no pressure has been computed since the last initialization or restart
-   * load, or if concrete state no longer matches the context configuration.
+   * no pressure has been computed since the last initialization, restart
+   * load, or start from changed coordinates or velocities, or if concrete
+   * state no longer matches the context configuration.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
    * fails.
    */
@@ -597,8 +600,9 @@ public:
    * host values are refreshed from the device.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * no pressure has been computed since the last initialization or restart
-   * load, or if concrete state no longer matches the context configuration.
+   * no pressure has been computed since the last initialization, restart
+   * load, or start from changed coordinates or velocities, or if concrete
+   * state no longer matches the context configuration.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
    * fails.
    */
@@ -611,8 +615,9 @@ public:
    * tensor's trace, whose host value is refreshed from the device.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * no pressure has been computed since the last initialization or restart
-   * load, or if concrete state no longer matches the context configuration.
+   * no pressure has been computed since the last initialization, restart
+   * load, or start from changed coordinates or velocities, or if concrete
+   * state no longer matches the context configuration.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
    * fails.
    */
@@ -681,8 +686,9 @@ public:
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
    * no context is attached, no pressure has been computed since the last
-   * initialization or restart load, or concrete state no longer matches the
-   * context configuration.
+   * initialization, restart load, or start from changed coordinates or
+   * velocities, or concrete state no longer matches the context
+   * configuration.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the
    * pressure tensor cannot be transferred to the host.
    */
@@ -746,11 +752,22 @@ public:
    * the degrees of freedom, updates the images and the neighbor list, resets
    * the per-call step counter, and stores `numSteps`. When a subscriber that
    * needs energies or the pressure starts a run, the integrator computes the
-   * state the run starts from; after an initialization or a restart load it
-   * computes at least the starting kinetic energies. It then invokes each
-   * subscriber's `onPropagationStart()` hook with the completed starting step
-   * and requested length, and assigns that starting step as the run origin of
-   * every subscriber that does not have one.
+   * state the run starts from; after an initialization, a restart load, or a
+   * start from changed coordinates or velocities it computes at least the
+   * starting kinetic energies. It then invokes each subscriber's
+   * `onPropagationStart()` hook with the completed starting step and requested
+   * length, and assigns that starting step as the run origin of every
+   * subscriber that does not have one.
+   *
+   * When coordinates or velocities changed on the context since this
+   * integrator last saw them (see
+   * `CharmmContext::getCoordinatesVelocitiesRevision()`), for example by a
+   * setter, `assignVelocitiesAtTemperature()`, or a minimization, the
+   * trajectory starts again before the run's starting state is computed: the
+   * net motion that the integrator removes leaves the velocities,
+   * @ref computeStartUpState rebuilds the start-up state, the high-frequency
+   * terms and the temperature averages start again, and the latest pressure is
+   * forgotten. Thermostat, barostat, and random-number state continue.
    *
    * After each successful concrete step, the method increments the completed
    * and per-call counters and synchronously invokes subscribers whose report
@@ -964,6 +981,20 @@ protected:
    * adjust their own state for those moves first.
    */
   virtual void resetNeighborList(void);
+
+  /**
+   * @brief Builds the start-up state from the context's coordinates and
+   * velocities.
+   *
+   * `propagate()` calls it when coordinates or velocities changed on the
+   * context since the integrator last saw them. The base implementation runs
+   * `initializeImpl()`. The leapfrog integrators rebuild only their start-up
+   * displacements, so that the thermostat, barostat, and random-number state
+   * continue.
+   *
+   * @pre The context's neighbor list is current.
+   */
+  virtual void computeStartUpState(void);
 
   /**
    * @brief Computes the state that a run starts from.
@@ -1213,8 +1244,8 @@ private:
    * @brief Rejects access to a pressure that has not been computed.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::NotInitialized` if
-   * no pressure has been computed since the last initialization or restart
-   * load.
+   * no pressure has been computed since the last initialization, restart
+   * load, or start from changed coordinates or velocities.
    */
   void requirePressure(void) const;
 
@@ -1283,6 +1314,12 @@ protected:
    * constraint lists were built for.
    */
   std::uint64_t m_FixedAtomsRevision;
+
+  /**
+   * @brief Stores the context's coordinate and velocity revision that the
+   * start-up state was built from.
+   */
+  std::uint64_t m_CoordinatesVelocitiesRevision;
 
   /**
    * @brief Stores the reference coordinates of the holonomic constraints.

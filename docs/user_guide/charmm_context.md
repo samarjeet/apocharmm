@@ -149,10 +149,17 @@ kilocalories per mole. Force uses kilocalories per mole per angstrom.
 neighbor list when the force manager is already initialized. Charge-only
 changes do not rebuild it.
 
-`assignVelocitiesAtTemperature()` constructs a new generator from the stored
-seed on every call. Repeating the call with the same seed, temperature, masses,
-and atom order produces the same sampled sequence. It does not remove
-center-of-mass motion or rescale the result. Fixed atoms receive zero velocity.
+`assignVelocitiesAtTemperature()` draws from the context's random generator,
+so successive calls give new velocities. It does not remove center-of-mass
+motion or rescale the result, and fixed atoms receive zero velocity. The
+constructors seed the generator with an unpredictable value. `setRandomSeed()`
+seeds it again, so setting the same seed repeats the sequence for the same
+temperature, masses, and atom order.
+
+An attached integrator starts its next `propagate()` from coordinates and
+velocities changed after attachment, by a setter,
+`assignVelocitiesAtTemperature()`, or a minimization (see
+[CUDA Integrators](@ref cuda_integrators)).
 
 `setFixedAtoms()` fixes the selected atoms (CHARMM `CONS FIX`): each call
 replaces the fixed set, and an empty selection frees every atom. A PSF's IMOVE

@@ -435,10 +435,13 @@ APOCHARMM_C_API apo_status apo_charmm_context_set_box_dimensions(
 /**
  * @brief Sets the random seed used for generated velocities.
  *
+ * The context's velocity generator restarts from the seed, so setting the same
+ * seed again repeats the assignments that followed it.
+ *
  * @param[in,out] context Borrowed non-NULL context handle.
  * @param[in] seed Unsigned 64-bit dimensionless seed.
  *
- * @retval APO_STATUS_OK The seed was stored.
+ * @retval APO_STATUS_OK The seed was stored and the generator restarted.
  * @retval APO_STATUS_INVALID_ARGUMENT The context handle or native object is
  * NULL.
  */
@@ -741,7 +744,7 @@ APOCHARMM_C_API apo_status apo_charmm_context_get_box_dimensions(
     const apo_charmm_context *context);
 
 /**
- * @brief Returns the random seed.
+ * @brief Returns the seed that the velocity generator last started from.
  *
  * @param[out] seed Non-NULL output pointer receiving the unsigned 64-bit seed.
  * @param[in] context Borrowed non-NULL context handle.
@@ -937,6 +940,10 @@ APOCHARMM_C_API apo_status apo_charmm_context_get_force_manager(
 
 /**
  * @brief Assigns sampled velocities at a temperature.
+ *
+ * Successive calls continue the context's random sequence, which
+ * @ref apo_charmm_context_set_random_seed restarts. An attached integrator
+ * starts its next run from the new velocities.
  *
  * @param[in,out] context Borrowed non-NULL context handle.
  * @param[in] temperature Sampling temperature in kelvin. It must be finite and

@@ -50,7 +50,7 @@ struct RestartSnapshot;
  * **Pressure.** A step that computes the pressure uses the kinetic tensor of
  * its two half-step displacements, before any thermostat or barostat
  * correction, the force virial at `x(n)`, and the virial of the constraint
- * forces. A run that starts from an initialized integrator reports the
+ * forces. A run that starts right after a start-up reports the
  * state of the start-up displacements; a run that continues earlier steps
  * rebuilds the displacement before the last one from the velocities.
  *
@@ -158,6 +158,13 @@ protected:
    * then rebuilds the neighbor list.
    */
   void resetNeighborList(void) override;
+
+  /**
+   * @brief Rebuilds only the start-up displacements from the context, so that
+   * the thermostat, barostat, and random-number state of the derived
+   * integrators continue.
+   */
+  void computeStartUpState(void) override;
 
   /**
    * @brief Computes the kinetic energies and the high-frequency terms of the
