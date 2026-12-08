@@ -7,6 +7,7 @@ on:
     paths:
       - "CMakeLists.txt"
       - "docs/**"
+      - "examples/**"
       - "include/**"
       - "src/**"
       - "capi/**"
@@ -17,6 +18,7 @@ on:
     paths:
       - "CMakeLists.txt"
       - "docs/**"
+      - "examples/**"
       - "include/**"
       - "src/**"
       - "capi/**"
