@@ -9,8 +9,8 @@ the working unit tests (cf. run_tests.sh) can be used for performing molecular
 dynamics simulations. The Python API is under active development, and some
 apoCHARMM features may not yet be available through Python.
 
-The API and subsystem documentation is available from the
-[apoCHARMM documentation site](https://jeg7.github.io/apocharmm/).
+The [apoCHARMM documentation site](https://jeg7.github.io/apocharmm/) has
+worked examples, a user guide, the API reference, and developer documentation.
 
 Any work that uses apoCHARMM should cite the following publication:
 
@@ -200,8 +200,8 @@ test suite:
 ./run_tests.sh
 ```
 
-Example scripts of how to perform simple tasks in apoCHARMM can be found in the
-[example directory](example).
+Example scripts for common tasks are in the [example directory](examples). The
+Examples section of the documentation site explains each one.
 
 ## Getting Help, Feature Requests, and Contributing
 
