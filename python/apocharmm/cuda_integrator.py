@@ -260,10 +260,11 @@ class CudaIntegrator(_ApoObject):
     The temperature and pressure methods apply to every concrete integrator. A
     step computes the pressure only when the pressure frequency selects it or a
     subscriber that reports after it needs the pressure; the Langevin piston
-    computes it in every step, and a run that such a subscriber starts also
-    computes the pressure of its starting state. The pressure getters report
-    the latest computed values and raise `ApoCharmmError` with native status
-    `APO_STATUS_NOT_INITIALIZED` when no pressure exists.
+    computes it in every step and at every run start that has none, and a run
+    that such a subscriber starts also computes the pressure of its starting
+    state. The pressure getters report the latest computed values and raise
+    `ApoCharmmError` with native status `APO_STATUS_NOT_INITIALIZED` when no
+    pressure exists.
 
     @anchor python_cuda_integrator
     @see cuda_integrators
@@ -443,11 +444,14 @@ class CudaIntegrator(_ApoObject):
         """
         @brief Sets the center-of-mass-removal interval.
 
-        A step whose completed-step count before it is a multiple of `frequency`
-        removes the net translation along x, y, and z, or along x only under
-        P21, restarts the running temperature averages, and resets a
-        Nose-Hoover heat bath. No motion is removed while atoms are fixed, while
-        a harmonic restraint holds atoms in place, or for Langevin dynamics.
+        A leapfrog step whose completed-step count after it is a multiple of
+        `frequency`, and a velocity Verlet step whose count before it is (the
+        first step of a trajectory included), remove the net translation along
+        x, y, and z, or along x only under P21, restart the running
+        temperature averages, and reset a Nose-Hoover heat bath; a leapfrog
+        start-up also removes the net translation from the velocities. No
+        motion is removed while atoms are fixed, while a harmonic restraint
+        holds atoms in place, or for Langevin dynamics.
 
         @param[in] frequency Non-negative `int` number of steps that fits a
         signed 32-bit C `int`; zero, the default, turns removal off. Every
@@ -474,7 +478,7 @@ class CudaIntegrator(_ApoObject):
         """
         @brief Sets the interval of the steps that always compute the pressure.
 
-        A step computes the pressure when the completed-step count before it is
+        A step computes the pressure when the completed-step count after it is
         a multiple of `frequency`, in addition to the steps whose reporting
         subscribers need it. The Langevin piston computes the pressure in every
         step regardless of this value.
@@ -1063,15 +1067,16 @@ class CudaIntegrator(_ApoObject):
         context's crystal type. Integration history and RNG state are rebuilt;
         the completed-step counter, friction, RNG seed/sequence, reference
         temperature/pressure, Nose-Hoover mass, and atomic velocities are
-        retained, except that with holonomic constraints the start-up
-        constrains the coordinates and recomputes the velocities from the
-        constrained start-up displacements. The latest pressure is dropped,
-        and a Nose-Hoover heat bath starts at rest. When the piston layout
-        changes, piston storage is rebuilt with zero masses, and the piston
-        history and the averages are reset; set the new-layout masses
-        afterward.
-        Reinitializing an unchanged type preserves the selected masses and
-        friction. Use `initializeFromRestartFile()` to resume an exact restart.
+        retained, except that a leapfrog start-up first removes from the
+        velocities the net motion that dynamics removes and, with holonomic
+        constraints, the start-up constrains the coordinates and recomputes
+        the velocities from the constrained start-up displacements. The latest
+        pressure is dropped, and a Nose-Hoover heat bath starts at rest. When
+        the piston layout changes, piston storage is rebuilt with zero masses,
+        and the piston history and the averages are reset; set the new-layout
+        masses afterward. Reinitializing an unchanged type preserves the
+        selected masses and friction. Use `initializeFromRestartFile()` to
+        resume an exact restart.
         @warning Initialization is not transactional. Serialize it with other
         operations on this integrator and its context.
         """

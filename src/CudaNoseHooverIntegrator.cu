@@ -222,35 +222,11 @@ void CudaNoseHooverIntegrator::propagateOneStepImpl(void) {
   constexpr int numThreads = 256;
   const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
 
-  this->prepareStep();
-  const bool pressureDue = this->computeStepForces();
-  const bool energiesDue = this->areEnergiesDueAfterStep();
-
+  // The step moves the atoms by the displacement that the step before it, or
+  // the start-up, computed, and corrects the displacement and the coordinates
+  // with the heat bath.
+  this->applyCoordsDelta();
   m_NoseHooverThermostat.saveOldState();
-
-  this->updatePositions();
-
-  if (m_UsingHolonomicConstraints) {
-    // JEG250506: Need sync here, otherwise race condition? I don't get it
-    // either...
-    cudaCheck(cudaStreamSynchronize(*m_Stream));
-
-    this->applyHolonomicConstraints(pressureDue);
-    this->updateCoordsDeltaAfterHolonomicConstraint(m_CoordsDelta);
-  }
-
-  // The pressure uses the step's displacement before the heat bath corrects it.
-  if (pressureDue)
-    this->computeStepPressure();
-
-  // The temperature that the step reports and averages also comes from the
-  // uncorrected displacement and its velocities, which the first pass of the
-  // heat bath uses.
-  this->computeOnStepVelocities();
-  this->computeKineticEnergies(m_KineticEnergyEstimators, m_CoordsDelta,
-                               m_CoordsDeltaOld);
-  this->updateHighFrequencyTerms(energiesDue);
-  this->updateAverageTemperature();
 
   copy_DtoD_async<double4>(m_CoordsDelta.getDeviceArray().data(),
                            m_CoordsDeltaPredicted.getDeviceArray().data(),
@@ -293,17 +269,47 @@ void CudaNoseHooverIntegrator::propagateOneStepImpl(void) {
                                           referenceKineticEnergy,
                                           m_UsingLegacyTemperature, m_TimeStep);
 
-  // The energies of the extended system use the bath position of the step
-  // start, which then advances.
+  // The energies of the extended system use the potential energy of the
+  // coordinates that the correction starts from, which the high-frequency terms
+  // keep when the step before, or the run start, computed it, and the bath
+  // position, which then advances.
   cudaCheckLaunch(UpdateCrystalEnergiesKernel<<<1, 32, 0, *m_Stream>>>(
       m_CrystalEnergies.getDeviceArray().data(),
       m_KineticEnergyEstimatorsPredicted.getDeviceArray().data(),
-      m_Context->getPotentialEnergy().getDeviceArray().data(),
+      m_HighFrequencyTerms.getDeviceArray().data() + 5,
       m_NoseHooverThermostat.getMass().getDeviceArray().data(),
       m_NoseHooverThermostat.getPosition().getDeviceArray().data(),
       m_NoseHooverThermostat.getVelocity().getDeviceArray().data(),
-      referenceKineticEnergy, energiesDue));
+      referenceKineticEnergy, m_HasPotentialEnergyOld));
   m_NoseHooverThermostat.updatePosition(m_TimeStep);
+
+  this->prepareStep();
+  const bool pressureDue = this->computeStepForces();
+  const bool energiesDue = this->areEnergiesDueAfterStep();
+
+  this->updatePositions();
+
+  if (m_UsingHolonomicConstraints) {
+    // JEG250506: Need sync here, otherwise race condition? I don't get it
+    // either...
+    cudaCheck(cudaStreamSynchronize(*m_Stream));
+
+    this->applyHolonomicConstraints(pressureDue);
+    this->updateCoordsDeltaAfterHolonomicConstraint(m_CoordsDelta);
+  }
+
+  // The pressure uses the step's displacement before the heat bath corrects it.
+  if (pressureDue)
+    this->computeStepPressure();
+
+  // The temperature that the step reports and averages also comes from the
+  // uncorrected displacement and its velocities, which the first pass of the
+  // next step's heat bath uses.
+  this->computeOnStepVelocities();
+  this->computeKineticEnergies(m_KineticEnergyEstimators, m_CoordsDelta,
+                               m_CoordsDeltaOld);
+  this->updateHighFrequencyTerms(energiesDue);
+  this->updateAverageTemperature();
 
   this->finishStep();
 

@@ -133,10 +133,11 @@ apo_cuda_nose_hoover_integrator_get_thermostat_position(
 /**
  * @brief Returns the conserved energy of the extended system.
  *
- * @param[out] energy Non-`NULL` output receiving the
- * potential and corrected on-step kinetic energies of the atoms plus the
- * potential and kinetic energies of the heat bath, in kcal/mol, of the
- * latest step that computed the energies; zero before such a step.
+ * @param[out] energy Non-`NULL` output receiving the potential and corrected
+ * on-step kinetic energies of the atoms plus the potential and kinetic energies
+ * of the heat bath, in kcal/mol, at the coordinates that the latest correction
+ * started from. The correction at the start of a step computes it when the step
+ * before computed the energies; zero before such a step.
  * @param[in] integrator Borrowed live handle.
  *
  * @retval APO_STATUS_OK `*energy` was written.

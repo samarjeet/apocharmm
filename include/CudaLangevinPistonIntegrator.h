@@ -31,22 +31,27 @@
  * @ref CudaLangevinPistonBarostat holds the one to three crystal degrees of
  * freedom and one Philox RNG state per degree of freedom. The piston masses
  * are zero until `setPistonMass()` sets them, which keeps the box at its
- * starting size. The integrator computes the pressure in every step. That
- * pressure, from the step's two half-step displacements before the piston
- * corrects the new one, drives the piston and is the pressure the integrator
- * reports and averages; the temperature it reports also comes from the
- * uncorrected displacement.
+ * starting size. The integrator computes the pressure in every step and at
+ * every run start that has none. A step's pressure, from its two half-step
+ * displacements before the piston corrects the new one, is the pressure the
+ * integrator reports and averages; the temperature it reports also comes
+ * from the uncorrected displacement. That pressure, or the run start's for
+ * the first step, drives the piston at the start of the next step, which
+ * corrects the displacement, moves the atoms by it, and scales the box
+ * before it evaluates the forces.
  *
- * After the correction, a step computes the energies of the extended system:
- * the potential energy of the piston, the reference pressure times the
- * volume minus the target surface tension times the area of the cell, plus
- * the potential energy of the heat bath, `2 K_ref` times its position; the
- * temperature of the piston's kinetic energy; and the conserved total
- * energy, the potential and corrected on-step kinetic energies of the atoms
+ * After the correction, and before the box changes, a step computes the
+ * energies of the extended system: the potential energy of the piston, the
+ * reference pressure times the volume minus the target surface tension times
+ * the area of the cell, plus the potential energy of the heat bath, `2 K_ref`
+ * times its position; the temperature of the piston's kinetic energy; and the
+ * conserved total energy, the potential energy and the corrected on-step
+ * kinetic energy of the atoms at the coordinates the correction starts from,
  * plus the potential and kinetic energies of the piston and the bath.
  * Without the heat bath, the total also has a high-frequency correction from
- * the kinetic energies of the atoms and the piston at the latest half steps
- * and the potential energy of the step before.
+ * the kinetic energies of the atoms and the piston at the half steps around
+ * those coordinates and the potential energies of those coordinates and of
+ * the ones before them.
  *
  * Select a supported @ref CRYSTAL on @ref CharmmContext before attaching it.
  * Attachment derives and allocates piston state from the context crystal.
@@ -581,8 +586,11 @@ public:
    *
    * @return The potential and corrected on-step kinetic energies of the atoms
    * plus the potential and kinetic energies of the piston and the heat bath,
-   * with the high-frequency correction when the bath is off, in kcal/mol, of
-   * the latest step that computed it; zero before such a step.
+   * with the high-frequency correction when the bath is off, in kcal/mol, at
+   * the coordinates that the latest correction started from. The correction
+   * at the start of a step computes it when the step before computed the
+   * energies and, with the bath off, the step before that too; zero before
+   * such a step.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
    * fails.
@@ -648,13 +656,13 @@ protected:
    * factors. The scalar Nose-Hoover mass, reference settings, friction
    * coefficient, seed, and RNG sequence position are preserved. RNG states
    * and particle displacement history are rebuilt from current state.
-   * Particle velocities are retained, except that with holonomic constraints
-   * the leapfrog start-up recomputes them from the constrained start-up
-   * displacements. Configure crystal-sized masses after this call.
-   * Reinitializing the same layout preserves configured masses, friction,
-   * the piston displacements, and the averages. A failed layout rebuild
-   * invalidates the derived piston-size marker, so state access remains
-   * blocked until a subsequent initialization succeeds; a failed
+   * Particle velocities are retained, except that the leapfrog start-up
+   * removes their net motion and, with holonomic constraints, recomputes them
+   * from the constrained start-up displacements. Configure crystal-sized
+   * masses after this call. Reinitializing the same layout preserves configured
+   * masses, friction, the piston displacements, and the averages. A failed
+   * layout rebuild invalidates the derived piston-size marker, so state access
+   * remains blocked until a subsequent initialization succeeds; a failed
    * reinitialization of the current layout leaves it usable.
    */
   void initializeImpl(void) override;
@@ -677,8 +685,9 @@ protected:
   void removeCenterOfMassMotion(void) override;
 
   /**
-   * @brief Computes the state a run starts from and, for a new trajectory,
-   * the estimates of the extended-system energies before the start.
+   * @brief Computes the state a run starts from, with its pressure when no
+   * pressure is known, and, for a new trajectory, the estimates of the
+   * extended-system energies before the start.
    *
    * @param[in] energiesNeeded Whether a starting subscriber needs energies.
    * @param[in] pressureNeeded Whether a starting subscriber needs the
@@ -700,11 +709,25 @@ protected:
 
   /**
    * @brief Reports that every step computes the pressure, which drives the
-   * piston.
+   * piston in the next step.
    *
    * @return `true`.
    */
   bool isPressureDueAfterStep(void) const override;
+
+  /**
+   * @brief Reports whether the step in progress needs the energies.
+   *
+   * Without the heat bath, the extended-system total that a report shows has
+   * a high-frequency correction, which the correction at the start of the
+   * reported step computes from the energies of the two steps before that
+   * step, so the step two before a report also needs them.
+   *
+   * @return `true` when the base rule selects the step or, without the heat
+   * bath, when a subscriber that needs energies reports after the step two
+   * after it.
+   */
+  bool areEnergiesDueAfterStep(void) const override;
 
   /**
    * @brief Returns the integrator name recorded in apoCHARMM restart files.
@@ -782,9 +805,10 @@ protected:
    *
    * Elements 0 to 2 are the conserved total energy and the potential energy
    * in kcal/mol and the piston temperature in kelvin; elements 3 and 4 the
-   * kinetic energies of the atoms and the piston at the latest and the
-   * previous later half steps; element 5 the potential energy of the atoms
-   * and the piston at the latest step that computed the energies.
+   * kinetic energies of the atoms and the piston at the later half steps of
+   * the latest two corrections; element 5 the potential energy of the atoms
+   * and the piston at the coordinates that the latest correction with
+   * computed energies started from.
    */
   CudaContainer<double> m_CrystalEnergies;
 

@@ -155,11 +155,11 @@ public:
    *
    * The constraint force on atom `i` is
    * `m_i (x_i - r_i - u_i) / beta`, where `x_i` is the constrained
-   * position, `r_i` the position at the start of the step, `u_i` the
+   * position, `r_i` the position the constraints start from, `u_i` the
    * displacement the step took before the constraints, and `beta` the step's
    * force factor. The virial sums `r_i f_i`.
    *
-   * @param[in] coordsRef Positions at the start of the step, in angstroms.
+   * @param[in] coordsRef Positions the constraints start from, in angstroms.
    * @param[in] coordsCharges Constrained positions, in angstroms.
    * @param[in] coordsDelta Unconstrained displacements of the step.
    * @param[in] velMass Records whose `w` component is the inverse mass.

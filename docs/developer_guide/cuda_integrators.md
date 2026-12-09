@@ -353,11 +353,31 @@ an override of `resizeAtomArrays()`, which attachment and initialization call
 before the concrete hook. An integrator overrides `computeRunStartState()` to
 compute the state a run starts from: the starting kinetic energies and
 high-frequency terms, and the energies and the pressure when a starting
-subscriber needs them. One that needs the pressure in every step overrides
-`isPressureDueAfterStep()`. The Langevin thermostat replaces only the leapfrog
+subscriber needs them; the piston also computes the pressure when none is
+known, because its first correction needs it. One that needs the pressure in
+every step overrides `isPressureDueAfterStep()`, and one whose reports need
+the energies of more steps overrides `areEnergiesDueAfterStep()`, as the piston
+without its heat bath does. The Langevin thermostat replaces only the leapfrog
 position update and its factors; Nose-Hoover and the piston replace the step and
 reuse the leapfrog helpers. Velocity Verlet derives from the base directly and
 implements its own start-up, step, restart, and starting state.
+
+A leapfrog step starts with `applyCoordsDelta()`, which saves the coordinates
+in `m_CoordsRef` and moves the atoms by `m_CoordsDelta`, the displacement that
+the step before it or the start-up computed. Nose-Hoover and the piston then
+correct that displacement, and the coordinates with it, in their
+predictor-corrector loop, and the piston scales the box. `prepareStep()` copies
+the displacement into `m_CoordsDeltaOld`, updates the single-precision
+coordinates, updates the images and the neighbor list when they are due,
+applies a center-of-mass step when the completed-step count after the step
+selects it, and saves the coordinates in `m_CoordsRef`. The step evaluates the
+forces there, computes the new `m_CoordsDelta`, constrains it, and computes the
+on-step velocities, kinetic energies, and pressure of those coordinates.
+`finishStep()` puts the coordinates back to `m_CoordsRef`, so the reports, the
+DCD frames, and the restart files describe the coordinates the forces were
+evaluated at, and the new displacement waits for the next step. Restart files
+therefore hold `m_CoordsDelta`, and a load rebuilds `m_CoordsDeltaOld` from the
+velocities.
 
 The base records the context's
 `CharmmContext::getCoordinatesVelocitiesRevision()` at attachment,
@@ -386,8 +406,9 @@ half-step displacement, the on-step velocity, and the next half-step
 displacement, and every velocity Verlet step from the constrained half-step
 velocity, the on-step velocity, and the next half-step velocity without its
 components along the constraints. Nose-Hoover and the piston update the
-Nose-Hoover extended variable of their heat bath in a predictor-corrector loop.
-The piston path additionally hands the step's pressure to its
+Nose-Hoover extended variable of their heat bath in a predictor-corrector loop
+at the start of the step. The piston path additionally hands the pressure of
+the step before to its
 [CudaLangevinPistonBarostat](@ref CudaLangevinPistonBarostat), which turns it
 into the pressure difference that drives the box degrees of freedom. In every
 pass of the loop the barostat moves them and recomputes that difference, and

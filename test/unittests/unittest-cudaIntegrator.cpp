@@ -846,8 +846,9 @@ TEST_CASE("CudaIntegratorBaseOnDemandEnergiesAndPressure") {
 
     integrator->propagate(5);
 
+    // The completed-step count after a step selects it.
     CHECK((integrator->pressureDue ==
-           std::vector<bool>{true, false, false, true, false}));
+           std::vector<bool>{false, false, true, false, false}));
     CHECK((integrator->energiesDue ==
            std::vector<bool>{false, false, false, false, false}));
     CHECK(integrator->getRunStartPressureCount() == 0);

@@ -258,7 +258,7 @@ TEST_CASE("CudaLeapFrogIntegratorStartsFromCoordinatesSetAfterARun") {
   const std::vector<double4> velocities =
       apo_test::CopyToHost<double4>(ctx2->getVelocitiesInverseMasses());
 
-  // Both runs remove the center-of-mass motion on their first step.
+  // Both runs start without net motion and remove it again in their last step.
   auto integrator1 = CreateIntegrator(ctx1);
   auto integrator2 = CreateIntegrator(ctx2);
   integrator1->setRemoveCenterOfMassFrequency(NUM_STEPS);
@@ -300,10 +300,11 @@ TEST_CASE("CudaLeapFrogIntegratorRemovesNetMotionFromNewVelocities") {
   ctx->setVelocities(translation);
   integrator->propagate(1);
 
-  // The on-step kinetic energy holds only what the constraints leave.
+  // The run's first step moves the atoms from rest, so the on-step kinetic
+  // energy holds only what one step of the forces gives.
   const std::vector<double> kineticEnergies =
       apo_test::CopyToHost<double>(integrator->getKineticEnergyEstimators());
-  CHECK(kineticEnergies[1] < 0.01 * thermalKineticEnergies[1]);
+  CHECK(kineticEnergies[1] < 0.1 * thermalKineticEnergies[1]);
 
   const std::vector<double4> velocities =
       apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
@@ -317,8 +318,39 @@ TEST_CASE("CudaLeapFrogIntegratorRemovesNetMotionFromNewVelocities") {
     totalMass += mass;
   }
 
-  // The center-of-mass velocity is compared through its square.
+  // The particle-mesh Ewald forces do not sum exactly to zero, so that step
+  // leaves a net momentum, which stays far below the translation's.
+  const double limit = 1.0e-3 * translation[0] * totalMass;
+  for (const double component : momentum)
+    CHECK(component * component < limit * limit);
+}
+
+TEST_CASE("CudaLeapFrogIntegratorStartUpRemovesNetMotion") {
+  auto ctx = CreateContext("waterbox.psf", "waterbox.crd", true);
+
+  // Velocities that are a pure translation lose all of it in the start-up
+  // that attaching the context runs.
+  std::vector<double> translation(
+      static_cast<std::size_t>(3 * ctx->getNumAtoms()), 0.0);
+  for (std::size_t i = 0; i < translation.size(); i += 3)
+    translation[i] = 0.01;
+  ctx->setVelocities(translation);
+  auto integrator = CreateIntegrator(ctx);
+
+  const std::vector<double4> velocities =
+      apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses());
+  double momentum[3] = {0.0, 0.0, 0.0};
+  double totalMass = 0.0;
+  for (const double4 &velocity : velocities) {
+    const double mass = 1.0 / velocity.w;
+    momentum[0] += mass * velocity.x;
+    momentum[1] += mass * velocity.y;
+    momentum[2] += mass * velocity.z;
+    totalMass += mass;
+  }
+
   const double limit = NET_VELOCITY_TOLERANCE * totalMass;
   for (const double component : momentum)
     CHECK(component * component < limit * limit);
+  CHECK(integrator->getTotNumSteps() == 0ULL);
 }

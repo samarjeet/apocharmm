@@ -37,16 +37,16 @@
  * initialization, restart, and one-step hooks.
  *
  * **Temperature.** Every step computes four kinetic-energy estimates after
- * the holonomic constraints and the on-step velocities, before any
- * Nose-Hoover or piston correction. Element 0 is the three-point estimator,
- * the mean of the kinetic energies of the two half-step velocities and the
- * on-step velocity, element 1 the on-step estimator, and elements 2 and 3
- * the kinetic energies of the earlier and the later half-step velocities,
- * which for the leapfrog integrators are the half-step displacements over
- * the time step. The three-point estimator is the default, a deliberate
- * difference from CHARMM, which reports the on-step value to keep its
- * legacy output; `useLegacyTemperature(true)` selects the on-step one.
- * Temperatures use the integrator's degrees of freedom
+ * the holonomic constraints and the on-step velocities, before the Nose-Hoover
+ * or piston correction of the new displacement, which the next step makes.
+ * Element 0 is the three-point estimator, the mean of the kinetic energies of
+ * the two half-step velocities and the on-step velocity, element 1 the on-step
+ * estimator, and elements 2 and 3 the kinetic energies of the earlier and the
+ * later half-step velocities, which for the leapfrog integrators are the
+ * half-step displacements over the time step. The three-point estimator is the
+ * default, a deliberate difference from CHARMM, which reports the on-step value
+ * to keep its legacy output; `useLegacyTemperature(true)` selects the on-step
+ * one. Temperatures use the integrator's degrees of freedom
  * (`getNumDegreesOfFreedom()`). The running averages cover every step since
  * the last reset, center-of-mass step, or start from changed coordinates or
  * velocities.
@@ -63,29 +63,33 @@
  * screw axis leaves net motion along y and z free. It removes none while
  * atoms are fixed, while a force holds the system in place
  * (`ForceManager::anchorsSystem()`), or for Langevin dynamics. The degrees
- * of freedom are the context's count minus the removed motions. A removal
- * subtracts the mass-weighted mean of the latest displacements, or of the
- * velocities for velocity Verlet, and continues the trajectory; CHARMM
- * instead restarts its dynamics after each removal, a deliberate
+ * of freedom are the context's count minus the removed motions. A leapfrog
+ * removal subtracts the mass-weighted mean of the displacements into the
+ * current coordinates before the step computes the next ones, and every
+ * leapfrog start-up first subtracts the mean velocity; velocity Verlet
+ * subtracts the mean velocity. The trajectory continues after a removal;
+ * CHARMM instead restarts its dynamics after each removal, a deliberate
  * difference.
  *
  * **Pressure.** A step computes the pressure only when it is needed: when the
  * pressure frequency set by `setPressureFrequency()` selects the step, or when
  * a subscriber that reports after the step declares that it needs the
  * pressure (`Subscriber::needsPressure()`). `CudaLangevinPistonIntegrator`
- * computes it in every step, and a run that a subscriber needing the pressure
- * starts also computes the pressure of its starting state. A step that does
- * not compute the pressure costs nothing extra. The pressure averages
- * therefore cover only the steps that computed the pressure, while CHARMM
- * computes it in every step. The pressure getters return the latest computed
- * values and throw when no pressure has been computed since the last
- * initialization, restart load, or start from changed coordinates or
+ * computes it in every step and at every run start that has none, and a run
+ * that a subscriber needing the pressure starts also computes the pressure of
+ * its starting state. A step that does not compute the pressure costs nothing
+ * extra. The pressure averages therefore cover only the steps that computed the
+ * pressure, while CHARMM computes it in every step. The pressure getters return
+ * the latest computed values and throw when no pressure has been computed since
+ * the last initialization, restart load, or start from changed coordinates or
  * velocities.
  *
  * Energies are computed in the same way: for a step whose reporting
  * subscribers need them (`Subscriber::needsEnergies()`) and for the step
  * before it, whose energy the high-frequency correction of the report uses,
- * or for every step while an energy-change tolerance is set.
+ * or for every step while an energy-change tolerance is set. The Langevin
+ * piston without its heat bath also computes them one step earlier, for the
+ * correction of its extended-system total.
  *
  * **Timing.** `propagate()` measures the wall time of each call and of
  * its subscriber callbacks with @ref Timer objects, reading the clocks
@@ -241,10 +245,13 @@ public:
   /**
    * @brief Sets the center-of-mass-removal interval.
    *
-   * A step whose completed-step count before it is a multiple of `freq`
-   * removes the net translation that the integrator's rules remove (see the
-   * class description), restarts the running temperature averages, and
-   * resets a Nose-Hoover heat bath, even when the rules remove nothing.
+   * A leapfrog step whose completed-step count after it is a multiple of
+   * `freq`, and a velocity Verlet step whose count before it is (the first
+   * step of a trajectory included), remove the net translation that the
+   * integrator's rules remove (see the class description), restart the
+   * running temperature averages, and reset a Nose-Hoover heat bath, even
+   * when the rules remove nothing; a leapfrog start-up also removes the net
+   * translation from the velocities.
    *
    * @param[in] freq Non-negative, dimensionless number of steps; zero, the
    * default, turns removal off. Every integrator except Langevin dynamics
@@ -259,7 +266,7 @@ public:
   /**
    * @brief Sets the interval of the steps that always compute the pressure.
    *
-   * A step computes the pressure when the completed-step count before it is a
+   * A step computes the pressure when the completed-step count after it is a
    * multiple of `freq`, in addition to the steps whose reporting subscribers
    * need it. `CudaLangevinPistonIntegrator` computes the pressure in every
    * step regardless of this value.
@@ -1027,6 +1034,20 @@ protected:
   virtual bool isPressureDueAfterStep(void) const;
 
   /**
+   * @brief Reports whether the step in progress needs the energies.
+   *
+   * A concrete step asks before it computes forces, so a subscriber reports
+   * the energies of the step it follows.
+   *
+   * Integrators whose reports need the energies of an earlier step, such as
+   * the Langevin piston without its heat bath, override this method.
+   *
+   * @return `true` when a subscriber that needs energies reports after this
+   * step or after the next one, or while an energy-change tolerance is set.
+   */
+  virtual bool areEnergiesDueAfterStep(void) const;
+
+  /**
    * @brief Reports whether the integrator runs Langevin dynamics.
    *
    * The random and friction forces of Langevin dynamics act on every atom
@@ -1088,11 +1109,16 @@ protected:
    * @brief Applies a center-of-mass step when the interval selects it.
    *
    * The step in progress is selected when the center-of-mass interval is
-   * positive and the completed-step count is a multiple of it. The method
-   * calls `removeCenterOfMassMotion()` and restarts the running temperature
+   * positive and `completedSteps` is a multiple of it. The method calls
+   * `removeCenterOfMassMotion()` and restarts the running temperature
    * averages.
+   *
+   * @param[in] completedSteps Completed-step count that the interval tests:
+   * the count after the step for the leapfrog integrators and the count before
+   * it for velocity Verlet.
    */
-  void removeCenterOfMassMotionIfDue(void);
+  void
+  removeCenterOfMassMotionIfDue(const unsigned long long int completedSteps);
 
   /**
    * @brief Subtracts the mass-weighted mean of a per-atom quantity along the
@@ -1111,15 +1137,17 @@ protected:
   void subtractCenterOfMassMotion(CudaContainer<double4> &values);
 
   /**
-   * @brief Reports whether the step in progress needs the energies.
+   * @brief Reports whether subscriber `i` reports after a coming step.
    *
-   * A concrete step asks before it computes forces, so a subscriber reports
-   * the energies of the step it follows.
-   *
-   * @return `true` when a subscriber that needs energies reports after this
-   * step or after the next one, or while an energy-change tolerance is set.
+   * @param[in] i Index into @ref m_Subscribers.
+   * @param[in] stepsAhead One for the step in progress, two for the step
+   * after it, and so on.
+   * @return `true` when the subscriber has a run origin and a positive
+   * interval, and that step completes a multiple of the interval since the
+   * origin.
    */
-  bool areEnergiesDueAfterStep(void) const;
+  bool isSubscriberDueAfterStep(const std::size_t i,
+                                const unsigned long long int stepsAhead) const;
 
   /**
    * @brief Adds the latest kinetic-energy estimators to the temperature
@@ -1159,21 +1187,19 @@ protected:
    * @ref m_KineticEnergyEstimators, the potential energy when it was computed,
    * and the work of the forces over one step in element 6 of
    * @ref m_HighFrequencyTerms. The kinetic and potential energies of the steps
-   * before the start that are not known yet are estimated from that work.
-   * When no history is known, the method then fills the history that the
-   * run's first step needs.
+   * before the start are estimated from that work: the latest step, if any,
+   * ends at the starting state, so the history holds none of them. When no
+   * history is known, the method then fills the kinetic energies that the
+   * run's first step needs. A computed potential energy of the starting state
+   * is kept as the one of the step before the first step.
    *
    * @param[in] energiesComputed Whether the potential energy of the starting
    * state was computed.
-   * @param[in] repeatsStartingState Whether the starting displacements are
-   * the start-up ones, around the starting coordinates, which the run's
-   * first step evaluates again; otherwise the first step follows them.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
    * fails.
    */
-  void computeRunStartHighFrequencyTerms(const bool energiesComputed,
-                                         const bool repeatsStartingState);
+  void computeRunStartHighFrequencyTerms(const bool energiesComputed);
 
   /**
    * @brief Copies the double-precision coordinates to the single-precision
@@ -1227,19 +1253,6 @@ protected:
   wrapCurrentPropagatedStep(const unsigned long long int propagatedStep);
 
 private:
-  /**
-   * @brief Reports whether subscriber `i` reports after a coming step.
-   *
-   * @param[in] i Index into @ref m_Subscribers.
-   * @param[in] stepsAhead One for the step in progress, two for the step
-   * after it.
-   * @return `true` when the subscriber has a run origin and a positive
-   * interval, and that step completes a multiple of the interval since the
-   * origin.
-   */
-  bool isSubscriberDueAfterStep(const std::size_t i,
-                                const unsigned long long int stepsAhead) const;
-
   /**
    * @brief Rejects access to a pressure that has not been computed.
    *
@@ -1325,9 +1338,10 @@ protected:
    * @brief Stores the reference coordinates of the holonomic constraints.
    *
    * The container has one `double4` record per context atom. A step copies
-   * the positions it starts from here; the constraint corrections act along
-   * the bond vectors of these coordinates. Kernels use the `x`, `y`, and `z`
-   * components in angstroms.
+   * here the coordinates its constraints start from, which for the leapfrog
+   * integrators are the ones it evaluates the forces at; the constraint
+   * corrections act along the bond vectors of these coordinates. Kernels use
+   * the `x`, `y`, and `z` components in angstroms.
    */
   CudaContainer<double4> m_CoordsRef;
 

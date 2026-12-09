@@ -541,6 +541,14 @@ void CudaIntegrator::propagate(const int numSteps) {
           runStartPressureNeeded || subscriber->needsPressure();
     }
   }
+
+  // After a start-up or a restart load, no step has computed the energy of the
+  // starting state, which the first steps of the run use as the energy of the
+  // step before them. A subscriber that reports after one of those steps needs
+  // it.
+  if (!m_HasKineticEnergyHistory && this->areEnergiesDueAfterStep())
+    runStartEnergiesNeeded = true;
+
   this->computeRunStartState(runStartEnergiesNeeded, runStartPressureNeeded);
 
   for (const auto &subscriber : m_Subscribers) {
@@ -748,8 +756,10 @@ void CudaIntegrator::computeRunStartState(const bool energiesNeeded,
 }
 
 bool CudaIntegrator::isPressureDueAfterStep(void) const {
+  // A frequency selects the steps whose completed-step count after them is a
+  // multiple of it, which are the steps that reports show.
   if (m_PressureFrequency > 0 &&
-      m_TotNumSteps %
+      (m_TotNumSteps + 1ULL) %
               static_cast<unsigned long long int>(m_PressureFrequency) ==
           0ULL) {
     return true;
@@ -862,10 +872,11 @@ void CudaIntegrator::updateNeighborListIfDue(void) {
   return;
 }
 
-void CudaIntegrator::removeCenterOfMassMotionIfDue(void) {
+void CudaIntegrator::removeCenterOfMassMotionIfDue(
+    const unsigned long long int completedSteps) {
   if (m_RemoveCenterOfMassFrequency == 0 ||
-      m_TotNumSteps % static_cast<unsigned long long int>(
-                          m_RemoveCenterOfMassFrequency) !=
+      completedSteps % static_cast<unsigned long long int>(
+                           m_RemoveCenterOfMassFrequency) !=
           0ULL) {
     return;
   }
@@ -1078,8 +1089,7 @@ __global__ static void RunStartHighFrequencyTermsKernel(
     double *__restrict__ highFrequencyTerms,
     const double *__restrict__ kineticEnergyEstimators,
     const double *__restrict__ potentialEnergy, const bool energiesComputed,
-    const bool hasKineticEnergyHistory, const bool hasPotentialEnergyOld,
-    const bool repeatsStartingState) {
+    const bool hasKineticEnergyHistory) {
   if (threadIdx.x == 0) {
     const double onStepKineticEnergy = kineticEnergyEstimators[1];
     const double earlierKineticEnergy = kineticEnergyEstimators[2];
@@ -1087,18 +1097,15 @@ __global__ static void RunStartHighFrequencyTermsKernel(
     const double work = highFrequencyTerms[6];
 
     // The work of the forces over one step estimates the energies of the steps
-    // before the start that are not known yet.
-    const double kineticEnergyOld2 = hasKineticEnergyHistory
-                                         ? highFrequencyTerms[4]
-                                         : earlierKineticEnergy + work;
+    // before the start. The history holds none of them: the latest step, if
+    // any, ends at the starting state.
+    const double kineticEnergyOld2 = earlierKineticEnergy + work;
 
     highFrequencyTerms[0] = 0.5 * (laterKineticEnergy + earlierKineticEnergy);
 
-    double potentialEnergyOld = 0.0;
     if (energiesComputed) {
       const double energy = *potentialEnergy;
-      potentialEnergyOld =
-          hasPotentialEnergyOld ? highFrequencyTerms[5] : energy - work;
+      const double potentialEnergyOld = energy - work;
       highFrequencyTerms[1] = (earlierKineticEnergy - onStepKineticEnergy +
                                potentialEnergyOld - energy) /
                                   3.0 +
@@ -1107,39 +1114,30 @@ __global__ static void RunStartHighFrequencyTermsKernel(
           energy + onStepKineticEnergy + highFrequencyTerms[1];
     }
 
-    // The first step of the run evaluates the start-up displacements again or
-    // follows the starting ones, and needs the history of that step.
+    // The first step of the run follows the starting state. It needs the
+    // kinetic energies of that state when no step came before, and a computed
+    // potential energy of that state is the one of the step before it.
     if (!hasKineticEnergyHistory) {
-      if (repeatsStartingState) {
-        highFrequencyTerms[3] = earlierKineticEnergy;
-        highFrequencyTerms[4] = kineticEnergyOld2;
-        if (energiesComputed)
-          highFrequencyTerms[5] = potentialEnergyOld;
-      } else {
-        highFrequencyTerms[3] = laterKineticEnergy;
-        highFrequencyTerms[4] = earlierKineticEnergy;
-        if (energiesComputed)
-          highFrequencyTerms[5] = *potentialEnergy;
-      }
+      highFrequencyTerms[3] = laterKineticEnergy;
+      highFrequencyTerms[4] = earlierKineticEnergy;
     }
+    if (energiesComputed)
+      highFrequencyTerms[5] = *potentialEnergy;
   }
 
   return;
 }
 
 void CudaIntegrator::computeRunStartHighFrequencyTerms(
-    const bool energiesComputed, const bool repeatsStartingState) {
+    const bool energiesComputed) {
   cudaCheckLaunch(RunStartHighFrequencyTermsKernel<<<1, 32, 0, *m_Stream>>>(
       m_HighFrequencyTerms.getDeviceArray().data(),
       m_KineticEnergyEstimators.getDeviceArray().data(),
       m_Context->getPotentialEnergy().getDeviceArray().data(), energiesComputed,
-      m_HasKineticEnergyHistory, m_HasPotentialEnergyOld,
-      repeatsStartingState));
+      m_HasKineticEnergyHistory));
 
-  if (!m_HasKineticEnergyHistory) {
-    m_HasKineticEnergyHistory = true;
-    m_HasPotentialEnergyOld = energiesComputed;
-  }
+  m_HasKineticEnergyHistory = true;
+  m_HasPotentialEnergyOld = m_HasPotentialEnergyOld || energiesComputed;
 
   return;
 }

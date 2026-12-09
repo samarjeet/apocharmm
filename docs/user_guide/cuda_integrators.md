@@ -135,11 +135,12 @@ initialization failure also blocks state access until initialization succeeds.
 After a type change, call `initialize()` on the attached piston integrator,
 then set the masses of the new one-, two-, or three-axis layout, which start at
 zero; friction only needs setting again when the next phase needs a new
-coefficient. The completed-step counter and the particle velocities
-survive the transition (with holonomic constraints, the start-up recomputes the
-velocities from its constrained displacements), but this begins a newly
-initialized phase, not an exact continuation of the previous piston history,
-and restart import/export must wait until reinitialization has completed.
+coefficient. The completed-step counter and the particle velocities survive the
+transition (the start-up removes their net motion and, with holonomic
+constraints, recomputes them from its constrained displacements), but this
+begins a newly initialized phase, not an exact continuation of the previous
+piston history, and restart import/export must wait until reinitialization has
+completed.
 
 A successful restart import also clears the run origin of every attached
 subscriber, so the next `propagate()` begins a new CHARMM-style run at the
@@ -161,7 +162,8 @@ heat bath, the piston, and the random-number state continue; velocity Verlet
 repeats its start-up. The high-frequency terms and the temperature averages
 start again and the latest pressure is forgotten, while the completed-step
 counter continues and subscribers keep their run origins. `initialize()`, by
-contrast, resets the Nose-Hoover heat bath and removes no net motion.
+contrast, resets the Nose-Hoover heat bath and, for velocity Verlet, removes no
+net motion.
 
 `setTimeStep()` changes only the stored time step. It does not rebuild an
 existing holonomic-constraint setup or recalculate every derived coefficient
@@ -194,7 +196,8 @@ unit is documented for the extended-variable position that
 `getThermostatPosition()` returns.
 
 Every step computes four kinetic energies after the holonomic constraints and
-the on-step velocities, before any Nose-Hoover or piston correction:
+the on-step velocities, before the Nose-Hoover or piston correction of the new
+displacement, which the next step makes:
 
 - the three-point estimator, the mean of the kinetic energies of the two
   half-step velocities and the on-step velocity;
@@ -260,37 +263,36 @@ piston maintains one state per active crystal degree of freedom.
 
 The pressure is computed on demand. A step computes it when the pressure
 frequency set by `setPressureFrequency()` selects the step, that is, when the
-completed-step count before the step is a multiple of a nonzero frequency, or
+completed-step count after the step is a multiple of a nonzero frequency, or
 when a subscriber that reports after the step needs it. The default frequency of
 zero computes the pressure only for subscribers. A DYNA report needs both the
 energies and the pressure, while DCD and restart reports need neither, so they
 add no energy or virial evaluation to the steps they follow.
-`CudaLangevinPistonIntegrator` computes the pressure in every step because its
-barostat uses it.
+`CudaLangevinPistonIntegrator` computes the pressure in every step, and at every
+run start that has none, because its barostat uses it in the next step.
 
 A step's pressure tensor is `P = (K + W) / V`, converted to atmospheres, where
 `V` is the box volume. `K = (1/2) sum_i m_i (u_i u_i + u'_i u'_i) / dt^2` is the
 mean of the kinetic tensors of the step's two half-step displacements `u` and
 `u'`, as in CHARMM's leapfrog pressure (`PRSINT`), rather than the tensor of the
 on-step velocities. `W` is the internal virial: the force virial plus the
-virial of the holonomic-constraint forces, both taken at the positions the step
-starts from. An atom's constraint force is its mass times the displacement that
-the constraints added, divided by the step's force factor. The scalar pressure
-is a third of the trace. Velocity Verlet builds `K` from the on-step velocities
-and takes both virials at the positions its step moves to, as its section below
-describes.
+virial of the holonomic-constraint forces, both taken at the coordinates that
+the step reports. An atom's constraint force is its mass times the displacement
+that the constraints added, divided by the step's force factor. The scalar
+pressure is a third of the trace. Velocity Verlet builds `K` from the on-step
+velocities, as its section below describes.
 
 When a subscriber that needs the pressure starts a run, the integrator also
 computes the pressure of the starting state, which no step has computed. A
 leapfrog integrator computes it from the forces at the current coordinates and
 two half-step displacements. Right after initialization, or after a start from
 changed coordinates or velocities, these are the start-up displacements around
-the current coordinates. For a continuing trajectory they
-are the displacement into the current coordinates and the one before it, rebuilt
-from the velocities. The constraint virial comes from the difference between the
-later displacement and the one that the forces predict from the earlier one.
-Velocity Verlet's starting pressure is described in its section below. This
-pressure does not enter the averages.
+the current coordinates. For a continuing trajectory they are the displacement
+into the current coordinates and the one to the next coordinates; a restart
+load rebuilds the first from the velocities. The constraint virial comes from
+the difference between the later displacement and the one that the forces
+predict from the earlier one. Velocity Verlet's starting pressure is described
+in its section below. This pressure does not enter the averages.
 
 The pressure getters return the latest computed tensor and scalar, and fail
 with `APO_STATUS_NOT_INITIALIZED` when no pressure has been computed since the
@@ -352,19 +354,20 @@ leaves the constraint virial out of its velocity Verlet pressure; apoCHARMM
 includes it, as its leapfrog integrators do. The pressure of the starting state
 uses the context's velocities and the forces at the current coordinates, and
 the constraint forces of the step that ended at those coordinates, even when the
-velocities came from a file. A pressure frequency selects the
-same steps as for the other integrators, so velocity Verlet samples the states
-one step later.
+velocities came from a file. A pressure frequency selects the same steps as for
+the other integrators.
 
 Restart files use CHARMM's velocity Verlet layout, with `LDYNA=-1`: the current
 coordinates, the on-step velocities, and the coordinates before the last step.
 Velocity Verlet loads the coordinates and the velocities of a file in either
-layout, so it can continue from a leapfrog file, whose velocities belong to the
-step before its coordinates. A CHARMM file with `JHSTRT=0` repeats the start-up
-from the loaded state. A file that another apoCHARMM integrator wrote is
-rejected, and the leapfrog integrators reject velocity Verlet files. Fixed atoms
-stay in place because their forces and velocities are zero, and a center-of-mass
-step subtracts the mass-weighted mean velocity.
+layout, so it can continue from a CHARMM leapfrog file, whose on-step velocities
+`v` and displacement to the next coordinates `u` give the displacement into the
+current ones, `2 dt v - u` as for constant-energy leapfrog dynamics. A CHARMM
+file with `JHSTRT=0` repeats the start-up from the loaded state. A file that
+another apoCHARMM integrator wrote is rejected, and the leapfrog integrators
+reject velocity Verlet files. Fixed atoms stay in place because their forces and
+velocities are zero, and a center-of-mass step subtracts the mass-weighted mean
+velocity.
 
 ## Langevin Piston
 
@@ -378,18 +381,23 @@ tension. The target is `setSurfaceTension()`, in dyne per centimeter and zero by
 default, times `setNumSurfaces()`, two by default for the two leaflets of a
 membrane.
 
-After its correction, every step computes the energies of the extended system.
-`getCrystalPotentialEnergy()` is the reference pressure times the volume minus
-the target surface tension times the area of the cell, plus `2 K_ref` times the
-heat-bath position; `getCrystalTemperature()` is the temperature of the
-piston's kinetic energy; and `getCrystalTotalEnergy()` is the conserved total,
-the potential and corrected on-step kinetic energies of the atoms plus the
+Every piston step starts by correcting the displacement that the step before it
+computed and by computing the energies of the extended system, with the volume
+the step starts from; the correction moves the atoms and scales the box before
+the step evaluates the forces. `getCrystalPotentialEnergy()` is the reference
+pressure times the volume minus the target surface tension times the area of the
+cell, plus `2 K_ref` times the heat-bath position; `getCrystalTemperature()` is
+the temperature of the piston's kinetic energy; and `getCrystalTotalEnergy()` is
+the conserved total, the potential energy and the corrected on-step kinetic
+energy of the atoms at the coordinates the correction starts from, plus the
 potential and kinetic energies of the piston and the bath. Without the heat
-bath, the total also has a high-frequency correction.
-`CudaNoseHooverIntegrator` reports the heat-bath terms alone through the same
-getters, without the piston temperature. A piston step that produces a
-non-finite or non-positive box fails with `APO_STATUS_RUNTIME_ERROR` and
-reports the step, the new box, the box the step started from, and the pressure.
+bath, the total also has a high-frequency correction, which uses the energies of
+the two steps before the step, so the piston then also computes the energies two
+steps before a report that needs them. `CudaNoseHooverIntegrator` reports the
+heat-bath terms alone through the same getters, without the piston temperature.
+A piston step that produces a non-finite or non-positive box fails with
+`APO_STATUS_RUNTIME_ERROR` and reports the step, the new box, the box the step
+started from, and the pressure.
 
 ## Behavior and Limitations
 
@@ -399,6 +407,13 @@ run origin of any subscriber that does not have one yet, and announces the
 starting step and requested length to each subscriber. The cumulative step
 count advances only after a concrete step returns successfully. A failing step
 can still have partly modified the state.
+
+A leapfrog step first moves the atoms by the displacement that the step before
+it, or the start-up, computed, then evaluates the forces at the new coordinates
+and computes the next displacement. What a step reports, its DYNA block
+included, belongs to the coordinates it ends with, except the extended-system
+energies and the piston temperature, which the Nose-Hoover or piston correction
+at the start of the step computes for the coordinates the step started from.
 
 The schedule reads each subscriber's reporting interval whenever it checks, so a
 `setReportFrequency()` after subscription takes effect at the next step. A
@@ -432,16 +447,19 @@ has moved by more than half the buffer between the cutoff and `ctofnb` since the
 last rebuild. The test needs a buffer of at least 1 angstrom, and `propagate()`
 rejects a smaller one. An image update always rebuilds the list.
 
-A step whose completed-step count before it is a multiple of the center-of-mass
-interval, the first step of a trajectory included, removes the net translation
-along X, Y, and Z, or along X only under P21, whose screw axis leaves the net
-motion along Y and Z free. It removes none while atoms are fixed, while a force
-holds the system in place, as a `HarmonicRestraintForce` with a nonzero force
-constant does, or for Langevin dynamics, and the degrees of freedom keep the
-motions that are not removed. A removal subtracts the mass-weighted mean of the
-latest displacements, or of the velocities for velocity Verlet, restarts the
-running temperature averages, and resets the Nose-Hoover heat bath; CHARMM
-instead restarts its dynamics after each removal, a deliberate difference. The
+A leapfrog step whose completed-step count after it is a multiple of the
+center-of-mass interval removes the net translation along X, Y, and Z, or along
+X only under P21, whose screw axis leaves the net motion along Y and Z free,
+from the displacement into its coordinates before it computes the next one, and
+every leapfrog start-up first removes it from the velocities. A velocity Verlet
+step whose completed-step count before it is a multiple of the interval, the
+first step of a trajectory included, removes it from the velocities. No motion
+is removed while atoms are fixed, while a force holds the system in place, as a
+`HarmonicRestraintForce` with a nonzero force constant does, or for Langevin
+dynamics, and the degrees of freedom keep the motions that are not removed. A
+removal restarts the running temperature averages and resets the Nose-Hoover
+heat bath; CHARMM instead restarts its dynamics after each removal, a
+deliberate difference. The
 forces of particle-mesh Ewald do not sum exactly to zero, so `propagate()`
 rejects a zero interval for every integrator except the Langevin thermostat.
 

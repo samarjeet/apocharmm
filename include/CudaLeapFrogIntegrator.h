@@ -25,38 +25,42 @@ struct RestartSnapshot;
 /**
  * @brief Propagates constant-energy dynamics with the leapfrog integrator.
  *
- * A step evaluates the forces at the coordinates `x(n)`, advances them by the
- * half-step displacement `u(n+1/2) = alpha u(n-1/2) - beta g(n) / m`, where
- * `g` is the energy gradient, applies the holonomic constraints to the new
- * coordinates, and recomputes the displacement from the constrained ones. The
- * on-step velocity `v(n) = gamma (u(n+1/2) + u(n-1/2))` then lags the
- * coordinates by one step. For constant-energy dynamics `alpha = 1`,
- * `beta = dt^2`, and `gamma = 1 / (2 dt)`; derived integrators supply their own
- * factors.
+ * A step first moves the atoms by the half-step displacement `u(n-1/2)` that
+ * the step before it computed, to the coordinates `x(n)`, and evaluates the
+ * forces there. It then computes the next half-step displacement
+ * `u(n+1/2) = alpha u(n-1/2) - beta g(n) / m`, where `g` is the energy
+ * gradient, applies the holonomic constraints to `x(n) + u(n+1/2)`, and
+ * recomputes the displacement from the constrained coordinates. The on-step
+ * velocity `v(n) = gamma (u(n+1/2) + u(n-1/2))` belongs to `x(n)`, so
+ * everything a step reports belongs to the coordinates it ends with, and the
+ * next step moves the atoms by `u(n+1/2)`. For constant-energy dynamics
+ * `alpha = 1`, `beta = dt^2`, and `gamma = 1 / (2 dt)`; derived integrators
+ * supply their own factors.
  *
- * **Start-up.** Initialization constrains the starting coordinates and builds
- * the two displacements around them from a Taylor expansion of the
+ * **Start-up.** Initialization removes from the velocities the net motion
+ * that the integrator removes, constrains the starting coordinates, and
+ * builds the two displacements around them from a Taylor expansion of the
  * velocities and forces, to which Langevin dynamics first adds a draw of its
  * random forces. With holonomic constraints, both displacements are
  * constrained and the velocities are recomputed from them, so the starting
  * velocities satisfy the constraints, and the virial of the constraint forces
- * is kept for the pressure of the starting state.
+ * is kept for the pressure of the starting state. The first step moves the
+ * atoms by the forward displacement.
  *
  * **Temperature.** Every step computes its kinetic energies after the
- * constraints and the on-step velocities, before any thermostat or barostat
- * correction, and adds them to the temperature averages and the
- * high-frequency terms.
+ * constraints and the on-step velocities, before the thermostat or barostat
+ * correction of the new displacement, which the next step makes, and adds
+ * them to the temperature averages and the high-frequency terms.
  *
  * **Pressure.** A step that computes the pressure uses the kinetic tensor of
- * its two half-step displacements, before any thermostat or barostat
- * correction, the force virial at `x(n)`, and the virial of the constraint
- * forces. A run that starts right after a start-up reports the
- * state of the start-up displacements; a run that continues earlier steps
- * rebuilds the displacement before the last one from the velocities.
+ * its two half-step displacements, before that correction, the force virial
+ * at `x(n)`, and the virial of the constraint forces. A run start reports the
+ * state of the current coordinates from the two displacements around them.
  *
  * **Restart.** Restart files use CHARMM's leapfrog layout: the current
- * coordinates, the on-step velocities, and the displacement into the current
- * coordinates. A load rejects a file in the velocity Verlet layout.
+ * coordinates, the on-step velocities, and the displacement to the next
+ * coordinates. A load rebuilds the displacement into the current coordinates
+ * from the velocities and rejects a file in the velocity Verlet layout.
  *
  * **P21 symmetry.** Moving a molecule back into the primary cell of a P21
  * lattice also rotates it by 180 degrees about the x axis, so its
@@ -91,7 +95,8 @@ public:
   const char *getIntegratorName(void) const override;
 
   /**
-   * @brief Returns the half-step displacements of the latest step.
+   * @brief Returns the displacements to the next coordinates, which the next
+   * step applies.
    *
    * @return Borrowed const alias to one `double4` record per context atom
    * whose host values are refreshed from the device. Components `x`, `y`, and
@@ -120,7 +125,8 @@ public:
 
 protected:
   /**
-   * @brief Constrains the starting coordinates and builds the displacements.
+   * @brief Removes the net motion from the velocities, constrains the starting
+   * coordinates, and builds the displacements around them.
    */
   void initializeImpl(void) override;
 
@@ -170,12 +176,12 @@ protected:
    * @brief Computes the kinetic energies and the high-frequency terms of the
    * state a run starts from, and its energies and pressure when asked.
    *
-   * A run that continues earlier steps computes nothing unless a starting
-   * subscriber needs energies or the pressure.
+   * A run that continues earlier steps computes nothing unless energies or
+   * the pressure are asked for.
    *
    * @param[in] energiesNeeded Whether a starting subscriber needs energies.
-   * @param[in] pressureNeeded Whether a starting subscriber needs the
-   * pressure.
+   * @param[in] pressureNeeded Whether to compute the pressure of the starting
+   * state.
    */
   void computeRunStartState(const bool energiesNeeded,
                             const bool pressureNeeded) override;
@@ -212,10 +218,13 @@ protected:
   virtual std::string getRestartKind(void) const;
 
   /**
-   * @brief Advances the coordinates by the step's unconstrained displacement.
+   * @brief Computes the step's unconstrained displacement to the next
+   * coordinates and adds it to the coordinates, where the holonomic
+   * constraints correct it.
    *
    * The base implementation applies the leapfrog update with the integrator's
-   * factors. Fixed atoms do not move.
+   * factors. Fixed atoms do not move. `finishStep()` puts the coordinates
+   * back.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
    * fails.
@@ -271,9 +280,27 @@ protected:
 
 protected:
   /**
-   * @brief Starts a step: updates the images and the neighbor list when they
-   * are due, applies a center-of-mass step when it is due, and saves the
-   * starting coordinates as the constraint reference.
+   * @brief Starts a step by moving the atoms by @ref m_CoordsDelta, the
+   * displacement that the step before it or the start-up computed.
+   *
+   * Saves the coordinates before the move in @ref CudaIntegrator::m_CoordsRef,
+   * from which a Nose-Hoover or piston correction of the displacement moves the
+   * atoms again.
+   *
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the launch
+   * fails.
+   */
+  void applyCoordsDelta(void);
+
+  /**
+   * @brief Prepares the force evaluation of a step at the coordinates that the
+   * step has moved the atoms to.
+   *
+   * Makes the displacement that moved the atoms the one into the current
+   * coordinates, updates the single-precision coordinates, updates the images
+   * and the neighbor list when they are due, applies a center-of-mass step
+   * when the completed-step count after the step selects it, and saves the
+   * coordinates as the constraint reference.
    */
   void prepareStep(void);
 
@@ -335,13 +362,14 @@ protected:
   void computeStepPressure(void);
 
   /**
-   * @brief Finishes a step: updates the single-precision coordinates, makes
-   * the step's displacement the previous one, and synchronizes the stream.
+   * @brief Finishes a step: puts the coordinates back to the ones the step
+   * evaluated, which its reports describe, and synchronizes the stream. The
+   * step's displacement stays in @ref m_CoordsDelta for the next step.
    */
   void finishStep(void);
 
 protected:
-  /** @brief Stores the latest half-step displacements in angstroms. */
+  /** @brief Stores the displacements to the next coordinates in angstroms. */
   CudaContainer<double4> m_CoordsDelta;
 
   /** @brief Stores the displacements into the current coordinates. */

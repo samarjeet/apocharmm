@@ -308,9 +308,9 @@ RestartSnapshot ReadRestartFile(const std::filesystem::path &path,
                                      "EPRSA,EPRS2A", context);
 
   // Per-atom records, (3D22.15) each. CHARMM's call site passes the current
-  // coordinates as XOLD and, as X, the displacement into them for the leapfrog
-  // layout or the coordinates before the last step for the velocity Verlet
-  // layout.
+  // coordinates as XOLD and, as X, the displacement to the next coordinates for
+  // the leapfrog layout or the coordinates before the last step for the
+  // velocity Verlet layout.
   const std::size_t numAtoms = static_cast<std::size_t>(snapshot.numAtoms);
 
   apo::get_expected_line(lineNumber, input, " !XOLD, YOLD, ZOLD", context);

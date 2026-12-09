@@ -29,16 +29,18 @@
  * completed-step count times the time step, in picoseconds.
  *
  * A block holds the values that the integrator computed in the step just
- * completed. The leapfrog integrators, `CudaLeapFrogIntegrator` and the
- * integrators derived from it, evaluate forces at the coordinates a step
- * starts from, so their block `N` shows the potential energy, kinetic energy,
- * and pressure of step `N - 1`, where CHARMM's line `N` shows step `N`.
- * `CudaVelocityVerletIntegrator` evaluates them at the coordinates a step
- * ends at, so its block `N` shows step `N`. The kinetic energy and the
- * temperature are those of the estimator the integrator reports
- * (`CudaIntegrator::usingLegacyTemperature()`), and the total energy is their
- * sum with the potential energy. `GRMS` is the root mean square of the force
- * components over the integrator's degrees of freedom, and for velocity
+ * completed, at the coordinates that step ends with: the leapfrog
+ * integrators, `CudaLeapFrogIntegrator` and the integrators derived from it,
+ * move the atoms first and then evaluate the forces, and
+ * `CudaVelocityVerletIntegrator` evaluates them after it moves the atoms, so
+ * block `N` shows step `N`. The extended-system energies and the piston
+ * temperature of the `XTLE>` line are the exception: for the Nose-Hoover and
+ * Langevin piston integrators, the correction at the start of the step
+ * computes them for the coordinates the step started from. The kinetic
+ * energy and the temperature are those of the estimator the integrator
+ * reports (`CudaIntegrator::usingLegacyTemperature()`), and the total energy is
+ * their sum with the potential energy. `GRMS` is the root mean square of the
+ * force components over the integrator's degrees of freedom, and for velocity
  * Verlet over three times the number of free atoms, as CHARMM computes it.
  *
  * Restraints appear in CHARMM's lines: CONS HARM and RESD under `CONSTR>`,

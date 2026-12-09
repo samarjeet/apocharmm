@@ -112,10 +112,11 @@ DCD output requires valid box dimensions but does not require a configured
 crystal label.
 
 Apart from the steps that its pressure frequency selects and the Langevin
-piston's pressure in every step, an integrator computes the energies and the
-pressure only in the steps that a subscriber needing them reports.
-`DynaSubscriber` needs both, while `DcdSubscriber` and `RestartSubscriber`
-need neither.
+piston's pressure in every step and at every run start that has none, an
+integrator computes the pressure only in the steps that a subscriber needing it
+reports, and the energies in those steps and in the one or two steps before
+each, whose energies the reported corrections use. `DynaSubscriber` needs both,
+while `DcdSubscriber` and `RestartSubscriber` need neither.
 
 ## Data and Units
 
@@ -151,7 +152,7 @@ extension whenever the marker is present. Quantities include:
 | Box lengths | Three diagonal lengths in X, Y, Z order | Angstrom |
 | `XOLD, YOLD, ZOLD` | One double-precision XYZ row per atom | Angstrom |
 | `VX, VY, VZ` | One double-precision velocity row per atom | Angstrom per AKMA time unit |
-| `X, Y, Z` | One XYZ row per atom: the displacement into the current coordinates (leapfrog) or the coordinates before the last step (velocity Verlet) | Angstrom |
+| `X, Y, Z` | One XYZ row per atom: the displacement to the next coordinates (leapfrog) or the coordinates before the last step (velocity Verlet) | Angstrom |
 | Average temperature | One scalar | Kelvin |
 | Atom, step, and degree-of-freedom fields | Scalar integer fields | Dimensionless |
 | Standard scalar seed | D22.15 real field | Dimensionless |
@@ -160,7 +161,13 @@ extension whenever the marker is present. Quantities include:
 The header's `LDYNA` is 1 for the leapfrog integrators and -1 for velocity
 Verlet, which writes CHARMM's velocity Verlet layout. The leapfrog integrators
 load only leapfrog files; velocity Verlet loads its own files and the
-coordinates and velocities of CHARMM files in either layout.
+coordinates and velocities of CHARMM files in either layout. Leapfrog files
+that earlier versions of apoCHARMM wrote hold the displacement into the current
+coordinates and the velocities of the step before them. They load like the
+files written now, so the first step of the continued run moves the atoms by
+the last displacement of the run that wrote the file, without the change that
+the forces at the file's coordinates make, and the trajectory goes on from
+there.
 
 Restart Nose-Hoover and Langevin-piston velocity/force state retains the
 integrators' native CHARMM-compatible AKMA units. Numeric fields use D22.15
@@ -175,7 +182,7 @@ imports start a fresh stream from the caller's configured apoCHARMM seed. A
 CHARMM restart written with `JHSTRT=0` (for example at the end of an
 equilibration run whose last step rescaled velocities) is resumed as CHARMM
 resumes it, through the start that uses velocities and forces (`IGVOPT=2`): the
-leapfrog integrators regenerate the previous displacement, and velocity Verlet
+leapfrog integrators regenerate both displacements, and velocity Verlet
 repeats its own start-up. CHARMM's `NDEGF` is not required to match the context,
 because CHARMM itself recomputes it after reading a restart; files written by
 apoCHARMM must still match.
@@ -195,11 +202,11 @@ apoCHARMM must still match.
   frequencies are rejected; `NSAVV` remains zero because velocity trajectories
   are not written.
 - DYNA output has CHARMM's `PRINTE` layout. A block shows the values the
-  integrator computed in the step just completed. The Langevin thermostat,
-  Nose-Hoover, Langevin piston, and leapfrog integrators evaluate forces before
-  they move the atoms, so their block `N` shows step `N - 1`, where CHARMM's
-  line `N` shows step `N`. Velocity Verlet evaluates them after it moves the
-  atoms, so its block `N` shows step `N`. The step-0 block of a run evaluates
+  integrator computed in the step just completed, at the coordinates that step
+  ends with, except the `XTLE>` values described below, so block `N` shows
+  step `N`: the leapfrog integrators move the atoms first and then evaluate the
+  forces, and velocity Verlet evaluates them after it moves the atoms. The
+  step-0 block of a run evaluates
   its energies at the starting coordinates and shows the pressure that the
   integrator computes for the starting state when the run starts. The kinetic
   energy and the temperature are those of the estimator the integrator reports.
@@ -209,8 +216,10 @@ apoCHARMM must still match.
   force components over the degrees of freedom, and for velocity Verlet over
   three components per free atom, as CHARMM's velocity Verlet computes it.
   `CudaNoseHooverIntegrator` and the Langevin piston also fill the
-  extended-system energies of the `XTLE>` line, and only the piston adds the
-  piston temperature, the surface tension, and the crystal lines. DYNA output
+  extended-system energies of the `XTLE>` line, to which the piston adds its
+  temperature; the correction at the start of the step computes these for the
+  coordinates the step started from. Only the piston adds the surface tension
+  and the crystal lines. DYNA output
   requires `CudaLeapFrogIntegrator`, an integrator derived from it, or
   `CudaVelocityVerletIntegrator`.
 - A `DynaSubscriber` constructed with `path=None`, the default, writes its

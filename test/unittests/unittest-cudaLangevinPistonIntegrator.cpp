@@ -994,9 +994,26 @@ TEST_CASE("CudaLangevinPistonIntegratorReinitializesChangedCrystalPhase") {
   apo_test::CheckVectorsClose<double>(
       apo_test::CopyToHost<double>(integrator->getPistonMass()),
       std::vector<double>(3, 0.0), 0.0);
+  // The start-up removes the net motion that the two steps left in the
+  // velocities.
+  std::vector<double4> expectedVelocities = velocities;
+  double momentum[3] = {0.0, 0.0, 0.0};
+  double totalMass = 0.0;
+  for (const double4 &velocity : velocities) {
+    const double mass = 1.0 / velocity.w;
+    momentum[0] += mass * velocity.x;
+    momentum[1] += mass * velocity.y;
+    momentum[2] += mass * velocity.z;
+    totalMass += mass;
+  }
+  for (double4 &velocity : expectedVelocities) {
+    velocity.x -= momentum[0] / totalMass;
+    velocity.y -= momentum[1] / totalMass;
+    velocity.z -= momentum[2] / totalMass;
+  }
   apo_test::CheckVectorsClose<double4>(
       apo_test::CopyToHost<double4>(ctx->getVelocitiesInverseMasses()),
-      velocities, 0.0);
+      expectedVelocities, 0.0);
   CHECK(integrator->getTotNumSteps() == completedSteps);
   CHECK(integrator->getRngSequencePos() == sequence);
   CHECK(integrator->getPistonRngSeed() == seed);

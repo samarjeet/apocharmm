@@ -73,13 +73,14 @@ class DynaSubscriber(Subscriber):
     of the starting state. It then writes one block after every reporting
     interval of the run. A run starts with the first propagation after
     subscription or after a restart load. Each block holds the values the
-    integrator computed in the step just completed; for the leapfrog
-    integrators, `CudaLeapFrogIntegrator` and the three derived from it, these
-    describe the step before the one in the step column, and for
-    `CudaVelocityVerletIntegrator` the step in it. Restraints appear in CHARMM's
-    lines, and fields that apoCHARMM does not compute print as zero. Every block
-    has the internal pressure, `VIRI`, and `VIRKe`; only the Langevin piston
-    adds the surface tension and the crystal-parameter lines.
+    integrator computed in the step just completed, which describe the
+    coordinates of the step in the step column, except the extended-system
+    energies and the piston temperature of the `XTLE>` line, which for the
+    Nose-Hoover and Langevin piston integrators describe those of the step
+    before. Restraints appear in CHARMM's lines, and fields that apoCHARMM does
+    not compute print as zero. Every block has the internal pressure, `VIRI`,
+    and `VIRKe`; only the Langevin piston adds the surface tension and the
+    crystal-parameter lines.
 
     The wrapper owns the concrete C handle. Its `subscriber_handle` property is
     a borrowed view into that handle. Use the object as a context manager or

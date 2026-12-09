@@ -136,8 +136,11 @@ void CudaVelocityVerletIntegrator::initializeFromRestartFileImpl(
                     "thermostat state of the restart file");
 
   // The velocity Verlet layout holds the coordinates before the last step, and
-  // the leapfrog layout the displacement into the current coordinates.
+  // the leapfrog layout the displacement to the next coordinates. The
+  // displacement into the current coordinates is 2 dt v minus that one, as for
+  // constant-energy leapfrog dynamics.
   const bool holdsOldCoordinates = (snapshot.dynamicsType == -1);
+  const double leapFrogFactor = 2.0 * m_TimeStep;
 
   CudaContainer<double4> &coordinates = m_Context->getCoordinatesChargesDP();
   CudaContainer<double4> &velocities = m_Context->getVelocitiesInverseMasses();
@@ -153,13 +156,16 @@ void CudaVelocityVerletIntegrator::initializeFromRestartFileImpl(
     velocities[i].z = snapshot.velocities[i][2];
     m_CoordsDelta[i].x =
         holdsOldCoordinates ? snapshot.coordinates[i][0] - snapshot.deltas[i][0]
-                            : snapshot.deltas[i][0];
+                            : leapFrogFactor * snapshot.velocities[i][0] -
+                                  snapshot.deltas[i][0];
     m_CoordsDelta[i].y =
         holdsOldCoordinates ? snapshot.coordinates[i][1] - snapshot.deltas[i][1]
-                            : snapshot.deltas[i][1];
+                            : leapFrogFactor * snapshot.velocities[i][1] -
+                                  snapshot.deltas[i][1];
     m_CoordsDelta[i].z =
         holdsOldCoordinates ? snapshot.coordinates[i][2] - snapshot.deltas[i][2]
-                            : snapshot.deltas[i][2];
+                            : leapFrogFactor * snapshot.velocities[i][2] -
+                                  snapshot.deltas[i][2];
   }
 
   m_Context->setBoxDimensions(
@@ -199,7 +205,7 @@ void CudaVelocityVerletIntegrator::propagateOneStepImpl(void) {
   const int numAtoms = m_Context->getNumAtoms();
 
   this->updateNeighborListIfDue();
-  this->removeCenterOfMassMotionIfDue();
+  this->removeCenterOfMassMotionIfDue(m_TotNumSteps);
 
   copy_DtoD_async<double4>(
       m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
@@ -264,7 +270,7 @@ void CudaVelocityVerletIntegrator::computeRunStartState(
     return;
 
   this->computeKineticEnergies(true);
-  this->computeRunStartHighFrequencyTerms(energiesNeeded, false);
+  this->computeRunStartHighFrequencyTerms(energiesNeeded);
 
   if (pressureNeeded)
     this->computePressure();

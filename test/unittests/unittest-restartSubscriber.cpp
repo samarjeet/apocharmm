@@ -643,10 +643,15 @@ TEST_CASE("RestartSubscriberNoseHooverTrajectoryEquivalence") {
   CHECK(integrator3->getNumSteps() == NUM_STEPS);
   CHECK(integrator3->getCurrentPropagatedStep() == NUM_STEPS);
 
-  // The CHARMM !X, Y, Z restart section stores the previous coordinate
-  // displacement. The current displacement is not serialized.
+  // The CHARMM !X, Y, Z restart section stores the displacement to the next
+  // coordinates, and the load rebuilds the one into the current coordinates
+  // from the velocities.
   apo_test::CheckVectorsClose<double4>(
-      "Loaded coordinates delta previous",
+      "Loaded coordinates delta",
+      apo_test::CopyToHost<double4>(integrator2->getCoordsDelta()),
+      apo_test::CopyToHost<double4>(integrator3->getCoordsDelta()), TOLERANCE);
+  apo_test::CheckVectorsClose<double4>(
+      "Rebuilt coordinates delta previous",
       apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaOld()),
       apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaOld()),
       TOLERANCE);
@@ -840,8 +845,7 @@ TEST_CASE("ForeignRestartWithJhstrtZeroRegeneratesDisplacementHistory") {
   REQUIRE(contents.substr(32, 3) == "APO");
   contents.replace(32, 3, "   ");
   // Poison the !X, Y, Z block: only CHARMM's two-step start (IGVOPT=2), which
-  // regenerates the previous displacement from velocities and forces, ignores
-  // it.
+  // regenerates both displacements from velocities and forces, ignores it.
   const std::size_t deltas = contents.find(" !X, Y, Z\n");
   REQUIRE(deltas != std::string::npos);
   contents.erase(contents.find('\n', deltas) + 1);
@@ -860,8 +864,12 @@ TEST_CASE("ForeignRestartWithJhstrtZeroRegeneratesDisplacementHistory") {
   destination->initializeFromRestartFile(path);
   CHECK(destination->getTotNumSteps() == 0ULL);
   CheckCharmmContextStateMatches(sourceContext, destinationContext);
-  // Both integrators regenerate the displacement from the same coordinates
+  // Both integrators regenerate the displacements from the same coordinates
   // and velocities, so the poisoned block must not be visible.
+  apo_test::CheckVectorsClose<double4>(
+      "Regenerated coordinate delta",
+      apo_test::CopyToHost<double4>(destination->getCoordsDelta()),
+      apo_test::CopyToHost<double4>(source->getCoordsDelta()), TOLERANCE);
   apo_test::CheckVectorsClose<double4>(
       "Regenerated coordinate delta previous",
       apo_test::CopyToHost<double4>(destination->getCoordsDeltaOld()),
@@ -1113,10 +1121,15 @@ TEST_CASE("RestartSubscriberLangevinThermostatTrajectoryEquivalence") {
   CHECK(integrator3->getNumSteps() == NUM_STEPS);
   CHECK(integrator3->getCurrentPropagatedStep() == NUM_STEPS);
 
-  // The CHARMM !X, Y, Z restart section stores the previous coordinate
-  // displacement. The current displacement is not serialized.
+  // The CHARMM !X, Y, Z restart section stores the displacement to the next
+  // coordinates, and the load rebuilds the one into the current coordinates
+  // from the velocities.
   apo_test::CheckVectorsClose<double4>(
-      "Loaded coordinates delta previous",
+      "Loaded coordinates delta",
+      apo_test::CopyToHost<double4>(integrator2->getCoordsDelta()),
+      apo_test::CopyToHost<double4>(integrator3->getCoordsDelta()), TOLERANCE);
+  apo_test::CheckVectorsClose<double4>(
+      "Rebuilt coordinates delta previous",
       apo_test::CopyToHost<double4>(integrator2->getCoordsDeltaOld()),
       apo_test::CopyToHost<double4>(integrator3->getCoordsDeltaOld()),
       TOLERANCE);
@@ -1252,7 +1265,9 @@ TEST_CASE("RestartSubscriberWritesTheVelocityVerletLayout") {
 TEST_CASE("RestartSubscriberVelocityVerletReadsLeapfrogFiles") {
   const std::filesystem::path path = "tmpRestartVelocityVerletLeapfrog.rst";
   auto sourceContext = CreateContext(true);
-  auto source = CreateLangevinThermostatIntegrator(sourceContext);
+  auto source = std::make_shared<CudaLeapFrogIntegrator>(TIME_STEP);
+  source->setRemoveCenterOfMassFrequency(1000);
+  source->setCharmmContext(sourceContext);
   source->propagate(NUM_STEPS);
   WriteRestartFile(path, sourceContext, source);
 
@@ -1280,6 +1295,13 @@ TEST_CASE("RestartSubscriberVelocityVerletReadsLeapfrogFiles") {
   CheckCharmmContextStateMatches(sourceContext, destinationContext);
   CHECK(destination->getTotNumSteps() ==
         static_cast<unsigned long long int>(NUM_STEPS));
+
+  // The file's displacement to the next coordinates and its on-step
+  // velocities give the displacement into the current coordinates.
+  apo_test::CheckVectorsClose<double4>(
+      "Coordinates delta",
+      apo_test::CopyToHost<double4>(destination->getCoordsDelta()),
+      apo_test::CopyToHost<double4>(source->getCoordsDeltaOld()), TOLERANCE);
   CHECK_NOTHROW(destination->propagate(1));
 
   apo_test::RemoveIfExists(path);
