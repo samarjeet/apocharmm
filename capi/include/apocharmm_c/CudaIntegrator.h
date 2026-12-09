@@ -45,10 +45,10 @@ extern "C" {
  * The temperature and pressure functions apply to every concrete integrator.
  * A step computes the pressure only when the pressure frequency selects it or
  * a subscriber that reports after it needs the pressure; the Langevin piston
- * computes it in every step, and a run that such a subscriber starts also
- * computes the pressure of its starting state. The pressure getters report
- * the latest computed values and fail with `APO_STATUS_NOT_INITIALIZED` when
- * no pressure exists.
+ * computes it in every step and at every run start that has none, and a run
+ * that such a subscriber starts also computes the pressure of its starting
+ * state. The pressure getters report the latest computed values and fail with
+ * `APO_STATUS_NOT_INITIALIZED` when no pressure exists.
  *
  * Status-returning calls clear the calling thread's previous diagnostic at
  * entry. On failure, call @ref apo_last_error immediately on the same thread.
@@ -161,11 +161,14 @@ APOCHARMM_C_API apo_status apo_cuda_integrator_set_image_update_frequency(
 /**
  * @brief Sets the center-of-mass-removal interval.
  *
- * A step whose completed-step count before it is a multiple of `frequency`
- * removes the net translation along x, y, and z, or along x only under P21,
- * restarts the running temperature averages, and resets a Nose-Hoover heat
- * bath. No motion is removed while atoms are fixed, while a harmonic
- * restraint holds atoms in place, or for Langevin dynamics.
+ * A leapfrog step whose completed-step count after it is a multiple of
+ * `frequency`, and a velocity Verlet step whose count before it is (the first
+ * step of a trajectory included), remove the net translation along x, y, and
+ * z, or along x only under P21, restart the running temperature averages,
+ * and reset a Nose-Hoover heat bath; a leapfrog start-up also removes the net
+ * translation from the velocities. No motion is removed while atoms are
+ * fixed, while a harmonic restraint holds atoms in place, or for Langevin
+ * dynamics.
  *
  * @param[in] integrator Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] frequency Non-negative number of steps; zero, the default, turns
@@ -185,6 +188,10 @@ apo_cuda_integrator_set_remove_center_of_mass_frequency(
 
 /**
  * @brief Sets the interval of the steps that always compute the pressure.
+ *
+ * A step computes the pressure when the completed-step count after it is a
+ * multiple of `frequency`, in addition to the steps whose reporting
+ * subscribers need it.
  *
  * @param[in] integrator Borrowed live base view. The pointer may not be `NULL`.
  * @param[in] frequency Non-negative number of steps. Zero, the default,
@@ -700,14 +707,15 @@ APOCHARMM_C_API apo_status apo_cuda_integrator_get_average_pressure_scalar(
  * crystal type. This rebuilds concrete integration history and RNG state
  * without resetting the completed-step counter, and drops the latest pressure.
  * Friction, RNG seed/sequence, reference temperature/pressure, Nose-Hoover
- * mass, and atomic velocities are retained, except that with holonomic
- * constraints the start-up constrains the coordinates and recomputes the
- * velocities from the constrained start-up displacements. Every
- * initialization puts a Nose-Hoover heat bath at rest. When the piston
- * layout changes, piston storage is rebuilt with zero masses, and the
- * piston history and the averages are reset; set the new-layout masses
- * afterward. Repeating initialization with an unchanged type preserves
- * the selected masses and friction.
+ * mass, and atomic velocities are retained, except that a leapfrog start-up
+ * first removes from the velocities the net motion that dynamics removes and,
+ * with holonomic constraints, the start-up constrains the coordinates and
+ * recomputes the velocities from the constrained start-up displacements. Every
+ * initialization puts a Nose-Hoover heat bath at rest. When the piston layout
+ * changes, piston storage is rebuilt with zero masses, and the piston history
+ * and the averages are reset; set the new-layout masses afterward. Repeating
+ * initialization with an unchanged type preserves the selected masses and
+ * friction.
  * @warning Initialization is not transactional. Serialize it with propagation
  * and other access to the same integrator/context. Do not use this operation to
  * resume an exact restart; use

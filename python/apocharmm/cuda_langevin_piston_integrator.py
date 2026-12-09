@@ -210,7 +210,7 @@ class CudaLangevinPistonIntegrator(CudaLeapFrogIntegrator):
     concrete piston C handle and inherits common context, propagation, restart,
     subscriber, temperature, pressure, and closure operations from
     `CudaIntegrator` through `CudaLeapFrogIntegrator`. The piston computes the
-    pressure in every step.
+    pressure in every step and at every run start that has none.
 
     A compatible context crystal change is allowed between completed propagation
     calls. Then call `initialize()` before using piston state, propagating, or
@@ -790,8 +790,10 @@ class CudaLangevinPistonIntegrator(CudaLeapFrogIntegrator):
         @return A new Python `float` in kcal/mol: the potential and corrected
         on-step kinetic energies of the atoms plus the potential and kinetic
         energies of the piston and the heat bath, with the high-frequency
-        correction when the bath is off, of the latest step that computed it;
-        zero before such a step.
+        correction when the bath is off, at the coordinates that the latest
+        correction started from. The correction at the start of a step
+        computes it when the step before computed the energies and, with the
+        bath off, the step before that too; zero before such a step.
         @throws RuntimeError If the wrapper is closed.
         @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
         transfer failure, or another documented native status.

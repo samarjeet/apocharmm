@@ -92,8 +92,10 @@ pressure of the step they follow, through
 [needsEnergies()](@ref Subscriber::needsEnergies) and
 [needsPressure()](@ref Subscriber::needsPressure). Apart from the steps that
 its pressure frequency selects and the Langevin piston's pressure in every
-step, an integrator computes the energies and the pressure only in the steps
-that such a subscriber reports.
+step and at every run start that has none, an integrator computes the pressure
+only in the steps that such a subscriber reports, and the energies in those
+steps and in the one or two steps before each, whose energies the reported
+corrections use.
 [DynaSubscriber](@ref DynaSubscriber) needs both, while
 [DcdSubscriber](@ref DcdSubscriber) and
 [RestartSubscriber](@ref RestartSubscriber) need neither. A custom subscriber

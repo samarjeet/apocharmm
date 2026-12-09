@@ -206,8 +206,10 @@ class CudaNoseHooverIntegrator(CudaLeapFrogIntegrator):
 
         @return A new Python `float` in kcal/mol: the potential and corrected
         on-step kinetic energies of the atoms plus the potential and kinetic
-        energies of the heat bath, of the latest step that computed the
-        energies; zero before such a step.
+        energies of the heat bath, at the coordinates that the latest
+        correction started from. The correction at the start of a step
+        computes it when the step before computed the energies; zero before
+        such a step.
         @throws RuntimeError If the wrapper has been closed.
         @throws ApoCharmmError With native status `APO_STATUS_CUDA_ERROR` for
         transfer failure, or another documented native status.

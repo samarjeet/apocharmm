@@ -74,9 +74,10 @@
  * **Restart.** Restart files use CHARMM's velocity Verlet layout: the
  * current coordinates, the on-step velocities, and the coordinates before the
  * last step. A load takes the coordinates and the velocities, also from a
- * CHARMM file in the leapfrog layout, whose velocities belong to the step
- * before its coordinates; a file that another apoCHARMM integrator wrote is
- * rejected.
+ * CHARMM file in the leapfrog layout, whose on-step velocities `v` and
+ * displacement to the next coordinates `u` give the displacement into the
+ * current ones, `2 dt v - u` as for constant-energy leapfrog dynamics; a file
+ * that another apoCHARMM integrator wrote is rejected.
  *
  * Fixed atoms do not move: their forces and velocities are zero. A
  * center-of-mass step subtracts the mass-weighted mean velocity along the

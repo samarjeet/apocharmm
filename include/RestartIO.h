@@ -80,7 +80,7 @@ struct RestartSnapshot {
   std::vector<std::array<double, 3>>
       coordinates; // `!XOLD, YOLD, ZOLD` (current coordinates)
   std::vector<std::array<double, 3>> velocities; // `!VX, VY, VZ`
-  // `!X, Y, Z`: the displacement into the current coordinates (LDYNA=1) or the
+  // `!X, Y, Z`: the displacement to the next coordinates (LDYNA=1) or the
   // coordinates before the last step (LDYNA=-1)
   std::vector<std::array<double, 3>> deltas;
 

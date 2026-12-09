@@ -76,9 +76,9 @@ void RestartSubscriber::update(void) {
   APOCHARMM_REQUIRE(m_Integrator != nullptr, ApoCharmmErrorCode::NotInitialized,
                     "RestartSubscriber requires an integrator before update");
 
-  // A restart file records leapfrog state, with the displacement into the
-  // current coordinates, or velocity Verlet state, with the coordinates before
-  // the last step.
+  // A restart file records leapfrog state, with the displacement to the next
+  // coordinates, or velocity Verlet state, with the coordinates before the last
+  // step.
   auto leapfrog =
       std::dynamic_pointer_cast<CudaLeapFrogIntegrator>(m_Integrator);
   auto velocityVerlet =
@@ -210,7 +210,7 @@ void RestartSubscriber::update(void) {
   auto &velocities = m_CharmmContext->getVelocitiesInverseMasses();
   const auto &deltas = (velocityVerlet != nullptr)
                            ? velocityVerlet->getCoordsDelta()
-                           : leapfrog->getCoordsDeltaOld();
+                           : leapfrog->getCoordsDelta();
   APOCHARMM_REQUIRE(coordinates.size() == static_cast<std::size_t>(natom) &&
                         velocities.size() == static_cast<std::size_t>(natom) &&
                         deltas.size() == static_cast<std::size_t>(natom),
@@ -312,8 +312,8 @@ void RestartSubscriber::update(void) {
                                         width, precision);
 
   // Per-atom records, (3D22.15) each. WRIDYN's call site passes the current
-  // coordinates as XOLD and, as X, the leapfrog displacement into them or the
-  // velocity Verlet coordinates before the last step
+  // coordinates as XOLD and, as X, the leapfrog displacement to the next
+  // coordinates or the velocity Verlet coordinates before the last step
   output << "\n !XOLD, YOLD, ZOLD\n";
   for (int i = 0; i < natom; i++) {
     const std::array<double, 3> row{coordinates[i].x, coordinates[i].y,

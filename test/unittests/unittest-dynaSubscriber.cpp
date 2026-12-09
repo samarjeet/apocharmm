@@ -477,6 +477,39 @@ TEST_CASE("DynaSubscriberShowsCurrentEnergiesForEachIntegrator") {
   }
 }
 
+TEST_CASE("DynaSubscriberLeapFrogBlocksShowTheCoordinatesOfTheirStep") {
+  const std::filesystem::path path = "tmpDynaSubscriberStepCoordinates.out";
+  apo_test::RemoveIfExists(path);
+
+  // A leapfrog step moves the atoms first and evaluates the forces at the
+  // coordinates it ends with, so the energy of a block is that of the
+  // coordinates the context holds after the step.
+  auto ctx = CreateContext();
+  auto integrator = std::make_shared<CudaLeapFrogIntegrator>(TIME_STEP);
+  integrator->setRemoveCenterOfMassFrequency(1000);
+  integrator->setCharmmContext(ctx);
+  auto subscriber = std::make_shared<DynaSubscriber>(path, REPORT_FREQUENCY);
+  integrator->subscribe(subscriber);
+  integrator->propagate(REPORT_FREQUENCY);
+  integrator->unsubscribe(subscriber);
+
+  std::vector<std::string> records;
+  for (const std::string &line : ReadLines(path)) {
+    if (line.compare(0, 5, "DYNA>") == 0)
+      records.push_back(line);
+  }
+
+  REQUIRE(records.size() == 2);
+  const std::vector<double> last = ReadValues(records[1], 5);
+  REQUIRE(last.size() == 6);
+
+  ctx->calculateForces(false, true, false);
+  CHECK(last[4] == Approx(apo_test::CopyScalarToHost(ctx->getPotentialEnergy()))
+                       .margin(FIELD_TOLERANCE));
+
+  apo_test::RemoveIfExists(path);
+}
+
 TEST_CASE("DynaSubscriberGradientRmsFollowsTheIntegrator") {
   const std::filesystem::path path = "tmpDynaSubscriberGradientRms.out";
 

@@ -687,41 +687,18 @@ void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
 
   const double volume = m_Context->getVolume();
 
-  this->prepareStep();
-  this->computeStepForces();
-  const bool energiesDue = this->areEnergiesDueAfterStep();
-
+  // The step moves the atoms by the displacement that the step before it, or
+  // the start-up, computed, and corrects the displacement and the coordinates
+  // with the heat bath and with the piston, which the pressure of the
+  // coordinates that step evaluated drives and which also scales the box.
+  this->applyCoordsDelta();
   if (m_UsingNoseHooverThermostat)
     m_NoseHooverThermostat.saveOldState();
-
-  this->updatePositions();
-
-  if (m_UsingHolonomicConstraints) {
-    // JEG260107: Need sync here, otherwise race condition? I don't get it
-    // either...
-    cudaCheck(cudaStreamSynchronize(*m_Stream));
-
-    this->applyHolonomicConstraints(true);
-    this->updateCoordsDeltaAfterHolonomicConstraint(m_CoordsDelta);
-  }
-
-  // The pressure of the step's two half-step displacements, before the piston
-  // corrects the new one, drives the piston and is the reported pressure.
-  this->computeStepPressure();
 
   m_LangevinPistonBarostat.computePressureDifference(
       m_PressureCalculator.getPressureTensor(),
       m_Context->getVelocitiesInverseMasses(), m_CoordsDelta, volume,
       m_TimeStep);
-
-  // The temperature that the step reports and averages also comes from the
-  // uncorrected displacement and its velocities, which the first pass of the
-  // corrector uses.
-  this->computeOnStepVelocities();
-  this->computeKineticEnergies(m_KineticEnergyEstimators, m_CoordsDelta,
-                               m_CoordsDeltaOld);
-  this->updateHighFrequencyTerms(energiesDue);
-  this->updateAverageTemperature();
 
   copy_DtoD_async<double4>(m_CoordsDelta.getDeviceArray().data(),
                            m_CoordsDeltaPredicted.getDeviceArray().data(),
@@ -808,8 +785,10 @@ void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
         m_UsingLegacyTemperature, m_TimeStep);
   }
 
-  // The energies of the extended system use the volume and the bath position of
-  // the step start. The bath position then advances.
+  // The energies of the extended system use the volume, the bath position, and
+  // the potential energy of the coordinates that the correction starts from,
+  // which the high-frequency terms keep when the step before, or the run start,
+  // computed it. The bath position then advances.
   const double surfaceEnergy =
       static_cast<double>(m_LangevinPistonBarostat.getNumSurfaces()) *
       m_LangevinPistonBarostat.getSurfaceTension() *
@@ -819,7 +798,7 @@ void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
       m_CrystalEnergies.getDeviceArray().data(),
       m_KineticEnergyEstimatorsPredicted.getDeviceArray().data(),
       m_HighFrequencyTerms.getDeviceArray().data(),
-      m_Context->getPotentialEnergy().getDeviceArray().data(),
+      m_HighFrequencyTerms.getDeviceArray().data() + 5,
       m_NoseHooverThermostat.getMass().getDeviceArray().data(),
       m_NoseHooverThermostat.getPosition().getDeviceArray().data(),
       m_NoseHooverThermostat.getVelocity().getDeviceArray().data(),
@@ -836,16 +815,14 @@ void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
       startBoxDimensions[0] * startBoxDimensions[1] * startBoxDimensions[2],
       charmm::constants::kBoltz,
       m_LangevinPistonBarostat.usingConstantSurfaceTension(),
-      m_UsingNoseHooverThermostat, energiesDue,
+      m_UsingNoseHooverThermostat, m_HasPotentialEnergyOld,
       m_HasCrystalKineticEnergyHistory, m_HasCrystalPotentialEnergyOld,
       m_TimeStep));
   m_HasCrystalKineticEnergyHistory = true;
-  m_HasCrystalPotentialEnergyOld = energiesDue;
+  m_HasCrystalPotentialEnergyOld = m_HasPotentialEnergyOld;
 
   if (m_UsingNoseHooverThermostat)
     m_NoseHooverThermostat.updatePosition(m_TimeStep);
-
-  this->finishStep();
 
   const CudaContainer<double> &boxDimensions =
       m_LangevinPistonBarostat.getBoxDimensions();
@@ -874,6 +851,37 @@ void CudaLangevinPistonIntegrator::propagateOneStepImpl(void) {
   }
 
   m_Context->setBoxDimensions(boxDimensions.getHostArray());
+
+  this->prepareStep();
+  this->computeStepForces();
+  const bool energiesDue = this->areEnergiesDueAfterStep();
+
+  this->updatePositions();
+
+  if (m_UsingHolonomicConstraints) {
+    // JEG260107: Need sync here, otherwise race condition? I don't get it
+    // either...
+    cudaCheck(cudaStreamSynchronize(*m_Stream));
+
+    this->applyHolonomicConstraints(true);
+    this->updateCoordsDeltaAfterHolonomicConstraint(m_CoordsDelta);
+  }
+
+  // The pressure of the step's two half-step displacements, before the piston
+  // corrects the new one, drives the piston at the start of the next step and
+  // is the reported pressure.
+  this->computeStepPressure();
+
+  // The temperature that the step reports and averages also comes from the
+  // uncorrected displacement and its velocities, which the first pass of the
+  // next step's corrector uses.
+  this->computeOnStepVelocities();
+  this->computeKineticEnergies(m_KineticEnergyEstimators, m_CoordsDelta,
+                               m_CoordsDeltaOld);
+  this->updateHighFrequencyTerms(energiesDue);
+  this->updateAverageTemperature();
+
+  this->finishStep();
 
   return;
 }
@@ -916,7 +924,13 @@ void CudaLangevinPistonIntegrator::computeRunStartState(
     const bool energiesNeeded, const bool pressureNeeded) {
   const bool startsTrajectory = !m_HasKineticEnergyHistory;
 
-  CudaLeapFrogIntegrator::computeRunStartState(energiesNeeded, pressureNeeded);
+  // The piston correction of the first step needs the pressure of the starting
+  // state. The step before computed it, but initialization, restart loading,
+  // and a start from changed coordinates or velocities forget it.
+  const bool pressureMissing = !m_PressureCalculator.hasPressure();
+
+  CudaLeapFrogIntegrator::computeRunStartState(
+      energiesNeeded, pressureNeeded || pressureMissing);
 
   if (startsTrajectory) {
     cudaCheckLaunch(StartCrystalEnergiesKernel<<<1, 32, 0, *m_Stream>>>(
@@ -949,6 +963,25 @@ void CudaLangevinPistonIntegrator::requireCurrentState(void) const {
 
 bool CudaLangevinPistonIntegrator::isPressureDueAfterStep(void) const {
   return true;
+}
+
+bool CudaLangevinPistonIntegrator::areEnergiesDueAfterStep(void) const {
+  if (CudaIntegrator::areEnergiesDueAfterStep())
+    return true;
+
+  if (m_UsingNoseHooverThermostat)
+    return false;
+
+  // Without the heat bath, the correction at the start of a reported step also
+  // needs the energy of the step two before the report.
+  for (std::size_t i = 0; i < m_Subscribers.size(); i++) {
+    if (m_Subscribers[i]->needsEnergies() &&
+        this->isSubscriberDueAfterStep(i, 3)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 std::string CudaLangevinPistonIntegrator::getRestartKind(void) const {

@@ -28,9 +28,9 @@
  * Coordinates and box lengths use angstroms; velocities use angstroms per AKMA
  * time unit. HDOT, PNHV, and PNHF retain the integrators' native
  * CHARMM-compatible units. The X/Y/Z section contains the leapfrog
- * displacements into the current coordinates (`LDYNA=1`) or the velocity
- * Verlet coordinates before the last step (`LDYNA=-1`). Numeric fields use
- * CHARMM D22.15 precision, so restart serialization is not bitwise lossless.
+ * displacements to the next coordinates (`LDYNA=1`) or the velocity Verlet
+ * coordinates before the last step (`LDYNA=-1`). Numeric fields use CHARMM
+ * D22.15 precision, so restart serialization is not bitwise lossless.
  *
  * Unavailable diagnostic histories are reset. NDEGF is the integrator's
  * degrees of freedom, JHSTRT the number of steps in its running temperature

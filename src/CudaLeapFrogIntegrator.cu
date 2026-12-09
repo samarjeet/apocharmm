@@ -107,6 +107,9 @@ void CudaLeapFrogIntegrator::initializeImpl(void) {
   constexpr int numThreads = 256;
   const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
 
+  // The trajectory starts without the net motion that dynamics removes.
+  this->subtractCenterOfMassMotion(m_Context->getVelocitiesInverseMasses());
+
   if (m_UsingHolonomicConstraints) {
     // The starting coordinates may not satisfy the constraints.
     copy_DtoD_async<double4>(
@@ -193,6 +196,23 @@ void CudaLeapFrogIntegrator::initializeImpl(void) {
   return;
 }
 
+__global__ static void ReconstructOldDisplacementsKernel(
+    double4 *__restrict__ coordsDeltaOld, const double4 *__restrict__ velMass,
+    const double4 *__restrict__ coordsDelta, const int numAtoms,
+    const double velocityFactor) {
+  const int index = blockIdx.x * blockDim.x + threadIdx.x;
+  const int stride = gridDim.x * blockDim.x;
+  const double invVelocityFactor = 1.0 / velocityFactor;
+
+  for (int i = index; i < numAtoms; i += stride) {
+    coordsDeltaOld[i].x = invVelocityFactor * velMass[i].x - coordsDelta[i].x;
+    coordsDeltaOld[i].y = invVelocityFactor * velMass[i].y - coordsDelta[i].y;
+    coordsDeltaOld[i].z = invVelocityFactor * velMass[i].z - coordsDelta[i].z;
+  }
+
+  return;
+}
+
 void CudaLeapFrogIntegrator::initializeFromRestartFileImpl(
     const std::filesystem::path &rstFilePath) {
   const int numAtoms = m_Context->getNumAtoms();
@@ -234,7 +254,7 @@ void CudaLeapFrogIntegrator::initializeFromRestartFileImpl(
   CudaContainer<double4> &velocities = m_Context->getVelocitiesInverseMasses();
   coordinates.transferToHost();
   velocities.transferToHost();
-  m_CoordsDeltaOld.transferToHost();
+  m_CoordsDelta.transferToHost();
   for (int i = 0; i < numAtoms; i++) {
     coordinates[i].x = snapshot.coordinates[i][0];
     coordinates[i].y = snapshot.coordinates[i][1];
@@ -242,9 +262,9 @@ void CudaLeapFrogIntegrator::initializeFromRestartFileImpl(
     velocities[i].x = snapshot.velocities[i][0];
     velocities[i].y = snapshot.velocities[i][1];
     velocities[i].z = snapshot.velocities[i][2];
-    m_CoordsDeltaOld[i].x = snapshot.deltas[i][0];
-    m_CoordsDeltaOld[i].y = snapshot.deltas[i][1];
-    m_CoordsDeltaOld[i].z = snapshot.deltas[i][2];
+    m_CoordsDelta[i].x = snapshot.deltas[i][0];
+    m_CoordsDelta[i].y = snapshot.deltas[i][1];
+    m_CoordsDelta[i].z = snapshot.deltas[i][2];
   }
 
   m_Context->setBoxDimensions(
@@ -264,8 +284,19 @@ void CudaLeapFrogIntegrator::initializeFromRestartFileImpl(
 
   coordinates.transferToDevice();
   velocities.transferToDevice();
-  m_CoordsDeltaOld.transferToDevice();
-  m_CoordsDelta = m_CoordsDeltaOld;
+  m_CoordsDelta.transferToDevice();
+
+  // The !X, Y, Z block holds the displacement to the next coordinates. The one
+  // into the current coordinates follows from the on-step velocities, which
+  // average the two.
+  constexpr int numThreads = 256;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+  cudaCheckLaunch(ReconstructOldDisplacementsKernel<<<numBlocks, numThreads, 0,
+                                                      *m_Stream>>>(
+      m_CoordsDeltaOld.getDeviceArray().data(),
+      m_Context->getVelocitiesInverseMasses().getDeviceArray().data(),
+      m_CoordsDelta.getDeviceArray().data(), numAtoms,
+      this->getVelocityFactor()));
 
   this->updateSinglePrecisionCoordinates();
   cudaCheck(cudaStreamSynchronize(*m_Stream));
@@ -319,6 +350,9 @@ void CudaLeapFrogIntegrator::propagateOneStepImpl(void) {
   constexpr int numThreads = 256;
   const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
 
+  // The step moves the atoms by the displacement that the step before it, or
+  // the start-up, computed, and evaluates the forces at the new coordinates.
+  this->applyCoordsDelta();
   this->prepareStep();
   const bool pressureDue = this->computeStepForces();
   this->updatePositions();
@@ -460,23 +494,6 @@ void CudaLeapFrogIntegrator::computeStartUpState(void) {
   return;
 }
 
-__global__ static void ReconstructOldDisplacementsKernel(
-    double4 *__restrict__ coordsDelta, const double4 *__restrict__ velMass,
-    const double4 *__restrict__ coordsDeltaOld, const int numAtoms,
-    const double velocityFactor) {
-  const int index = blockIdx.x * blockDim.x + threadIdx.x;
-  const int stride = gridDim.x * blockDim.x;
-  const double invVelocityFactor = 1.0 / velocityFactor;
-
-  for (int i = index; i < numAtoms; i += stride) {
-    coordsDelta[i].x = invVelocityFactor * velMass[i].x - coordsDeltaOld[i].x;
-    coordsDelta[i].y = invVelocityFactor * velMass[i].y - coordsDeltaOld[i].y;
-    coordsDelta[i].z = invVelocityFactor * velMass[i].z - coordsDeltaOld[i].z;
-  }
-
-  return;
-}
-
 template <int blockSize, bool computesWork>
 __global__ static void
 KineticEnergyPartialSumsKernel(double *__restrict__ kineticEnergyPartialSums,
@@ -546,31 +563,16 @@ void CudaLeapFrogIntegrator::computeRunStartState(const bool energiesNeeded,
   if (energiesNeeded || pressureNeeded)
     m_Context->calculateForces(false, energiesNeeded, pressureNeeded);
 
-  // Right after a start-up the two displacements are the start-up ones,
-  // around the starting coordinates. A run that continues earlier steps only
-  // holds the displacement into the current coordinates. The one before it is
-  // rebuilt from the on-step velocities, which average the two.
-  const CudaContainer<double4> *later = &m_CoordsDelta;
-  const CudaContainer<double4> *earlier = &m_CoordsDeltaOld;
-  if (!m_HasStartUpDisplacements) {
-    cudaCheckLaunch(ReconstructOldDisplacementsKernel<<<numBlocks, numThreads,
-                                                        0, *m_Stream>>>(
-        m_CoordsDelta.getDeviceArray().data(),
-        m_Context->getVelocitiesInverseMasses().getDeviceArray().data(),
-        m_CoordsDeltaOld.getDeviceArray().data(), numAtoms,
-        this->getVelocityFactor()));
-    later = &m_CoordsDeltaOld;
-    earlier = &m_CoordsDelta;
-  }
-
-  // The kinetic energies of the starting state, and the work of the forces over
-  // one step, which estimates the energies of the steps before it.
+  // The kinetic energies of the starting state, from the displacements into and
+  // out of the current coordinates, and the work of the forces over one step,
+  // which estimates the energies of the steps before it.
   cudaCheckLaunch(
       KineticEnergyPartialSumsKernel<numThreads, true>
       <<<numBlocks, numThreads, 0, *m_Stream>>>(
           m_KineticEnergyPartialSums.getDeviceArray().data(),
           m_Context->getVelocitiesInverseMasses().getDeviceArray().data(),
-          later->getDeviceArray().data(), earlier->getDeviceArray().data(),
+          m_CoordsDelta.getDeviceArray().data(),
+          m_CoordsDeltaOld.getDeviceArray().data(),
           m_Context->getForces()->xyz(), m_Context->getForceStride(), numAtoms,
           m_TimeStep));
 
@@ -587,32 +589,25 @@ void CudaLeapFrogIntegrator::computeRunStartState(const bool energiesNeeded,
           m_KineticEnergyPartialSums.getDeviceArray().data() + 4 * numBlocks,
           numBlocks));
 
-  this->computeRunStartHighFrequencyTerms(energiesNeeded,
-                                          m_HasStartUpDisplacements);
+  this->computeRunStartHighFrequencyTerms(energiesNeeded);
 
   if (pressureNeeded) {
     // The start-up kept the virial of its constraint forces. A continuing run
     // infers the constraint forces of its last step from the displacements.
     if (m_UsingHolonomicConstraints && !m_HasStartUpDisplacements) {
       m_PressureCalculator.computeHolonomicConstraintResidualVirial(
-          m_Context->getCoordinatesChargesDP(), *later, *earlier,
+          m_Context->getCoordinatesChargesDP(), m_CoordsDelta, m_CoordsDeltaOld,
           m_Context->getVelocitiesInverseMasses(),
           m_Context->getForces()->xyz(), m_Context->getForceStride(),
           this->getDisplacementFactor(), this->getForceFactor());
     }
 
     m_PressureCalculator.computeKineticPressureTensor(
-        *later, *earlier, m_Context->getVelocitiesInverseMasses(), m_TimeStep);
+        m_CoordsDelta, m_CoordsDeltaOld,
+        m_Context->getVelocitiesInverseMasses(), m_TimeStep);
     m_PressureCalculator.computePressure(m_Context->getVirial(),
                                          m_Context->getVolume(),
                                          m_UsingHolonomicConstraints);
-  }
-
-  // The latest displacement is again the one into the current coordinates.
-  if (!m_HasStartUpDisplacements) {
-    copy_DtoD_async<double4>(m_CoordsDeltaOld.getDeviceArray().data(),
-                             m_CoordsDelta.getDeviceArray().data(), numAtoms,
-                             *m_Stream);
   }
 
   cudaCheck(cudaStreamSynchronize(*m_Stream));
@@ -710,11 +705,41 @@ void CudaLeapFrogIntegrator::restoreRestartExtendedState(
   return;
 }
 
+void CudaLeapFrogIntegrator::applyCoordsDelta(void) {
+  const int numAtoms = m_Context->getNumAtoms();
+
+  constexpr int numThreads = 256;
+  const int numBlocks = (numAtoms + numThreads - 1) / numThreads;
+
+  copy_DtoD_async<double4>(
+      m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
+      m_CoordsRef.getDeviceArray().data(), numAtoms, *m_Stream);
+  cudaCheckLaunch(
+      ShiftCoordinatesKernel<<<numBlocks, numThreads, 0, *m_Stream>>>(
+          m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
+          m_CoordsRef.getDeviceArray().data(),
+          m_CoordsDelta.getDeviceArray().data(), numAtoms, 1.0));
+
+  return;
+}
+
 void CudaLeapFrogIntegrator::prepareStep(void) {
   const int numAtoms = m_Context->getNumAtoms();
 
+  // The displacement that moved the atoms is now the one into the current
+  // coordinates.
+  copy_DtoD_async<double4>(m_CoordsDelta.getDeviceArray().data(),
+                           m_CoordsDeltaOld.getDeviceArray().data(), numAtoms,
+                           *m_Stream);
+  this->updateSinglePrecisionCoordinates();
+  cudaCheck(cudaStreamSynchronize(*m_Stream));
+
   this->updateNeighborListIfDue();
-  this->removeCenterOfMassMotionIfDue();
+
+  // A center-of-mass step removes the net motion before the step computes the
+  // displacement to the next coordinates. It belongs to the coordinates the
+  // step has reached, so the completed-step count after the step selects it.
+  this->removeCenterOfMassMotionIfDue(m_TotNumSteps + 1ULL);
 
   copy_DtoD_async<double4>(
       m_Context->getCoordinatesChargesDP().getDeviceArray().data(),
@@ -845,11 +870,12 @@ void CudaLeapFrogIntegrator::computeStepPressure(void) {
 void CudaLeapFrogIntegrator::finishStep(void) {
   const int numAtoms = m_Context->getNumAtoms();
 
-  this->updateSinglePrecisionCoordinates();
-
-  copy_DtoD_async<double4>(m_CoordsDelta.getDeviceArray().data(),
-                           m_CoordsDeltaOld.getDeviceArray().data(), numAtoms,
-                           *m_Stream);
+  // The reports describe the coordinates the step evaluated. The next step
+  // moves the atoms by the new displacement.
+  copy_DtoD_async<double4>(
+      m_CoordsRef.getDeviceArray().data(),
+      m_Context->getCoordinatesChargesDP().getDeviceArray().data(), numAtoms,
+      *m_Stream);
 
   cudaCheck(cudaStreamSynchronize(*m_Stream));
 

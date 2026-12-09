@@ -22,20 +22,24 @@
 /**
  * @brief Propagates constant-temperature dynamics with a Nose-Hoover heat bath.
  *
- * A step takes the leapfrog displacement, then corrects it with the heat
- * bath's friction, `u = u_leapfrog - dt^2 zeta v`, where `zeta` is the
- * velocity of the bath's extended variable and `v` the on-step velocity. The
- * correction depends on the velocity it produces, so a predictor-corrector
- * loop repeats the bath update and the correction a configurable number of
- * times. The first pass uses the velocities of the uncorrected displacement,
- * whose kinetic energies are also the ones the step reports.
+ * A step starts by correcting, with the heat bath's friction, the leapfrog
+ * displacement that the step before it computed,
+ * `u = u_leapfrog - dt^2 zeta v`, where `zeta` is the velocity of the bath's
+ * extended variable and `v` the on-step velocity, and the corrected
+ * displacement moves the atoms. The correction depends on the velocity it
+ * produces, so a predictor-corrector loop repeats the bath update and the
+ * correction a configurable number of times. The first pass uses the
+ * velocities of the uncorrected displacement, whose kinetic energies are also
+ * the ones the step before reported. The step then evaluates the forces and
+ * computes the next leapfrog displacement.
  *
  * After the correction, a step computes the energies of the extended system:
  * the potential energy of the bath, `2 K_ref` times the position of the
  * extended variable, where `K_ref` is the reference kinetic energy, and the
- * conserved total energy, the potential and corrected on-step kinetic
- * energies of the atoms plus the potential and kinetic energies of the bath.
- * It then advances the position of the extended variable.
+ * conserved total energy, the potential energy and the corrected on-step
+ * kinetic energy of the atoms at the coordinates the correction starts from,
+ * plus the potential and kinetic energies of the bath. It then advances the
+ * position of the extended variable.
  *
  * The coupling mass defaults to 100 kcal/mol times AKMA time squared;
  * `estimateThermostatMass()` gives another commonly used value, and zero
@@ -221,8 +225,10 @@ public:
    * @brief Returns the conserved energy of the extended system.
    *
    * @return The potential and corrected on-step kinetic energies of the atoms
-   * plus the potential and kinetic energies of the heat bath, in kcal/mol, of
-   * the latest step that computed the energies; zero before such a step.
+   * plus the potential and kinetic energies of the heat bath, in kcal/mol, at
+   * the coordinates that the latest correction started from. The correction
+   * at the start of a step computes it when the step before computed the
+   * energies; zero before such a step.
    *
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if the copy
    * fails.

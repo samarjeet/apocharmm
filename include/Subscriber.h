@@ -226,9 +226,11 @@ public:
    * @brief Reports whether an update reads the energies of the step it
    * follows.
    *
-   * An integrator computes the energies in a step only when a subscriber that
-   * reports after it needs them. The base implementation returns `false`;
-   * subscribers that print or store energies override it.
+   * An integrator computes the energies in a step when a subscriber that
+   * reports after it needs them, and in the one or two steps before such a
+   * report, whose energies the corrections that the report shows use. The
+   * base implementation returns `false`; subscribers that print or store
+   * energies override it.
    *
    * @return `true` when `update()` needs the step's energies.
    */

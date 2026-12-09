@@ -38,7 +38,8 @@ extern "C" {
  * embedded @ref apo_cuda_integrator view is borrowed and valid only while this
  * concrete handle remains alive. The temperature, pressure, frequency, and
  * propagation functions take that base view; see @ref c_apo_cuda_integrator.
- * The piston computes the pressure in every step.
+ * The piston computes the pressure in every step and at every run start that
+ * has none.
  *
  * Configure the context's crystal type before attachment. Compatible changes
  * are allowed between completed propagation calls. After a type change, call
@@ -512,11 +513,13 @@ apo_cuda_langevin_piston_integrator_get_piston_rng_seed(
 /**
  * @brief Returns the conserved energy of the extended system.
  *
- * @param[out] energy Non-`NULL` output receiving the
- * potential and corrected on-step kinetic energies of the atoms plus the
- * potential and kinetic energies of the piston and the heat bath, with the
- * high-frequency correction when the bath is off, in kcal/mol, of the
- * latest step that computed it; zero before such a step.
+ * @param[out] energy Non-`NULL` output receiving the potential and corrected
+ * on-step kinetic energies of the atoms plus the potential and kinetic energies
+ * of the piston and the heat bath, with the high-frequency correction when the
+ * bath is off, in kcal/mol, at the coordinates that the latest correction
+ * started from. The correction at the start of a step computes it when the step
+ * before computed the energies and, with the bath off, the step before that
+ * too; zero before such a step.
  * @param[in] integrator Borrowed live handle.
  *
  * @retval APO_STATUS_OK `*energy` was written.
