@@ -68,12 +68,9 @@ void CheckDefaultPsfState(const CharmmPSF &psf) {
   CHECK(psf.getIblo14().empty() == true);
   CHECK(psf.getInb14().empty() == true);
 
-  CHECK(psf.getWaterMolecules().size() == 0);
-  CHECK(psf.getWaterMolecules().getDeviceArray().data() == nullptr);
-  CHECK(psf.getResidues().size() == 0);
-  CHECK(psf.getResidues().getDeviceArray().data() == nullptr);
-  CHECK(psf.getGroups().size() == 0);
-  CHECK(psf.getGroups().getDeviceArray().data() == nullptr);
+  CHECK(psf.getWaterMolecules().empty() == true);
+  CHECK(psf.getResidues().empty() == true);
+  CHECK(psf.getGroups().empty() == true);
   CHECK(psf.getFilePath().empty() == true);
 }
 
@@ -205,20 +202,19 @@ TEST_CASE("CharmmPSFParsesLinearChain") {
   }
 
   SECTION("ResiduesGroupsAndWater") {
-    const std::vector<int2> &residues = psf.getResidues().getHostArray();
+    const std::vector<int2> &residues = psf.getResidues();
     REQUIRE(residues.size() == 2);
     CHECK(residues[0].x == 0);
     CHECK(residues[0].y == 1);
     CHECK(residues[1].x == 2);
     CHECK(residues[1].y == 3);
 
-    const std::vector<int2> &groups = psf.getGroups().getHostArray();
+    const std::vector<int2> &groups = psf.getGroups();
     REQUIRE(groups.size() == 1);
     CHECK(groups[0].x == 0);
     CHECK(groups[0].y == 3);
 
-    CHECK(psf.getWaterMolecules().size() == 0);
-    CHECK(psf.getWaterMolecules().getHostArray().empty() == true);
+    CHECK(psf.getWaterMolecules().empty() == true);
   }
 
   SECTION("ConnectedComponentsAndExclusions") {
@@ -267,15 +263,12 @@ TEST_CASE("CharmmPSFParsesLinearChain") {
     CharmmPSF source(fileName);
 
     double *const chargesData = source.getCharges().data();
-    int2 *const residuesHostData = source.getResidues().getHostArray().data();
-    int2 *const residuesDeviceData =
-        source.getResidues().getDeviceArray().data();
+    int2 *const residuesData = source.getResidues().data();
 
     CharmmPSF moved(std::move(source));
 
     CHECK(moved.getCharges().data() == chargesData);
-    CHECK(moved.getResidues().getHostArray().data() == residuesHostData);
-    CHECK(moved.getResidues().getDeviceArray().data() == residuesDeviceData);
+    CHECK(moved.getResidues().data() == residuesData);
 
     CHECK(moved.getFilePath() == fileName);
     CHECK(moved.getNumAtoms() == 4);
@@ -291,16 +284,13 @@ TEST_CASE("CharmmPSFParsesLinearChain") {
     CharmmPSF source(fileName);
 
     double *const chargesData = source.getCharges().data();
-    int2 *const residuesHostData = source.getResidues().getHostArray().data();
-    int2 *const residuesDeviceData =
-        source.getResidues().getDeviceArray().data();
+    int2 *const residuesData = source.getResidues().data();
 
     CharmmPSF assigned(fileName);
     assigned = std::move(source);
 
     CHECK(assigned.getCharges().data() == chargesData);
-    CHECK(assigned.getResidues().getHostArray().data() == residuesHostData);
-    CHECK(assigned.getResidues().getDeviceArray().data() == residuesDeviceData);
+    CHECK(assigned.getResidues().data() == residuesData);
 
     CHECK(assigned.getFilePath() == fileName);
     CHECK(assigned.getNumAtoms() == 4);
@@ -316,14 +306,12 @@ TEST_CASE("CharmmPSFParsesLinearChain") {
     CharmmPSF psf(fileName);
 
     double *const chargesData = psf.getCharges().data();
-    int2 *const residuesHostData = psf.getResidues().getHostArray().data();
-    int2 *const residuesDeviceData = psf.getResidues().getDeviceArray().data();
+    int2 *const residuesData = psf.getResidues().data();
 
     psf = std::move(psf);
 
     CHECK(psf.getCharges().data() == chargesData);
-    CHECK(psf.getResidues().getHostArray().data() == residuesHostData);
-    CHECK(psf.getResidues().getDeviceArray().data() == residuesDeviceData);
+    CHECK(psf.getResidues().data() == residuesData);
     CHECK(psf.getNumAtoms() == 4);
     CHECK(psf.getNumBonds() == 3);
     CHECK(psf.getNetCharge() == Approx(0.0).margin(1.0e-12));
@@ -362,20 +350,19 @@ TEST_CASE("CharmmPSFDetectsWaterMolecules") {
   CHECK(psf.getNumAngles() == 1);
   CHECK(psf.getNetCharge() == Approx(0.0).margin(1.0e-12));
 
-  const std::vector<int4> &waterMolecules =
-      psf.getWaterMolecules().getHostArray();
+  const std::vector<int4> &waterMolecules = psf.getWaterMolecules();
   REQUIRE(waterMolecules.size() == 1);
   CHECK(waterMolecules[0].x == 0);
   CHECK(waterMolecules[0].y == 1);
   CHECK(waterMolecules[0].z == 2);
   CHECK(waterMolecules[0].w == 0);
 
-  const std::vector<int2> &residues = psf.getResidues().getHostArray();
+  const std::vector<int2> &residues = psf.getResidues();
   REQUIRE(residues.size() == 1);
   CHECK(residues[0].x == 0);
   CHECK(residues[0].y == 2);
 
-  const std::vector<int2> &groups = psf.getGroups().getHostArray();
+  const std::vector<int2> &groups = psf.getGroups();
   REQUIRE(groups.size() == 1);
   CHECK(groups[0].x == 0);
   CHECK(groups[0].y == 2);

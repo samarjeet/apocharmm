@@ -245,7 +245,7 @@ void CudaBAOABIntegrator::propagateOneStep(void) {
   if (m_StepsSinceNeighborListUpdate % m_NonbondedListUpdateFrequency == 0) {
     if (m_Context->getForceManager()->getPeriodicBoundaryCondition() ==
         PBC::P21) {
-      auto groups = m_Context->getForceManager()->getPsf()->getGroups();
+      const CudaContainer<int2> &groups = m_Context->getGroups();
 
       // find a better place for this
       int numGroups = groups.size();

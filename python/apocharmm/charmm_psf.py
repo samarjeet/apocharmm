@@ -189,8 +189,8 @@ class CharmmPsf(_ApoObject):
 
         @throws TypeError If `path` cannot be converted by `os.fsencode`.
         @throws ApoCharmmError If the encoded path is empty, the file cannot be
-        read, the PSF is malformed, a count or topology atom number is
-        unsupported, or a native CUDA operation fails.
+        read, the PSF is malformed, or a count or topology atom number is
+        unsupported.
         @throws RuntimeError If `APOCHARMM_LIBRARY_PATH` is unset or empty, or
         if native construction reports success but produces a NULL handle.
         @throws OSError If the configured apoCHARMM C ABI shared library cannot

@@ -5,43 +5,45 @@ set(SOURCES_UNITTESTS_TESTS
   unittest-strUtils.cpp
   unittest-deviceVector.cpp
   unittest-cudaContainer.cpp
-  unittest-nothrowDestruction.cpp
   unittest-timer.cpp
+  unittest-nothrowDestruction.cpp
+
+  # Atom selection tests
+  unittest-atomReference.cpp
+  unittest-atomSelection.cpp
 
   # Manager tests
   unittest-charmmContext.cpp
   unittest-forceManager.cpp
 
   # Object tests
+  unittest-charmmCrd.cpp
   unittest-charmmParameters.cpp
   unittest-charmmPSF.cpp
   unittest-coordinates.cpp
-  unittest-charmmCrd.cpp
-  unittest-atomReference.cpp
-  unittest-atomSelection.cpp
+
+  # Restraint tests
+  unittest-harmonicRestraintForce.cpp
+  unittest-harmonicCenterOfMassRestraintForce.cpp
+  unittest-distanceRestraintForce.cpp
+  unittest-geometricRestraintForce.cpp
+
+  # Integrator tests
+  unittest-cudaIntegrator.cpp
+  unittest-cudaLeapFrogIntegrator.cpp
+  unittest-cudaLangevinPistonIntegrator.cpp
+  unittest-cudaLangevinThermostatIntegrator.cpp
+  unittest-cudaNoseHooverIntegrator.cpp
+  unittest-cudaVelocityVerletIntegrator.cpp
+
+  # Minimizer tests
+  unittest-cudaMinimizer.cpp
 
   # Subscriber tests
   unittest-subscriber.cpp
   unittest-dcdSubscriber.cpp
   unittest-restartSubscriber.cpp
   unittest-dynaSubscriber.cpp
-
-  # Integrator tests
-  unittest-cudaIntegrator.cpp
-  unittest-cudaLeapFrogIntegrator.cpp
-  unittest-cudaNoseHooverIntegrator.cpp
-  unittest-cudaLangevinThermostatIntegrator.cpp
-  unittest-cudaLangevinPistonIntegrator.cpp
-  unittest-cudaVelocityVerletIntegrator.cpp
-
-  # Minimizer tests
-  unittest-cudaMinimizer.cpp
-
-  # Restraint tests
-  unittest-distanceRestraintForce.cpp
-  unittest-geometricRestraintForce.cpp
-  unittest-harmonicRestraintForce.cpp
-  unittest-harmonicCenterOfMassRestraintForce.cpp
 )
 
 set(SOURCES_CAPI_TESTS
@@ -49,39 +51,41 @@ set(SOURCES_CAPI_TESTS
   unittest-capiError.cpp
   unittest-capiTimer.cpp
 
+  # Atom selection tests
+  unittest-capiAtomReference.cpp
+  unittest-capiAtomSelection.cpp
+
   # Manager tests
   unittest-capiCharmmContext.cpp
   unittest-capiForceManager.cpp
 
   # Object tests
+  unittest-capiCharmmCrd.cpp
   unittest-capiCharmmParameters.cpp
   unittest-capiCharmmPsf.cpp
-  unittest-capiCharmmCrd.cpp
-  unittest-capiAtomReference.cpp
-  unittest-capiAtomSelection.cpp
-
-  # Subscriber tests
-  unittest-capiSubscriber.cpp
-  unittest-capiDcdSubscriber.cpp
-  unittest-capiRestartSubscriber.cpp
-  unittest-capiDynaSubscriber.cpp
-
-  # Integrator tests
-  unittest-capiCudaIntegrator.cpp
-  unittest-capiCudaLeapFrogIntegrator.cpp
-  unittest-capiCudaLangevinThermostatIntegrator.cpp
-  unittest-capiCudaNoseHooverIntegrator.cpp
-  unittest-capiCudaLangevinPistonIntegrator.cpp
-  unittest-capiCudaVelocityVerletIntegrator.cpp
-
-  # Minimizer tests
-  unittest-capiCudaMinimizer.cpp
 
   # Restraint tests
   unittest-capiHarmonicRestraintForce.cpp
   unittest-capiHarmonicCenterOfMassRestraintForce.cpp
   unittest-capiDistanceRestraintForce.cpp
   unittest-capiGeometricRestraintForce.cpp
+
+  # Integrator tests
+  unittest-capiCudaIntegrator.cpp
+  unittest-capiCudaLeapFrogIntegrator.cpp
+  unittest-capiCudaLangevinPistonIntegrator.cpp
+  unittest-capiCudaLangevinThermostatIntegrator.cpp
+  unittest-capiCudaNoseHooverIntegrator.cpp
+  unittest-capiCudaVelocityVerletIntegrator.cpp
+
+  # Minimizer tests
+  unittest-capiCudaMinimizer.cpp
+
+  # Subscriber tests
+  unittest-capiSubscriber.cpp
+  unittest-capiDcdSubscriber.cpp
+  unittest-capiRestartSubscriber.cpp
+  unittest-capiDynaSubscriber.cpp
 )
 
 ###################################################

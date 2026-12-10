@@ -1054,3 +1054,67 @@ TEST_CASE("CharmmContextCountsCoordinateAndVelocityChanges") {
   ctx->imageCentering();
   CHECK(ctx->getCoordinatesVelocitiesRevision() == revision);
 }
+
+TEST_CASE("CharmmContextImagesGroupsIntoTheBox") {
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "nacl_pair.psf");
+
+  auto ctx = std::make_shared<CharmmContext>(psf, prm);
+  ctx->setBoxDimensions(BOX_DIMENSIONS);
+
+  // Each ion is its own group. The sodium lies beyond half of the X box
+  // length, so it moves by one box length; the chloride stays.
+  ctx->setCoordinates(std::vector<double>{24.0, 0.0, 0.0, 2.82, 2.82, 2.82});
+  ctx->imageCentering();
+
+  const std::vector<double4> coordinatesDP =
+      apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
+  const std::vector<float4> coordinatesSP =
+      apo_test::CopyToHost<float4>(ctx->getCoordinatesChargesSP());
+
+  CHECK(coordinatesDP[0].x == -16.0);
+  CHECK(coordinatesDP[1].x == 2.82);
+  CHECK(coordinatesSP[0].x == -16.0f);
+  CHECK(coordinatesSP[1].x == 2.82f);
+}
+
+TEST_CASE("CharmmContextsOnTwoGpusShareOnePsf") {
+  int numDevices = 0;
+  cudaCheck(cudaGetDeviceCount(&numDevices));
+  if (numDevices < 2) {
+    APOCHARMM_WARN("CharmmContextsOnTwoGpusShareOnePsf needs two visible "
+                   "GPUs; observed " +
+                   std::to_string(numDevices) + ", so it is skipped");
+    return;
+  }
+
+  auto prm = std::make_shared<CharmmParameters>(apo_test::GetTopparDir() /
+                                                "toppar_water_ions.str");
+  auto psf =
+      std::make_shared<CharmmPSF>(apo_test::GetDataDir() / "waterbox.psf");
+  auto crd =
+      std::make_shared<CharmmCrd>(apo_test::GetDataDir() / "waterbox.crd");
+
+  int startingDevice = 0;
+  cudaCheck(cudaGetDevice(&startingDevice));
+
+  // A context runs on the device that is current when it is built, and each
+  // one is released before the next device becomes current. Setting the
+  // coordinates images the groups on that device.
+  std::vector<double> energies;
+  for (const int device : {0, 1}) {
+    cudaCheck(cudaSetDevice(device));
+
+    auto ctx = std::make_shared<CharmmContext>(psf, prm);
+    ctx->setBoxDimensions({50.0, 50.0, 50.0});
+    ctx->setCoordinates(crd);
+    ctx->calculatePotentialEnergy(false, false);
+    energies.push_back(apo_test::CopyScalarToHost(ctx->getPotentialEnergy()));
+  }
+
+  cudaCheck(cudaSetDevice(startingDevice));
+
+  CHECK(energies[1] == Approx(energies[0]));
+}

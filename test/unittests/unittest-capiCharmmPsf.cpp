@@ -358,7 +358,7 @@ TEST_CASE("CapiCharmmPsfMapsNativeErrors") {
     apo_test::CheckNativeError(
         status, APO_STATUS_RUNTIME_ERROR, "Runtime", "apo_charmm_psf_create",
         "Could not find BOND section in PSF \"" + psfFile + "\"",
-        "src/CharmmPSF.cu", "FindPsfSection");
+        "src/CharmmPSF.cpp", "FindPsfSection");
     CHECK(psf == nullptr);
 
     apo_test::RemoveIfExists(psfFile);
@@ -377,7 +377,7 @@ TEST_CASE("CapiCharmmPsfMapsNativeErrors") {
                                "NotInitialized",
                                "apo_charmm_psf_get_net_charge",
                                "CharmmPSF atom count is not initialized",
-                               "src/CharmmPSF.cu", "getNetCharge");
+                               "src/CharmmPSF.cpp", "getNetCharge");
     CHECK(value == 0.0);
   }
 
@@ -397,7 +397,7 @@ TEST_CASE("CapiCharmmPsfMapsNativeErrors") {
         "apo_charmm_psf_get_net_charge",
         "CharmmPSF charge count does not match atom count; expected 2, "
         "observed 1",
-        "src/CharmmPSF.cu", "getNetCharge");
+        "src/CharmmPSF.cpp", "getNetCharge");
     CHECK(value == 0.0);
   }
 
@@ -417,7 +417,7 @@ TEST_CASE("CapiCharmmPsfMapsNativeErrors") {
         "apo_charmm_psf_get_total_mass",
         "CharmmPSF mass count does not match atom count; expected 2, "
         "observed 1",
-        "src/CharmmPSF.cu", "getTotalMass");
+        "src/CharmmPSF.cpp", "getTotalMass");
     CHECK(value == 0.0);
   }
 }

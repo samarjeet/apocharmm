@@ -11,6 +11,7 @@
 #include "ApoCharmmError.h"
 
 #include <cstddef>
+#include <iostream>
 #include <sstream>
 #include <utility>
 
@@ -134,3 +135,22 @@ std::string_view ApoCharmmError::getSourceFunction(void) const noexcept {
 }
 
 int ApoCharmmError::getSourceLine(void) const noexcept { return m_SourceLine; }
+
+void WriteApoCharmmWarning(const std::string_view message,
+                           const std::string_view sourceFile,
+                           const std::string_view sourceFunction,
+                           const int sourceLine) {
+  std::ostringstream warning;
+
+  warning << '\n'
+          << "      ***** apoCHARMM WARNING *****\n"
+          << "      ***** " << message << '\n'
+          << "      ***** source: " << GetProjectRelativeSourceFile(sourceFile)
+          << ':' << sourceLine << '\n'
+          << "      ***** function: " << sourceFunction << '\n'
+          << "      ******************************************\n";
+
+  std::cout << warning.str() << std::flush;
+
+  return;
+}

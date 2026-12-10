@@ -95,19 +95,18 @@ public:
    * @brief Constructs a context from a PSF and CHARMM parameters.
    *
    * The context retains shared ownership of both arguments, creates and retains
-   * a new `ForceManager`, copies atom charges, masses, and fixed atoms from the
-   * PSF, enables holonomic-constraint degree-of-freedom accounting, and selects
-   * a seed with `std::random_device`. The force manager remains uninitialized
-   * until a valid three-dimensional box is also available.
+   * a new `ForceManager`, copies atom charges, masses, fixed atoms, and groups
+   * from the PSF, enables holonomic-constraint degree-of-freedom accounting,
+   * and selects a seed with `std::random_device`. The force manager remains
+   * uninitialized until a valid three-dimensional box is also available.
    *
    * @param[in] psf Shared PSF owner. The pointer must be non-null and is
    * retained by the context.
    * @param[in] prm Shared parameter-set owner. The pointer must be non-null and
    * is retained by the context.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if either pointer is null or imported
-   * state violates a native validation rule.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * either pointer is null or imported state violates a native validation rule.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if GPU runtime
    * setup, storage allocation, or a required transfer fails.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if native
@@ -155,9 +154,9 @@ public:
   /**
    * @brief Constructs a context from another context's stored state.
    *
-   * Context-owned coordinate, velocity, and inverse-mass containers are
-   * deep-copied. PSF and parameter objects remain shared. Energy table history
-   * is reset.
+   * Context-owned coordinate, velocity, inverse-mass, fixed-atom, and group
+   * containers are deep-copied. PSF and parameter objects remain shared. Energy
+   * table history is reset.
    *
    * The force-manager association is not copied, so the result cannot evaluate
    * forces until a force manager is attached separately.
@@ -203,7 +202,8 @@ public: // Setters
    * The context retains shared ownership of `psf`, sets the atom count, copies
    * charges in elementary-charge units, copies masses in atomic mass units,
    * replaces the fixed atoms with the PSF's fixed-atom flags (see
-   * @ref setFixedAtoms), and forwards the PSF to an attached force manager.
+   * @ref setFixedAtoms), copies the PSF's groups to the device (see
+   * @ref getGroups), and forwards the PSF to an attached force manager.
    * Changing from one positive atom count to a different positive atom count
    * is rejected.
    *
@@ -214,9 +214,9 @@ public: // Setters
    * @param[in] psf Shared PSF owner. The pointer must be non-null and is
    * retained.
    *
-   * @throws ApoCharmmError With code
-   * `ApoCharmmErrorCode::InvalidArgument` if `psf` is null or its atom count
-   * differs from the context's established positive atom count.
+   * @throws ApoCharmmError With code `ApoCharmmErrorCode::InvalidArgument` if
+   * `psf` is null or its atom count differs from the context's established
+   * positive atom count.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Cuda` if resizing,
    * copying, or triggered force-manager initialization fails in CUDA.
    * @throws ApoCharmmError With code `ApoCharmmErrorCode::Runtime` if PSF or
@@ -1084,14 +1084,26 @@ public: // Getters
   /**
    * @brief Returns the PSF water-molecule index records.
    *
-   * @return Borrowed const alias to the attached PSF's `int4` CUDA container.
-   * No transfer or synchronization is performed. The component interpretation
-   * is defined by the PSF representation.
+   * @return Borrowed const alias to the attached PSF's `int4` host vector. The
+   * component interpretation is defined by the PSF representation.
    *
    * @throws ApoCharmmError With code
    * `ApoCharmmErrorCode::NotInitialized` if no PSF is attached.
    */
-  const CudaContainer<int4> &getWaterMolecules(void) const;
+  const std::vector<int4> &getWaterMolecules(void) const;
+
+  /**
+   * @brief Returns the context's copy of the PSF groups.
+   *
+   * The context copies the PSF's groups to the device whenever it takes a
+   * PSF. Image centering and the leapfrog integrators' P21 displacement flip
+   * read the device copy.
+   *
+   * @return Borrowed const reference to the context-owned host/device copy of
+   * the inclusive zero-based `[x, y]` atom intervals. It is empty until a PSF
+   * is attached. No transfer or synchronization is performed.
+   */
+  const CudaContainer<int2> &getGroups(void) const;
 
   /**
    * @brief Returns the initialized SHAKE atom records.
@@ -1349,14 +1361,14 @@ public: // Getters
   /**
    * @brief Returns mutable PSF water-molecule records.
    *
-   * @return Borrowed mutable alias to the attached PSF's `int4` container.
+   * @return Borrowed mutable alias to the attached PSF's `int4` host vector.
    * @throws ApoCharmmError With code
    * `ApoCharmmErrorCode::NotInitialized` if no PSF is attached.
    *
    * @warning Mutations bypass PSF validation and do not rebuild initialized
    * holonomic-constraint state.
    */
-  CudaContainer<int4> &getWaterMolecules(void);
+  std::vector<int4> &getWaterMolecules(void);
 
   /**
    * @brief Returns mutable SHAKE atom records.
@@ -1685,6 +1697,8 @@ protected:
 
   /** Shared PSF owner retained by the context. */
   std::shared_ptr<CharmmPSF> m_Psf;
+  /** Host and device copies of the PSF groups; see getGroups(). */
+  CudaContainer<int2> m_Groups;
   /** Shared parameter-set owner retained by the context. */
   std::shared_ptr<CharmmParameters> m_Prm;
   /** Orthorhombic X, Y, Z box lengths in angstroms. */

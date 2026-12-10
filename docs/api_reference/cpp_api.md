@@ -11,8 +11,9 @@ links to the internals page of its subsystem in the Developer Guide.
   [GetApoCharmmErrorCodeName()](@ref GetApoCharmmErrorCodeName()) names a code,
   and [APOCHARMM_THROW](@ref APOCHARMM_THROW) and
   [APOCHARMM_REQUIRE](@ref APOCHARMM_REQUIRE) throw an error, the second only
-  when its condition is false. See
-  [ApoCharmmError Internals](@ref apocharmm_error_internals).
+  when its condition is false, and [APOCHARMM_WARN](@ref APOCHARMM_WARN) and
+  [WriteApoCharmmWarning()](@ref WriteApoCharmmWarning()) print a warning
+  banner. See [ApoCharmmError Internals](@ref apocharmm_error_internals).
 - [PBC](@ref PBC) selects the periodic boundary condition, and
   [CRYSTAL](@ref CRYSTAL) the crystal symmetry. See
   [CharmmContext Internals](@ref charmm_context_internals).

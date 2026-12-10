@@ -286,7 +286,7 @@ SelectionParser::expandByResidue(const AtomSelection &selection) const {
   AtomSelection expanded(m_Psf->getNumAtoms(),
                          AtomSelection::InitialValue::NONE);
 
-  const std::vector<int2> &residues = m_Psf->getResidues().getHostArray();
+  const std::vector<int2> &residues = m_Psf->getResidues();
 
   for (const int i : selection.getAtomIndices()) {
     const int j = m_ResidueIndex[i];
@@ -310,7 +310,7 @@ SelectionParser::expandByGroup(const AtomSelection &selection) const {
   AtomSelection expanded(m_Psf->getNumAtoms(),
                          AtomSelection::InitialValue::NONE);
 
-  const std::vector<int2> &groups = m_Psf->getGroups().getHostArray();
+  const std::vector<int2> &groups = m_Psf->getGroups();
 
   for (const int i : selection.getAtomIndices()) {
     const int j = m_GroupIndex[i];
@@ -541,7 +541,7 @@ void SelectionParser::buildResidueIndex(void) {
 
   m_ResidueIndex.assign(numAtoms, -1);
 
-  const std::vector<int2> &residues = m_Psf->getResidues().getHostArray();
+  const std::vector<int2> &residues = m_Psf->getResidues();
 
   for (std::size_t i = 0; i < residues.size(); i++) {
     const int2 resi = residues[i];
@@ -562,7 +562,7 @@ void SelectionParser::buildGroupIndex(void) {
 
   m_GroupIndex.assign(numAtoms, -1);
 
-  const std::vector<int2> &groups = m_Psf->getGroups().getHostArray();
+  const std::vector<int2> &groups = m_Psf->getGroups();
 
   for (std::size_t i = 0; i < groups.size(); i++) {
     const int2 grp = groups[i];

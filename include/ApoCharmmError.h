@@ -10,7 +10,8 @@
 
 /**
  * @file
- * @brief Declares categorized native errors and source-capturing error macros.
+ * @brief Declares categorized native errors, source-capturing error macros, and
+ * the warning function and macro.
  */
 
 #pragma once
@@ -194,3 +195,48 @@ private:
       APOCHARMM_THROW((errorCode), (message));                                 \
     }                                                                          \
   } while (false)
+
+/**
+ * @brief Writes an apoCHARMM warning banner to standard output.
+ *
+ * The banner is an empty line followed by five lines indented by six spaces:
+ * `***** apoCHARMM WARNING *****`; `*****` and the message; `*****`,
+ * `source:`, and the source file and line; `*****`, `function:`, and the
+ * source function; and a closing row of 42 asterisks. The frame matches a
+ * CHARMM warning, so the banner stands out in long output. The source file
+ * is normalized as in @ref ApoCharmmError. The banner is written in one
+ * operation and then flushed, so it stays in order with other output. The
+ * warning itself does not stop a run.
+ *
+ * @param[in] message Human-readable warning, written unchanged.
+ * @param[in] sourceFile Source-file spelling to normalize.
+ * @param[in] sourceFunction Source-function spelling, written unchanged.
+ * @param[in] sourceLine Source-line value to write.
+ * @throws std::bad_alloc If the banner text cannot be allocated.
+ * @throws std::length_error If the banner exceeds an implementation-defined
+ * string limit.
+ *
+ * @note Prefer @ref APOCHARMM_WARN so the source metadata is captured at the
+ * warning site.
+ */
+void WriteApoCharmmWarning(const std::string_view message,
+                           const std::string_view sourceFile,
+                           const std::string_view sourceFunction,
+                           const int sourceLine);
+
+/**
+ * @brief Writes an apoCHARMM warning at the current source location.
+ *
+ * The macro evaluates `message` exactly once, captures `__FILE__`,
+ * `__func__`, and `__LINE__` from the expansion site, and passes them to
+ * @ref WriteApoCharmmWarning.
+ *
+ * @param[in] message Expression convertible to `std::string_view`; its text
+ * is written unchanged.
+ * @throws std::bad_alloc If the banner text cannot be allocated.
+ * @throws std::length_error If the banner exceeds a string limit.
+ *
+ * @pre The macro is expanded in function scope so `__func__` is available.
+ */
+#define APOCHARMM_WARN(message)                                                \
+  ::WriteApoCharmmWarning((message), __FILE__, __func__, __LINE__);

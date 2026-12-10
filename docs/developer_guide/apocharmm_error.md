@@ -147,14 +147,37 @@ query CUDA state, synchronize a stream or device, or copy device data. The code
 that detects the CUDA failure remains responsible for supplying the precise
 human diagnostic.
 
+## Warnings
+
+`APOCHARMM_WARN(message)` reports a condition that does not stop the run. Like
+`APOCHARMM_THROW`, it captures `__FILE__`, `__func__`, and `__LINE__` at the
+expansion site, and it passes them with the message to
+`WriteApoCharmmWarning()`, which writes this banner to standard output after an
+empty line:
+
+```text
+      ***** apoCHARMM WARNING *****
+      ***** <message>
+      ***** source: <file>:<line>
+      ***** function: <function>
+      ******************************************
+```
+
+The frame matches a CHARMM warning, so the banner stands out in long output.
+The source path is normalized as for errors. The banner is written in one
+operation and then flushed, so it stays in order with other output.
+Nothing crosses the C ABI: C and Python callers see the printed banner, and no
+status or diagnostic changes.
+
 ## Developer Architecture
 
 The native layer consists of `ApoCharmmErrorCode`, `ApoCharmmError`,
-`GetApoCharmmErrorCodeName()`, `APOCHARMM_THROW`, and `APOCHARMM_REQUIRE`.
-`src/ApoCharmmError.cpp` owns the diagnostic banner and source-path
-normalization. The native library receives its configured source root through
-the `APOCHARMM_SOURCE_ROOT` compile definition, allowing macro-captured paths to
-avoid exposing an absolute developer-machine prefix.
+`GetApoCharmmErrorCodeName()`, `APOCHARMM_THROW`, `APOCHARMM_REQUIRE`,
+`WriteApoCharmmWarning()`, and `APOCHARMM_WARN`. `src/ApoCharmmError.cpp` owns
+the error and warning banners and source-path normalization. The native library
+receives its configured source root through the `APOCHARMM_SOURCE_ROOT` compile
+definition, allowing macro-captured paths to avoid exposing an absolute
+developer-machine prefix.
 
 The C ABI layer has three roles. `apo_status` is the stable C-visible category.
 The private `status_from_error_code()` switch performs the explicit native-to-C
@@ -188,9 +211,9 @@ The focused regression coverage is in
 `test/unittests/unittest-apoCharmmError.cpp`,
 `test/unittests/unittest-capiError.cpp`, and
 `test/pytest/python_api_error.py`. These tests fix the category names and
-mappings, source capture, multiline rendering, C pointer lifetime, thread-local
-isolation, exception translation, destroy behavior, unknown Python statuses,
-and decoding fallbacks.
+mappings, source capture, multiline rendering, the warning banner, C pointer
+lifetime, thread-local isolation, exception translation, destroy behavior,
+unknown Python statuses, and decoding fallbacks.
 
 The principal architectural constraints are the single diagnostic slot per
 thread and the void C destruction API. A destroy failure cannot return a
@@ -203,8 +226,10 @@ arbitrarily large diagnostic under allocation failure.
 - Native C++: [ApoCharmmError](@ref ApoCharmmError),
   [ApoCharmmErrorCode](@ref ApoCharmmErrorCode),
   [GetApoCharmmErrorCodeName()](@ref GetApoCharmmErrorCodeName()),
-  [APOCHARMM_THROW](@ref APOCHARMM_THROW), and
-  [APOCHARMM_REQUIRE](@ref APOCHARMM_REQUIRE).
+  [APOCHARMM_THROW](@ref APOCHARMM_THROW),
+  [APOCHARMM_REQUIRE](@ref APOCHARMM_REQUIRE),
+  [WriteApoCharmmWarning()](@ref WriteApoCharmmWarning()), and
+  [APOCHARMM_WARN](@ref APOCHARMM_WARN).
 - C ABI: [apo_status](@ref apo_status) and
   [apo_last_error()](@ref apo_last_error()).
 - Python wrapper helpers: [check_status()](@ref python_apocharmm_check_status)

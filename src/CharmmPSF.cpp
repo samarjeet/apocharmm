@@ -239,15 +239,15 @@ const std::vector<int> &CharmmPSF::getIblo14(void) const { return m_Iblo14; }
 
 const std::vector<int> &CharmmPSF::getInb14(void) const { return m_Inb14; }
 
-const CudaContainer<int4> &CharmmPSF::getWaterMolecules(void) const {
+const std::vector<int4> &CharmmPSF::getWaterMolecules(void) const {
   return m_WaterMolecules;
 }
 
-const CudaContainer<int2> &CharmmPSF::getResidues(void) const {
+const std::vector<int2> &CharmmPSF::getResidues(void) const {
   return m_Residues;
 }
 
-const CudaContainer<int2> &CharmmPSF::getGroups(void) const { return m_Groups; }
+const std::vector<int2> &CharmmPSF::getGroups(void) const { return m_Groups; }
 
 const std::filesystem::path &CharmmPSF::getFilePath(void) const {
   return m_FilePath;
@@ -299,13 +299,13 @@ std::vector<int> &CharmmPSF::getIblo14(void) { return m_Iblo14; }
 
 std::vector<int> &CharmmPSF::getInb14(void) { return m_Inb14; }
 
-CudaContainer<int4> &CharmmPSF::getWaterMolecules(void) {
+std::vector<int4> &CharmmPSF::getWaterMolecules(void) {
   return m_WaterMolecules;
 }
 
-CudaContainer<int2> &CharmmPSF::getResidues(void) { return m_Residues; }
+std::vector<int2> &CharmmPSF::getResidues(void) { return m_Residues; }
 
-CudaContainer<int2> &CharmmPSF::getGroups(void) { return m_Groups; }
+std::vector<int2> &CharmmPSF::getGroups(void) { return m_Groups; }
 
 std::filesystem::path &CharmmPSF::getFilePath(void) { return m_FilePath; }
 
@@ -439,9 +439,9 @@ void CharmmPSF::swap(CharmmPSF &other) noexcept {
   m_Iblo14.swap(other.m_Iblo14);
   m_Inb14.swap(other.m_Inb14);
 
-  std::swap(m_WaterMolecules, other.m_WaterMolecules);
-  std::swap(m_Residues, other.m_Residues);
-  std::swap(m_Groups, other.m_Groups);
+  m_WaterMolecules.swap(other.m_WaterMolecules);
+  m_Residues.swap(other.m_Residues);
+  m_Groups.swap(other.m_Groups);
 
   m_FilePath.swap(other.m_FilePath);
 
@@ -463,7 +463,7 @@ void CharmmPSF::initializeWaterMolecules(void) {
   return;
 }
 
-int find(int node, const std::vector<int> &link) {
+static int find(int node, const std::vector<int> &link) {
   while (node != link[node])
     node = link[node];
   return node;

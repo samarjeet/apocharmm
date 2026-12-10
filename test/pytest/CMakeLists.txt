@@ -5,39 +5,41 @@ set(PYTHON_API_TESTS
   python_api_base.py
   python_api_timer.py
 
+  # Atom selection tests
+  python_api_atom_reference.py
+  python_api_atom_selection.py
+
   # Manager tests
   python_api_charmm_context.py
   python_api_force_manager.py
 
   # Object tests
+  python_api_charmm_crd.py
   python_api_charmm_parameters.py
   python_api_charmm_psf.py
-  python_api_charmm_crd.py
-  python_api_atom_reference.py
-  python_api_atom_selection.py
-
-  # Subscriber tests
-  python_api_subscriber.py
-  python_api_dcd_subscriber.py
-  python_api_restart_subscriber.py
-  python_api_dyna_subscriber.py
-
-  # Integrator tests
-  python_api_cuda_integrator.py
-  python_api_cuda_leap_frog_integrator.py
-  python_api_cuda_nose_hoover_integrator.py
-  python_api_cuda_langevin_thermostat_integrator.py
-  python_api_cuda_langevin_piston_integrator.py
-  python_api_cuda_velocity_verlet_integrator.py
-
-  # Minimizer tests
-  python_api_cuda_minimizer.py
 
   # Restraint tests
   python_api_harmonic_restraint_force.py
   python_api_harmonic_center_of_mass_restraint_force.py
   python_api_distance_restraint_force.py
   python_api_geometric_restraint_force.py
+
+  # Integrator tests
+  python_api_cuda_integrator.py
+  python_api_cuda_leap_frog_integrator.py
+  python_api_cuda_langevin_piston_integrator.py
+  python_api_cuda_langevin_thermostat_integrator.py
+  python_api_cuda_nose_hoover_integrator.py
+  python_api_cuda_velocity_verlet_integrator.py
+
+  # Minimizer tests
+  python_api_cuda_minimizer.py
+
+  # Subscriber tests
+  python_api_subscriber.py
+  python_api_dcd_subscriber.py
+  python_api_restart_subscriber.py
+  python_api_dyna_subscriber.py
 )
 
 # Python files that are imported by tests, but should not be registered as tests.

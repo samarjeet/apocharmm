@@ -465,8 +465,7 @@ __global__ static void InvertAsymmetricDisplacementKernel(
 void CudaLeapFrogIntegrator::resetNeighborList(void) {
   if (m_Context->getForceManager()->getPeriodicBoundaryCondition() ==
       PBC::P21) {
-    const CudaContainer<int2> &groups =
-        m_Context->getForceManager()->getPsf()->getGroups();
+    const CudaContainer<int2> &groups = m_Context->getGroups();
     const int numGroups = static_cast<int>(groups.size());
 
     if (numGroups > 0) {

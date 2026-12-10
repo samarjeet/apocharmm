@@ -70,8 +70,6 @@ typedef struct apo_charmm_psf apo_charmm_psf;
  * required section or record is missing, a numeric field or record shape is
  * invalid, a topology index or count is unsupported, host allocation fails, or
  * another uncategorized C++ exception is caught.
- * @return `APO_STATUS_CUDA_ERROR` if construction of derived CudaContainer
- * state encounters a CUDA allocation, copy, launch, or cleanup failure.
  *
  * @post On success, `*out` is non-NULL and owned by the caller.
  * @post On failure after `out` is validated, `*out` remains `NULL`.

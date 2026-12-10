@@ -70,6 +70,10 @@ each one as an integer constant, which `status` holds.
   Quick Start, gives a single line without the banner.
 - The fields are ordinary Python strings and integers, so they stay valid after
   later apoCHARMM calls.
+- Warnings raise nothing and do not stop a run. apoCHARMM prints each one to
+  standard output as a banner: an empty line, `***** apoCHARMM WARNING *****`,
+  the message, the source file, line and function that reported it, and a
+  closing row of asterisks.
 
 ## Related Pages
 

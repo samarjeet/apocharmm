@@ -65,7 +65,7 @@ void CudaHolonomicConstraint::setup(const double timeStep,
   const std::vector<int> &fixed = m_Context->getFixedAtomFlags().getHostArray();
 
   std::vector<int4> settleAtoms;
-  for (const int4 &water : m_Context->getWaterMolecules().getHostArray()) {
+  for (const int4 &water : m_Context->getWaterMolecules()) {
     const int numFixed = fixed[water.x] + fixed[water.y] + fixed[water.z];
     if (numFixed == 3)
       continue;

@@ -12,6 +12,8 @@
 #include "catch.hpp"
 
 #include <exception>
+#include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -234,4 +236,37 @@ TEST_CASE("ApoCharmmThrowCapturesSourceAndInheritance") {
                                                "exception", expectedSourceLine),
                     std::exception);
   }
+}
+
+TEST_CASE("ApoCharmmWarningFormatting") {
+  std::ostringstream output;
+  std::streambuf *const previousBuffer = std::cout.rdbuf(output.rdbuf());
+  WriteApoCharmmWarning("box is small", "warning_test.cpp", "WarningTest", 41);
+  std::cout.rdbuf(previousBuffer);
+
+  const std::string expected =
+      "\n"
+      "      ***** apoCHARMM WARNING *****\n"
+      "      ***** box is small\n"
+      "      ***** source: warning_test.cpp:41\n"
+      "      ***** function: WarningTest\n"
+      "      ******************************************\n";
+  CHECK(output.str() == expected);
+}
+
+TEST_CASE("ApoCharmmWarnCapturesSource") {
+  std::ostringstream output;
+  std::streambuf *const previousBuffer = std::cout.rdbuf(output.rdbuf());
+  const int expectedSourceLine = __LINE__ + 1;
+  APOCHARMM_WARN("macro warning");
+  std::cout.rdbuf(previousBuffer);
+
+  const std::string warning = output.str();
+  const std::string expectedSource =
+      "unittest-apoCharmmError.cpp:" + std::to_string(expectedSourceLine) +
+      '\n';
+
+  CHECK(warning.find("      ***** macro warning\n") != std::string::npos);
+  CHECK(warning.find(expectedSource) != std::string::npos);
+  CHECK(warning.find("      ***** source: /") == std::string::npos);
 }

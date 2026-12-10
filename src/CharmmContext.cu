@@ -86,8 +86,8 @@ static std::string describeCrystalType(const CRYSTAL crystalType) {
 }
 
 CharmmContext::CharmmContext(void)
-    : m_RandomSeed(0), m_RandomGenerator(0), m_Psf(nullptr), m_Prm(nullptr),
-      m_BoxDimensions({-9999.9999, -9999.9999, -9999.9999}),
+    : m_RandomSeed(0), m_RandomGenerator(0), m_Psf(nullptr), m_Groups(),
+      m_Prm(nullptr), m_BoxDimensions({-9999.9999, -9999.9999, -9999.9999}),
       m_HasBoxDimensions(false), m_CrystalType(CRYSTAL::UNSET),
       m_ForceManager(nullptr), m_NumAtoms(-1), m_NumDegreesOfFreedom(-1),
       m_Pbc(PBC::P1), m_HasPbc(false), m_CoordinatesChargesSP(),
@@ -135,6 +135,7 @@ CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
 CharmmContext::CharmmContext(const CharmmContext &other)
     : std::enable_shared_from_this<CharmmContext>(other) {
   m_Psf = other.m_Psf;
+  m_Groups = other.m_Groups;
   m_Prm = other.m_Prm;
   m_BoxDimensions = other.m_BoxDimensions;
   m_HasBoxDimensions = other.m_HasBoxDimensions;
@@ -190,6 +191,7 @@ void CharmmContext::setPsf(std::shared_ptr<CharmmPSF> psf) {
           std::to_string(psf->getNumAtoms()));
 
   m_Psf = psf;
+  m_Groups.set(psf->getGroups());
 
   this->setNumAtoms(psf->getNumAtoms());
   this->setCharges(psf->getCharges());
@@ -862,7 +864,7 @@ void CharmmContext::useHolonomicConstraints(
 
   // A constraint counts when it involves at least one free atom.
   if (m_UsingHolonomicConstraints) {
-    for (const int4 &water : this->getWaterMolecules().getHostArray()) {
+    for (const int4 &water : this->getWaterMolecules()) {
       const bool oxygenFree = (fixed[water.x] == 0);
       const bool hydrogen1Free = (fixed[water.y] == 0);
       const bool hydrogen2Free = (fixed[water.z] == 0);
@@ -1033,9 +1035,13 @@ const std::vector<Bond> &CharmmContext::getBonds(void) const {
   return m_Psf->getBonds();
 }
 
-const CudaContainer<int4> &CharmmContext::getWaterMolecules(void) const {
+const std::vector<int4> &CharmmContext::getWaterMolecules(void) const {
   this->requirePsf();
   return m_Psf->getWaterMolecules();
+}
+
+const CudaContainer<int2> &CharmmContext::getGroups(void) const {
+  return m_Groups;
 }
 
 const CudaContainer<int4> &CharmmContext::getShakeAtoms(void) const {
@@ -1137,7 +1143,7 @@ std::vector<Bond> &CharmmContext::getBonds(void) {
   return m_Psf->getBonds();
 }
 
-CudaContainer<int4> &CharmmContext::getWaterMolecules(void) {
+std::vector<int4> &CharmmContext::getWaterMolecules(void) {
   this->requirePsf();
   return m_Psf->getWaterMolecules();
 }
@@ -1322,8 +1328,7 @@ void CharmmContext::imageCentering(void) {
   double *forces = this->getForces()->xyz();
   const int forceStride = this->getForceStride();
 
-  const CudaContainer<int2> &groups = m_Psf->getGroups();
-  const int numGroups = groups.size();
+  const int numGroups = m_Groups.size();
 
   if (numGroups == 0)
     return;
@@ -1335,7 +1340,7 @@ void CharmmContext::imageCentering(void) {
       m_CoordinatesChargesDP.getDeviceArray().data(),
       m_CoordinatesChargesSP.getDeviceArray().data(),
       m_VelocitiesInverseMasses.getDeviceArray().data(), forces, forceStride,
-      groups.getDeviceArray().data(), numGroups, m_BoxDimensions[0],
+      m_Groups.getDeviceArray().data(), numGroups, m_BoxDimensions[0],
       m_BoxDimensions[1], m_BoxDimensions[2], m_Pbc));
 
   cudaCheck(cudaDeviceSynchronize());
@@ -1540,6 +1545,7 @@ void CharmmContext::syncStateFromForceManager(void) {
     const bool needToInitializeAtoms = (m_NumAtoms != psf->getNumAtoms());
 
     m_Psf = psf;
+    m_Groups.set(psf->getGroups());
     this->setNumAtoms(psf->getNumAtoms());
 
     if (needToInitializeAtoms) {
@@ -1581,6 +1587,7 @@ void CharmmContext::syncForceManagerFromState(void) {
       const bool needToInitializeAtoms = (m_NumAtoms != psf->getNumAtoms());
 
       m_Psf = psf;
+      m_Groups.set(psf->getGroups());
       this->setNumAtoms(psf->getNumAtoms());
 
       if (needToInitializeAtoms) {

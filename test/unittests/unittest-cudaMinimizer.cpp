@@ -269,8 +269,7 @@ TEST_CASE("CudaSteepestDescentMinimizerKeepsWaterRigid") {
 
   const std::vector<double4> coordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
-  const std::vector<int4> &waters =
-      ctx->getPsf()->getWaterMolecules().getHostArray();
+  const std::vector<int4> &waters = ctx->getPsf()->getWaterMolecules();
   REQUIRE(!waters.empty());
 
   // Every evaluated point satisfies the constraints, so the final one does:
@@ -471,8 +470,7 @@ TEST_CASE("CudaABNRMinimizerKeepsWaterRigid") {
 
   const std::vector<double4> coordinates =
       apo_test::CopyToHost<double4>(ctx->getCoordinatesChargesDP());
-  const std::vector<int4> &waters =
-      ctx->getPsf()->getWaterMolecules().getHostArray();
+  const std::vector<int4> &waters = ctx->getPsf()->getWaterMolecules();
   REQUIRE(!waters.empty());
 
   for (std::size_t i = 0; i < waters.size(); i++) {

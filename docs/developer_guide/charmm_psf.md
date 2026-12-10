@@ -44,17 +44,16 @@ int main() {
 }
 ```
 
-Link the example against the native apoCHARMM library and the CUDA runtime. The
-constructor can perform CUDA allocation while creating derived
-[CudaContainer](@ref CudaContainer) data even though the primary PSF records are
-host-resident.
+Link the example against the native apoCHARMM library and the CUDA runtime,
+which the library needs. `CharmmPSF` itself does no CUDA work: all of its data
+is host memory, so contexts on different GPUs can share one PSF.
 
 ## Construction and Required State
 
 The default native constructor creates an incomplete object. All six stored
-counts are `-1`, all vectors and CudaContainers are empty, and the file name is
-empty. `setNumAtoms()` can initialize only the atom count and the seven per-atom
-host vectors. It does not create a complete topology.
+counts are `-1`, all vectors are empty, and the file name is empty.
+`setNumAtoms()` can initialize only the atom count and the eight per-atom host
+vectors. It does not create a complete topology.
 
 The file format the constructor accepts is described on the
 [CharmmPsf](@ref charmm_psf) page. After primary parsing, construction performs
@@ -71,35 +70,26 @@ conventions, and derived state to remain consistent.
 
 ## Ownership and Lifetime
 
-A native `CharmmPSF` exclusively owns its scalar state, host vectors, strings,
-sets, and three CudaContainers. File paths and parsed strings are copied.
+A native `CharmmPSF` exclusively owns its scalar state, vectors, strings, and
+sets. File paths and parsed strings are copied.
 Constructors and setters do not retain references to caller-owned strings or
 vectors.
 
 Const C++ accessors return borrowed references to member storage. The member
 reference must not outlive the PSF object. Iterators, element references, and
-raw pointers obtained from a returned vector or CudaContainer follow that
-container's invalidation rules. Resizing, assignment, clearing, destruction,
-or device reallocation can invalidate previously borrowed addresses.
+raw pointers obtained from a returned vector follow that vector's invalidation
+rules. Resizing, assignment, clearing, or destruction can invalidate previously
+borrowed addresses.
 
-Copy construction creates independent host storage and independently copies the
-host and device mirrors of the residue, water, and group CudaContainers.
-Pre-existing divergence between a source container's mirrors is preserved rather
-than reconciled. Copy assignment is explicitly defaulted, performs sequential
-memberwise assignment, and is not transactional.
+Copy construction creates independent storage. Copy assignment is explicitly
+defaulted, performs sequential memberwise assignment, and is not transactional.
 
-Move construction and move assignment transfer all host containers, all three
-CudaContainer mirrors, and the stored file path without copying topology or
-device data. The moved-from source is restored to the exact default-constructed
-state: all six counts are `-1`, all host containers and CudaContainers are
-empty, and the stored path is empty. Move assignment is `noexcept`; cleanup
-failure while releasing the destination's former device allocations is discarded
-through the normal non-throwing destruction path.
+Move construction and move assignment transfer all containers and the stored
+file path without copying. The moved-from source is restored to the exact
+default-constructed state: all six counts are `-1`, all containers are empty,
+and the stored path is empty. Move assignment is `noexcept`.
 
-The implicit destructor is non-throwing. Nested device allocations are released
-through [CudaContainer](@ref CudaContainer) and
-[DeviceVector](@ref DeviceVector) non-throwing destruction. Cleanup failures
-during destruction are not propagated.
+The implicit destructor is non-throwing.
 
 Each public `apo_charmm_psf` handle owns a private
 `std::shared_ptr<CharmmPSF>`. Release the handle exactly once with
@@ -116,7 +106,7 @@ the corresponding native objects separately retain the shared native PSF.
 
 No layer provides internal synchronization for concurrent mutation or
 destruction. Externally serialize overlapping access whenever one operation can
-mutate the object, a returned native container, or associated CUDA storage.
+mutate the object or a returned native container.
 
 ## Data
 
@@ -155,27 +145,26 @@ representation. `iblo14[i]` is the cumulative number of flattened entries
 through atom `i`. `inb14` stores one-based atom numbers for connected atoms
 whose zero-based index is greater than the source atom's index.
 
-The three derived CudaContainers are one-dimensional arrays:
+The three derived vectors are one-dimensional arrays:
 
-| Container | Element layout |
+| Vector | Element layout |
 | --- | --- |
 | Water molecules | `int4(oxygen, hydrogen1, hydrogen2, 0)` |
 | Residues | `int2(first_atom, last_atom)` |
 | Groups | `int2(first_atom, last_atom)` |
 
-All listed atom indices in those CudaContainers are zero-based and interval
+All listed atom indices in those vectors are zero-based and interval
 endpoints are inclusive. Water recognition currently requires consecutive atom
 types `OT`, `HT`, `HT`. Residue intervals currently split when the numeric
 residue identifier changes. Group intervals currently assume every bonded
 component occupies contiguous atom indices.
 
-The host and device arrays in each [CudaContainer](@ref CudaContainer) are
-mirrors by convention, not continuously coherent storage. The PSF file
-constructor uses CudaContainer modifiers to populate both mirrors. Later
-host-only mutation is not visible on the device until `transferToDevice()`
-succeeds. Device-only mutation is not visible on the host until
-`transferToHost()` succeeds. These transfers preserve values without unit
-conversion.
+The PSF keeps no device copy of them. A [CharmmContext](@ref CharmmContext)
+copies the groups to its GPU whenever it takes a PSF, because image centering
+and the P21 displacement flip of the leapfrog integrators read them there. The
+waters and residues are read on the host: SETTLE builds its own device copy of
+the waters when an integrator or minimizer sets up its constraints, and atom
+selections use the residues and groups.
 
 ## Errors
 
@@ -183,8 +172,8 @@ The native file constructor throws [ApoCharmmError](@ref ApoCharmmError) with
 `ApoCharmmErrorCode::InvalidArgument` for an empty path. File I/O failures,
 missing sections, malformed records, non-finite numeric values, unsupported
 counts, and out-of-range topology atom numbers use
-`ApoCharmmErrorCode::Runtime`. CUDA failures while creating or copying residue,
-water, or group CudaContainers use `ApoCharmmErrorCode::Cuda`.
+`ApoCharmmErrorCode::Runtime`. PSF parsing does no CUDA work, so it reports no
+`ApoCharmmErrorCode::Cuda`.
 
 `setNumAtoms()` reports `ApoCharmmErrorCode::InvalidArgument` for a negative
 count. `setAtomCharges()` reports `ApoCharmmErrorCode::NotInitialized` when the
@@ -199,13 +188,12 @@ containers are not transactional. An exception can leave already-applied
 changes observable when the object itself survives the failed operation.
 
 The C ABI maps invalid inputs to `APO_STATUS_INVALID_ARGUMENT`, parser and
-uncategorized runtime failures to `APO_STATUS_RUNTIME_ERROR`, CUDA failures to
-`APO_STATUS_CUDA_ERROR`, and uninitialized aggregate state to
-`APO_STATUS_NOT_INITIALIZED`. Every status-returning function clears the calling
-thread's previous diagnostic. Failure leaves borrowed thread-local text
-available through [apo_last_error](@ref apo_last_error). Copy that text before
-another guarded call on the same thread. Normal destruction preserves the
-previous diagnostic.
+uncategorized runtime failures to `APO_STATUS_RUNTIME_ERROR`, and uninitialized
+aggregate state to `APO_STATUS_NOT_INITIALIZED`. Every status-returning function
+clears the calling thread's previous diagnostic. Failure leaves borrowed
+thread-local text available through [apo_last_error](@ref apo_last_error). Copy
+that text before another guarded call on the same thread. Normal destruction
+preserves the previous diagnostic.
 
 C ABI count and scalar output slots are set to zero before handle validation.
 After those output pointers are validated, a later failure leaves the zero
@@ -232,7 +220,8 @@ not maintain dirty flags and does not automatically:
 - rebuild water tuples after atom-type changes;
 - rebuild connectivity, groups, or exclusions after bond changes;
 - rebuild parameter or force data retained by a ForceManager;
-- transfer a modified CudaContainer mirror;
+- refresh the device copy of the groups held by a CharmmContext, which is
+  made again only when the context takes the PSF again;
 - reparse a file after changing the stored file-name string.
 
 After low-level mutation, the caller must restore all affected invariants before
@@ -260,24 +249,21 @@ The C ABI file-name getter has no companion required-length query. It writes all
 elements in the supplied output buffer, padding beyond the stored path with
 spaces. The Python wrapper consequently uses a fixed 1024-byte buffer.
 
-CharmmPSF does not store a CUDA stream or device identifier. Device operations
-use the CUDA runtime state current on the calling thread. CudaContainer
-modifiers can allocate, copy, launch work on the default stream, or release
-device storage. The PSF constructor does not provide an independent
-CharmmPSF-level synchronization contract.
+CharmmPSF stores no CUDA stream, device identifier, or device memory, and none
+of its operations uses the GPU.
 
 ## Developer Architecture
 
 The public native declarations are in `include/CharmmPSF.h`. Parsing,
 derivation, aggregate calculations, and accessor definitions are in
-`src/CharmmPSF.cu`, which is registered in `src/CMakeLists.txt`. Primary PSF
-parsing is host-side despite the `.cu` extension. CUDA work enters through the
-three CudaContainer members.
+`src/CharmmPSF.cpp`, which is registered in `src/CMakeLists.txt` and compiled
+as plain C++.
 
 The native ownership graph has one `CharmmPSF` as the exclusive owner of all
 parsed and derived storage. ForceManager and CharmmContext normally hold the
 same PSF through `std::shared_ptr<CharmmPSF>`. They do not copy topology during
-ordinary association.
+ordinary association; the one exception is the context's device copy of the
+groups.
 
 The public C ABI type is declared in
 `capi/include/apocharmm_c/CharmmPsf.h`. Its private definition in
@@ -304,16 +290,8 @@ The principal native lifecycle is:
 
 Normal parsed-state invariants include nonnegative counts, per-atom vectors
 matching the atom count, topology-vector lengths matching their counts, valid
-atom indices, outer connectivity vectors matching the atom count, and coherent
-derived CudaContainer mirrors. The public mutable accessors bypass every one of
-these invariants.
-
-Water, residue, and group CudaContainer modifiers are the native-to-CUDA data
-boundary. Repeated `push_back()` can grow host and device allocations
-independently and launch a one-thread device write. `shrink_to_fit()` can
-reallocate device storage. Construction therefore has allocation and transfer
-costs proportional to the derived-record counts, with repeated growth overhead
-when many records are appended.
+atom indices, and outer connectivity vectors matching the atom count. The public
+mutable accessors bypass every one of these invariants.
 
 The C ABI guard is the language boundary. It clears thread-local diagnostics,
 maps `ApoCharmmErrorCode` values to exact `apo_status` values, maps legacy
@@ -328,10 +306,8 @@ length-aware APIs, making derived-state rebuilding explicit, and supporting
 additional water naming conventions.
 
 Performance-sensitive paths are complete-file loading, repeated host string
-allocation, set-based connectivity construction, repeated CudaContainer
-appends, device reallocation during shrinking, deep copying of all three
-CudaContainers, and reconstruction of flattened inclusion/exclusion lists on
-every call.
+allocation, set-based connectivity construction, and reconstruction of
+flattened inclusion/exclusion lists on every call.
 
 Focused native coverage is in
 `test/unittests/unittest-charmmPSF.cpp`. Direct C ABI coverage is in
@@ -359,9 +335,8 @@ Python file-name buffer limit.
   and the stored path.
 - [ForceManager Internals](@ref force_manager_internals) retains shared PSF
   ownership and initializes native force implementations.
-- [CharmmContext Internals](@ref charmm_context_internals) retains a PSF and
-  imports its charges and masses into simulation state.
-- [CudaContainer](@ref cuda_container) documents the host/device mirrors used
-  for residues, waters, and groups.
+- [CharmmContext Internals](@ref charmm_context_internals) retains a PSF,
+  imports its charges and masses into simulation state, and keeps the device
+  copy of its groups.
 - [ApoCharmmError Internals](@ref apocharmm_error_internals) documents native
   exceptions and C/Python error translation.

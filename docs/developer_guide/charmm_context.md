@@ -239,7 +239,9 @@ their host arrays.
 The image-centering kernel treats each PSF group as one inclusive contiguous
 atom-index range and images the group based on the arithmetic center of its
 coordinates. `PBC::P21` X-boundary crossings additionally reflect Y and Z
-coordinates, velocities, and forces.
+coordinates, velocities, and forces. The kernel reads the context's device
+copy of the groups, `getGroups()`, which the context makes whenever it takes a
+PSF; the leapfrog integrators' P21 displacement flip reads the same copy.
 
 `calculatePotentialEnergy()` also calculates forces and virial; read them, and
 the aggregate energy, through the attached `ForceManager`. In the Python

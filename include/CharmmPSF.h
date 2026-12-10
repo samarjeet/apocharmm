@@ -10,8 +10,6 @@
 
 #pragma once
 
-#include "CudaContainer.h"
-
 #include <filesystem>
 #include <set>
 #include <string>
@@ -144,9 +142,9 @@ struct InclusionExclusion {
  * A CharmmPSF stores segment and residue identifiers, atom names and types,
  * charges, masses, bonded topology, topological connectivity, CHARMM-style
  * exclusion arrays, residue intervals, connected-component intervals, and
- * recognized water molecules. Per-atom metadata and bonded records are
- * host-resident. Residue, connected-component, and water records are stored in
- * @ref CudaContainer objects with independent host and device mirrors.
+ * recognized water molecules. All of it is host memory, so contexts on
+ * different GPUs can share one PSF; each CharmmContext keeps its own device
+ * copy of the groups for image centering.
  *
  * The file constructor parses the PSF synchronously on the calling host thread.
  * It then derives residue intervals, water tuples, connected components, and
@@ -157,22 +155,19 @@ struct InclusionExclusion {
  * terms use zero-based atom indices.
  *
  * Const accessors return borrowed references to object-owned storage. Mutable
- * accessors are unchecked escape hatches: they do not update stored counts,
- * dependent tables, or host/device coherence. See @ref charmm_psf_mutation.
+ * accessors are unchecked escape hatches: they do not update stored counts or
+ * dependent tables. See @ref charmm_psf_mutation.
  *
- * Copy construction deep-copies all host vectors and both mirrors of each
- * CudaContainer. Copy assignment is explicitly defaulted and performs
- * sequential memberwise assignment, so a later allocation or CUDA failure can
- * leave partially assigned state. Move construction and move assignment
- * transfer all owned host and device storage and leave the source in the exact
+ * Copy construction deep-copies all vectors. Copy assignment is explicitly
+ * defaulted and performs sequential memberwise assignment, so a later
+ * allocation failure can leave partially assigned state. Move construction and
+ * move assignment transfer all owned storage and leave the source in the exact
  * default-constructed state.
  *
- * The compiler-generated destructor is non-throwing. Nested CUDA-owning
- * containers use non-throwing destruction and discard CUDA cleanup failures
- * during destruction.
+ * The compiler-generated destructor is non-throwing.
  *
  * The class provides no internal locking. Callers must externally synchronize
- * concurrent mutation, destruction, or access that can overlap CUDA operations.
+ * concurrent access whenever one operation mutates or destroys the object.
  *
  * @warning Parsed and derived state is consistent only until unchecked mutable
  * access or a partial low-level reconfiguration changes one component without
@@ -186,8 +181,8 @@ public:
    * @brief Constructs an uninitialized, empty PSF object.
    *
    * The atom, bond, angle, proper-dihedral, improper-dihedral, and cross-term
-   * counts are initialized to `-1`. All host vectors and CudaContainer members
-   * are empty, and the stored file name is empty.
+   * counts are initialized to `-1`. All vectors are empty, and the stored file
+   * name is empty.
    *
    * @post Aggregate methods requiring an initialized atom count report
    * `ApoCharmmErrorCode::NotInitialized`.
@@ -220,8 +215,6 @@ public:
    * has an invalid field count, a numeric field is malformed or non-finite, an
    * IMOVE field is negative, a topology atom number is out of range, or a
    * supported section count exceeds `int`.
-   * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if allocation,
-   * copying, launch checking, or cleanup for a derived CudaContainer fails.
    * @throws std::bad_alloc If host-side parsing, topology storage, or
    * diagnostic construction cannot allocate memory.
    * @throws std::length_error If a file, container, or diagnostic exceeds an
@@ -230,24 +223,18 @@ public:
    * @post On success, all stored nonnegative counts and parser-owned vectors
    * describe the parsed PSF, and all constructor-derived tables have been
    * created.
-   * @note Construction does not select a CUDA device or stream and does not
-   * issue a CharmmPSF-level device-wide synchronization.
+   * @note Construction performs no CUDA work.
    */
   CharmmPSF(const std::filesystem::path &filePath);
 
   /**
    * @brief Constructs an independent deep copy of another PSF object.
    *
-   * All scalar values and host vectors are copied. Each CudaContainer copies
-   * its host and device mirrors independently, preserving any pre-existing
-   * host/device divergence in `other`.
+   * All scalar values and vectors are copied.
    *
    * @param[in] other PSF object to copy. The source remains unchanged and is
    * not retained.
-   * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if copying a
-   * CudaContainer device allocation fails.
-   * @throws std::bad_alloc If a host or device-copy diagnostic allocation
-   * fails.
+   * @throws std::bad_alloc If a copy cannot allocate storage.
    * @throws std::length_error If copied storage exceeds an
    * implementation-defined limit.
    *
@@ -258,16 +245,15 @@ public:
   /**
    * @brief Constructs a PSF by transferring another PSF's complete state.
    *
-   * Host vectors, connectivity sets, file-path storage, and all three
-   * CudaContainer mirrors are transferred without allocation, copying,
-   * transfer, or synchronization.
+   * Vectors, connectivity sets, and file-path storage are transferred without
+   * allocation or copying.
    *
    * @param[in,out] other PSF whose complete owned state is transferred.
    *
    * @post This object contains the state that `other` held before construction.
    * @post `other` is equivalent to a default-constructed `CharmmPSF`: all six
-   * counts are `-1`, all host containers are empty, all CudaContainers are
-   * empty, and the stored file path is empty.
+   * counts are `-1`, all containers are empty, and the stored file path is
+   * empty.
    */
   CharmmPSF(CharmmPSF &&other) noexcept;
 
@@ -278,8 +264,8 @@ public:
    * @param[in] other PSF whose complete stored state is copied.
    * @return A borrowed mutable reference to this object.
    *
-   * @warning Assignment is sequential rather than transactional. A later host
-   * allocation or CUDA failure can leave earlier members assigned.
+   * @warning Assignment is sequential rather than transactional. A later
+   * allocation failure can leave earlier members assigned.
    */
   CharmmPSF &operator=(const CharmmPSF &other) = default;
 
@@ -297,8 +283,6 @@ public:
    * @post For distinct objects, `other` is equivalent to a
    * default-constructed `CharmmPSF`.
    * @post Self-move assignment leaves the PSF unchanged.
-   * @warning CUDA cleanup failure while releasing the destination's former
-   * CudaContainer storage is discarded, consistent with destruction.
    */
   CharmmPSF &operator=(CharmmPSF &&other) noexcept;
 
@@ -337,8 +321,8 @@ public:
   /**
    * @brief Replaces all per-atom partial charges.
    *
-   * The input is copied into host-owned storage. No topology, aggregate cache,
-   * CudaContainer, or device allocation is changed.
+   * The input is copied into host-owned storage. No topology or aggregate cache
+   * is changed.
    *
    * @param[in] charges Host vector containing exactly `getNumAtoms()` finite or
    * non-finite `double` values in elementary-charge units. This setter does not
@@ -591,37 +575,36 @@ public:
   /**
    * @brief Returns recognized three-site water tuples.
    *
-   * @return Borrowed const reference to the object-owned
-   * `CudaContainer<int4>`. Each host/device element stores zero-based
-   * `(oxygen, hydrogen1, hydrogen2, 0)` components in `x`, `y`, `z`, `w`
-   * order. No ownership is transferred.
+   * @return Borrowed const reference to the object-owned host vector. Each
+   * element stores zero-based `(oxygen, hydrogen1, hydrogen2, 0)` components
+   * in `x`, `y`, `z`, `w` order. No ownership is transferred.
    * @note File construction recognizes only consecutive atom types
    * `OT`, `HT`, `HT`.
    */
-  const CudaContainer<int4> &getWaterMolecules(void) const;
+  const std::vector<int4> &getWaterMolecules(void) const;
 
   /**
    * @brief Returns contiguous residue intervals.
    *
-   * @return Borrowed const reference to the object-owned
-   * `CudaContainer<int2>`. Each element stores a zero-based inclusive
-   * `[x, y]` atom interval. No ownership is transferred.
+   * @return Borrowed const reference to the object-owned host vector. Each
+   * element stores a zero-based inclusive `[x, y]` atom interval. No
+   * ownership is transferred.
    * @warning The current parser starts a new interval only when the numeric
    * residue identifier changes; a segment change alone does not split an
    * interval.
    */
-  const CudaContainer<int2> &getResidues(void) const;
+  const std::vector<int2> &getResidues(void) const;
 
   /**
    * @brief Returns contiguous connected-component intervals.
    *
-   * @return Borrowed const reference to the object-owned
-   * `CudaContainer<int2>`. Each element stores a zero-based inclusive
-   * `[x, y]` interval. No ownership is transferred.
+   * @return Borrowed const reference to the object-owned host vector. Each
+   * element stores a zero-based inclusive `[x, y]` interval. No ownership is
+   * transferred.
    * @warning The current construction assumes every bonded component occupies
    * one contiguous atom-index interval.
    */
-  const CudaContainer<int2> &getGroups(void) const;
+  const std::vector<int2> &getGroups(void) const;
 
   /**
    * @brief Returns the path supplied to the file constructor.
@@ -811,36 +794,33 @@ public:
   /**
    * @brief Returns unchecked mutable access to recognized water tuples.
    *
-   * @return Borrowed mutable reference to the object-owned
-   * `CudaContainer<int4>`. No ownership is transferred.
-   * @warning Host and device mirrors are not automatically coherent. Host
-   * mutation requires `transferToDevice()` before device consumers can observe
-   * it; device mutation requires `transferToHost()` before host consumers can
-   * observe it. See @ref charmm_psf_mutation.
+   * @return Borrowed mutable reference to object-owned host storage. No
+   * ownership is transferred.
+   * @warning Mutation does not update the degrees of freedom or the
+   * constraints that a context and its integrators already derived from these
+   * tuples. See @ref charmm_psf_mutation.
    */
-  CudaContainer<int4> &getWaterMolecules(void);
+  std::vector<int4> &getWaterMolecules(void);
 
   /**
    * @brief Returns unchecked mutable access to residue intervals.
    *
-   * @return Borrowed mutable reference to the object-owned
-   * `CudaContainer<int2>`. No ownership is transferred.
-   * @warning Mutation does not update residue metadata. Host and device mirrors
-   * require explicit transfer after one-sided mutation. See
+   * @return Borrowed mutable reference to object-owned host storage. No
+   * ownership is transferred.
+   * @warning Mutation does not update residue metadata. See
    * @ref charmm_psf_mutation.
    */
-  CudaContainer<int2> &getResidues(void);
+  std::vector<int2> &getResidues(void);
 
   /**
    * @brief Returns unchecked mutable access to connected-component intervals.
    *
-   * @return Borrowed mutable reference to the object-owned
-   * `CudaContainer<int2>`. No ownership is transferred.
-   * @warning Mutation does not update bonds or connectivity. Host and device
-   * mirrors require explicit transfer after one-sided mutation. See
-   * @ref charmm_psf_mutation.
+   * @return Borrowed mutable reference to object-owned host storage. No
+   * ownership is transferred.
+   * @warning Mutation does not update bonds or connectivity, and a context
+   * sees it only when it takes the PSF again. See @ref charmm_psf_mutation.
    */
-  CudaContainer<int2> &getGroups(void);
+  std::vector<int2> &getGroups(void);
 
   /**
    * @brief Returns unchecked mutable access to the stored file path.
@@ -915,33 +895,28 @@ private:
   /**
    * @brief Exchanges complete owned PSF state with another object.
    *
-   * @param[in,out] other PSF whose scalar, host, device, and path state is
-   * exchanged with this object.
+   * @param[in,out] other PSF whose complete state is exchanged with this
+   * object.
    *
    * @post Each object contains the complete previous state of the other.
-   * @note The operation performs no allocation, data copy, CUDA transfer, or
-   * synchronization.
+   * @note The operation performs no allocation or data copy.
    */
   void swap(CharmmPSF &other) noexcept;
 
   /**
    * @brief Rebuilds recognized three-site water tuples from atom types.
    *
-   * The existing water container is cleared. The method scans atom types in
+   * The existing water vector is cleared. The method scans atom types in
    * atom-index order and records every consecutive `OT`, `HT`, `HT` triple as
    * `(oxygen, hydrogen1, hydrogen2, 0)`. Recognized triples do not overlap.
    *
-   * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if clearing,
-   * appending, copying, allocation, launch checking, or shrinking the
-   * CudaContainer fails.
-   * @throws std::bad_alloc If host-side growth or diagnostic construction
-   * cannot allocate storage.
+   * @throws std::bad_alloc If the vector cannot grow.
    * @throws std::length_error If derived storage exceeds an
    * implementation-defined limit.
    *
    * @pre `m_NumAtoms` is nonnegative and `m_AtomTypes` contains at least
    * `m_NumAtoms` entries.
-   * @post The host and device water mirrors contain the recognized tuples.
+   * @post `m_WaterMolecules` contains the recognized tuples.
    */
   void initializeWaterMolecules(void);
 
@@ -952,9 +927,7 @@ private:
    * representative is then interpreted as the inclusive end atom of a
    * contiguous component interval and appended to `m_Groups`.
    *
-   * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if appending or
-   * shrinking the groups CudaContainer fails.
-   * @throws std::bad_alloc If host-side union-find or container growth cannot
+   * @throws std::bad_alloc If the union-find array or the group vector cannot
    * allocate storage.
    * @throws std::length_error If derived storage exceeds an
    * implementation-defined limit.
@@ -963,7 +936,7 @@ private:
    * `[0, m_NumAtoms)`, and every bonded component occupies a contiguous atom
    * interval.
    * @post One inclusive zero-based interval has been appended per interpreted
-   * component and both CudaContainer mirrors contain the resulting list.
+   * component.
    * @warning The method does not clear `m_Groups` before appending and is
    * currently called only once during file construction.
    */
@@ -1006,8 +979,6 @@ private:
    * @throws ApoCharmmError With `ApoCharmmErrorCode::Runtime` for file I/O,
    * missing sections, premature end of file, unsupported counts, malformed
    * records, non-finite numeric fields, or out-of-range atom numbers.
-   * @throws ApoCharmmError With `ApoCharmmErrorCode::Cuda` if appending or
-   * shrinking residue intervals fails in a CudaContainer operation.
    * @throws std::bad_alloc If parsing or storage allocation fails.
    * @throws std::length_error If the file or parsed storage exceeds an
    * implementation-defined limit.
@@ -1067,12 +1038,12 @@ private:
   std::vector<int> m_Inb14;
 
   /**
-   * Owns host/device mirrors for recognized waters, residue intervals, and
-   * interpreted connected-component intervals.
+   * Owns the recognized waters, residue intervals, and interpreted
+   * connected-component intervals.
    */
-  CudaContainer<int4> m_WaterMolecules;
-  CudaContainer<int2> m_Residues;
-  CudaContainer<int2> m_Groups;
+  std::vector<int4> m_WaterMolecules;
+  std::vector<int2> m_Residues;
+  std::vector<int2> m_Groups;
 
   /** Owns the path supplied to successful file construction. */
   std::filesystem::path m_FilePath;
