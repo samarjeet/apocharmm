@@ -15,12 +15,9 @@
 #include "ApoCharmmError.h"
 #include "gpu_utils.h"
 
-#include <algorithm>
 #include <cuda.h>
-#include <fstream>
-#include <iostream>
 #include <sstream>
-#include <utility>
+#include <vector>
 
 [[noreturn]]
 void ThrowCudaError(const cudaError_t error, const std::string_view failureKind,
@@ -431,189 +428,34 @@ void gpu_range_stop() { nvtxRangePop(); }
 
 //----------------------------------------------------------------------------------------
 
-__global__ void read_CUDA_ARCH_kernel(int *cuda_arch) {
-  if (threadIdx.x == 0) {
-#if __CUDA_ARCH__ == 100
-    *cuda_arch = 100;
-#elif __CUDA_ARCH__ == 110
-    *cuda_arch = 110;
-#elif __CUDA_ARCH__ == 120
-    *cuda_arch = 120;
-#elif __CUDA_ARCH__ == 130
-    *cuda_arch = 130;
-#elif __CUDA_ARCH__ == 200
-    *cuda_arch = 200;
-#elif __CUDA_ARCH__ == 210
-    *cuda_arch = 210;
-#elif __CUDA_ARCH__ == 300
-    *cuda_arch = 300;
-#elif __CUDA_ARCH__ == 350
-    *cuda_arch = 350;
-#elif __CUDA_ARCH__ == 500
-    *cuda_arch = 500;
-#elif __CUDA_ARCH__ == 600
-    *cuda_arch = 600;
-#elif __CUDA_ARCH__ == 700
-    *cuda_arch = 700;
-// Later architectures have not yet arrived as of July 2019
-#elif __CUDA_ARCH__ == 800
-    *cuda_arch = 800;
-#elif __CUDA_ARCH__ == 900
-    *cuda_arch = 900;
-#else
-    *cuda_arch = 10000;
-#endif
-  }
-}
-
 //
-// Reads the value of __CUDA_ARCH__ from device code
+// Returns the properties of the calling thread's current device. The first call
+// reads the properties of every visible device into a table. C++ initializes
+// the function-local static once, even if several threads make the first call
+// at the same time.
 //
-int read_CUDA_ARCH() {
-  int *d_cuda_arch;
-  int h_cuda_arch;
-  allocate<int>(&d_cuda_arch, 1);
+static const cudaDeviceProp &current_device_properties(void) {
+  static const std::vector<cudaDeviceProp> properties = [](void) {
+    int numDevices = 0;
+    cudaCheck(cudaGetDeviceCount(&numDevices));
+    std::vector<cudaDeviceProp> table(numDevices);
+    for (int device = 0; device < numDevices; device++)
+      cudaCheck(cudaGetDeviceProperties(&table[device], device));
+    return table;
+  }();
 
-  read_CUDA_ARCH_kernel<<<1, 1>>>(d_cuda_arch);
-  cudaError_t err = cudaGetLastError();
-  if (err != cudaSuccess) {
-    std::cout << "Error executing CUDA kernel read_CUDA_ARCH_kernel in file "
-              << __FILE__ << std::endl;
-    std::cout << "Error string: " << cudaGetErrorString(err) << std::endl;
-    std::cout << "Possible cause: Device compute capability is less than the "
-                 "compute capability the code was compiled for."
-              << std::endl;
-    exit(1);
-  }
-  cudaCheck(cudaDeviceSynchronize());
-
-  copy_DtoH_sync<int>(d_cuda_arch, &h_cuda_arch, 1);
-
-  deallocate<int>(&d_cuda_arch);
-
-  return h_cuda_arch;
-}
-//----------------------------------------------------------------------------------------
-
-static int gpu_ind = -1;
-static cudaDeviceProp gpu_prop;
-static int cuda_arch;
-static int high_priority;
-static int low_priority;
-
-bool gpuDevCompare(std::pair<int, cudaDeviceProp> dev1,
-                   std::pair<int, cudaDeviceProp> dev2) {
-  int dev1cc = dev1.second.major * 100 + dev1.second.minor;
-  int dev2cc = dev2.second.major * 100 + dev2.second.minor;
-  if (dev1cc == dev2cc) {
-    // Same compute capacity, choose by the number of SMs
-    int dev1sm = dev1.second.multiProcessorCount;
-    int dev2sm = dev2.second.multiProcessorCount;
-    return (dev1sm >= dev2sm);
-  } else {
-    return (dev1cc >= dev2cc);
-  }
+  int device = 0;
+  cudaCheck(cudaGetDevice(&device));
+  return properties[device];
 }
 
-void start_gpu(int prnlev, int numnode, int mynode, std::vector<int> &devices) {
-  int deviceNum;
-  // cudaCheck(cudaGetDeviceCount(&deviceNum));
-
-  cudaError_t error_id = cudaGetDeviceCount(&deviceNum);
-  if (error_id != cudaSuccess) {
-    std::cout << cudaGetErrorString(error_id) << std::endl;
-    exit(1);
-  }
-
-  if (deviceNum == 0) {
-    std::cout << "No CUDA device found" << std::endl;
-    exit(1);
-  }
-
-  if (devices.size() != static_cast<std::size_t>(numnode)) {
-    // if (mynode == 0) std::cout << "Selecting GPUs most powerful first" <<
-    // std::endl;
-    // Get all device properties and sort "most powerful first"
-    std::vector<int> deviceID(deviceNum);
-    std::vector<std::pair<int, cudaDeviceProp>> gpuList(deviceNum);
-    for (int i = 0; i < deviceNum; i++) {
-      gpuList.at(i).first = i;
-      cudaCheck(cudaGetDeviceProperties(&gpuList.at(i).second, i));
-    }
-    std::sort(gpuList.begin(), gpuList.end(), gpuDevCompare);
-    gpu_ind = gpuList.at(mynode % deviceNum).first;
-  } else {
-    // if (mynode == 0) std::cout << "Selecting GPUs using device list" <<
-    // std::endl;
-    // Use devices in order determined by "devices"
-    gpu_ind = devices.at(mynode % deviceNum);
-  }
-  cudaCheck(cudaSetDevice(gpu_ind));
-
-  cudaCheck(cudaDeviceSynchronize());
-
-  cudaCheck(cudaGetDeviceProperties(&gpu_prop, gpu_ind));
-
-  // std::cout << "CUDA device " << gpu_ind << " has compute mode "
-  //          << gpu_prop.computeMode << "\n";
-  if (has_stream_priorities()) {
-    cudaCheck(cudaDeviceGetStreamPriorityRange(&low_priority, &high_priority));
-  }
-
-  if (gpu_prop.major < 2) {
-    std::cout << "CUDA device(s) must have compute capability 2.0 or higher"
-              << std::endl;
-    exit(1);
-  }
-
-  int cuda_driver_version;
-  cudaCheck(cudaDriverGetVersion(&cuda_driver_version));
-
-  int cuda_rt_version;
-  cudaCheck(cudaRuntimeGetVersion(&cuda_rt_version));
-
-  cuda_arch = read_CUDA_ARCH();
-
-  if (cuda_arch < 200) {
-    std::cout << "Code must be compiled with compute capability 2.0 or higher"
-              << std::endl;
-    exit(1);
-  }
-
-#ifdef USE_TEXTURE_OBJECTS
-  if (cuda_arch < 300 || cuda_rt_version < 5000 || cuda_driver_version < 5000) {
-    std::cout << "When compiled with USE_TEXTURE_OBJECTS, CUDA 5.0 and compute "
-                 "capability 3.0 (Kepler) or greater required"
-              << std::endl;
-    exit(1);
-  }
-#endif
-
-  if (mynode == 0) {
-    // std::cout << "Number of CUDA devices found " << deviceNum <<
-    // std::endl; std::cout << "Using CUDA driver version " <<
-    // cuda_driver_version << std::endl; std::cout << "Using CUDA runtime
-    // version " << cuda_rt_version << std::endl; std::cout << "Compiled
-    // using CUDA_ARCH " << cuda_arch << std::endl;
-  }
-
-  if (prnlev >= 2) {
-    std::cout << "Node " << mynode << " uses CUDA device " << gpu_ind << " "
-              << gpu_prop.name << " with CUDA_ARCH " << cuda_arch << std::endl;
-  }
-}
-
-void stop_gpu() {
-  cudaCheck(cudaDeviceReset());
-  gpu_ind = -1;
-}
-
-int3 get_max_nblock() {
+int3 get_max_nblock(void) {
+  const cudaDeviceProp &properties = current_device_properties();
   int3 max_nblock;
-  max_nblock.x = gpu_prop.maxGridSize[0];
-  max_nblock.y = gpu_prop.maxGridSize[1];
-  max_nblock.z = gpu_prop.maxGridSize[2];
-  if (cuda_arch <= 200) {
+  max_nblock.x = properties.maxGridSize[0];
+  max_nblock.y = properties.maxGridSize[1];
+  max_nblock.z = properties.maxGridSize[2];
+  if (get_cuda_arch() <= 200) {
     max_nblock.x = min(65535, max_nblock.x);
     max_nblock.y = min(65535, max_nblock.y);
     max_nblock.z = min(65535, max_nblock.z);
@@ -621,39 +463,17 @@ int3 get_max_nblock() {
   return max_nblock;
 }
 
-bool has_stream_priorities() {
-  return (bool)gpu_prop.streamPrioritiesSupported;
+int get_max_nthread(void) {
+  return current_device_properties().maxThreadsPerBlock;
 }
 
-int low_stream_priority() { return low_priority; }
-
-int high_stream_priority() { return high_priority; }
-
-int get_max_nthread() { return gpu_prop.maxThreadsPerBlock; }
-
-int get_max_shmem_size() { return gpu_prop.sharedMemPerBlock; }
-
-int get_major() { return gpu_prop.major; }
-
-int get_gpu_ind() { return gpu_ind; }
-
-int get_cuda_arch() { return cuda_arch; }
-
-//
-// Save float3 device buffer on disk
-//
-void save_float3(const int n, const float3 *buf, const char *filename) {
-  std::ofstream file(filename);
-  if (file.is_open()) {
-    float3 *h_buf = new float3[n];
-    copy_DtoH_sync<float3>(buf, h_buf, n);
-    for (int i = 0; i < n; i++) {
-      file << h_buf[i].x << " " << h_buf[i].y << " " << h_buf[i].z << std::endl;
-    }
-    delete[] h_buf;
-  } else {
-    std::cerr << "Error opening file " << filename << std::endl;
-    exit(1);
-  }
+int get_max_shmem_size(void) {
+  return current_device_properties().sharedMemPerBlock;
 }
+
+int get_cuda_arch(void) {
+  const cudaDeviceProp &properties = current_device_properties();
+  return 100 * properties.major + 10 * properties.minor;
+}
+
 #endif // NOCUDAC

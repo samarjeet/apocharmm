@@ -31,7 +31,6 @@
 #include <cuda_runtime.h>
 #include <stdio.h>
 #include <string_view>
-#include <vector>
 
 /**
  * @brief Captures the source location of a CUDA utility invocation.
@@ -524,25 +523,13 @@ void gpu_range_start(const char *range_name);
 void gpu_range_stop();
 //----------------------------------------------------------------------------------------
 
-bool test_cudaAware(const int mynode, const int numnode);
-
-void start_gpu(int prnlev, int numnode, int mynode, std::vector<int> &devices);
-void stop_gpu();
-int get_gpu_ind();
-int get_cuda_arch();
-
 #ifdef __CUDACC__
-void save_float3(const int n, const float3 *buf, const char *filename);
-#endif
-
-#ifdef __CUDACC__
-bool has_stream_priorities();
-int low_stream_priority();
-int high_stream_priority();
-int3 get_max_nblock();
-int get_max_nthread();
-int get_max_shmem_size();
-int get_major();
+// Compute capability (100 * major + 10 * minor) and launch limits of the
+// calling thread's current device.
+int get_cuda_arch(void);
+int3 get_max_nblock(void);
+int get_max_nthread(void);
+int get_max_shmem_size(void);
 #endif
 
 #endif // CUDA_UTILS_H

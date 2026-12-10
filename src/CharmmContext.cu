@@ -109,15 +109,6 @@ CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
   APOCHARMM_REQUIRE(prm != nullptr, ApoCharmmErrorCode::InvalidArgument,
                     "CharmmParameters must not be null");
 
-  // The context runs on the calling thread's current device, where the objects
-  // created before it, such as the PSF and the parameters, hold their memory. A
-  // one-element list keeps start_gpu() on that device instead of choosing the
-  // most capable one.
-  int device = 0;
-  cudaCheck(cudaGetDevice(&device));
-  std::vector<int> devices = {device};
-  start_gpu(1, 1, 0, devices);
-
   this->setPsf(psf);
   this->setPrm(prm);
   this->setForceManager(std::make_shared<ForceManager>());
@@ -131,15 +122,6 @@ CharmmContext::CharmmContext(std::shared_ptr<CharmmPSF> psf,
 CharmmContext::CharmmContext(std::shared_ptr<ForceManager> fm)
     : CharmmContext() {
   const TimerProfile::Scope scope(TimerProfile::Row::ContextSetup);
-
-  // The context runs on the calling thread's current device, where the objects
-  // created before it, such as the PSF and the parameters, hold their memory. A
-  // one-element list keeps start_gpu() on that device instead of choosing the
-  // most capable one.
-  int device = 0;
-  cudaCheck(cudaGetDevice(&device));
-  std::vector<int> devices = {device};
-  start_gpu(1, 1, 0, devices);
 
   this->setForceManager(fm);
   this->requireForceManager();

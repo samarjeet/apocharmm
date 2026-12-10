@@ -45,6 +45,12 @@ force manager adds them into a double-precision aggregate. Integrators and
 subscribed forces each own a private CUDA stream, and the force manager orders
 and synchronizes the streams of the forces subscribed to it.
 
+CUDA work runs on the calling thread's current device. Kernel launch limits
+come from a table of every visible GPU's properties that `src/cuda_utils.cu`
+reads once, at the first query; the launch helpers in `include/cuda_utils.h`
+look up the current device's entry, so a force manager also works without a
+context.
+
 ## C ABI
 
 Every native object is reached through an opaque handle: a private struct that
